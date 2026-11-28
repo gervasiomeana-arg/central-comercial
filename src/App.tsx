@@ -5,6 +5,7 @@ import { StatisticsView } from './components/StatisticsView.js';
 import { DashboardView, PcMonitorOverview } from './components/DashboardView.js';
 import { ApplicationsView } from './components/ApplicationsView.js';
 import { ContactsView } from './components/ContactsView.js';
+import { JobProfileView } from './components/JobProfileView.js';
 import { CampaignsView } from './components/CampaignsView.js';
 import { ConversationsView } from './components/ConversationsView.js';
 import { ClientsView } from './components/ClientsView.js';
@@ -384,7 +385,7 @@ export default function App() {
         {deployment.diagnostic && <p role="status" className="rounded-xl bg-amber-100 p-4 text-amber-950">Verificación sin envíos. Se comprueban las conexiones; las campañas y sus límites guardados se conservan.</p>}
         {viewingPcRecords && pcRecordsTime && <p role="status" className="rounded-xl bg-emerald-50 p-4 text-sm text-emerald-950">Registros de tu PC · {pcRecordsTime} (hora argentina) · Solo consulta.</p>}
         {deployment.monitor && (!authStatus?.googleSignIn || !pcRecordTabs.includes(currentTab)) &&
-          !['dashboard','assistant','statistics','system'].includes(currentTab) &&
+          !['dashboard','assistant','statistics','system','job-profile'].includes(currentTab) &&
           <p role="status" className="rounded-xl bg-amber-50 p-4 text-sm text-amber-950">Este módulo muestra los registros propios de Publish.</p>}
         {loading ? (
           <div className="flex flex-col items-center justify-center py-24 text-slate-400 space-y-3">
@@ -450,6 +451,8 @@ export default function App() {
                 selectedAppFilter={selectedAppFilter}
               />
             )}
+
+            {currentTab === 'job-profile' && <JobProfileView local={deployment.local} />}
 
             {currentTab === 'campaigns' && (
               <CampaignsView

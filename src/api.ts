@@ -77,7 +77,23 @@ async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
   return res.json();
 }
 
+async function jobCvRequest(options?: RequestInit) {
+  const headers = new Headers(options?.headers);
+  const token = authStorage.getToken();
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  const response = await fetch('/api/job-profile/cv', { ...options, headers });
+  if (!response.ok) {
+    const error = await response.json().catch(() => null);
+    throw new Error(error?.error || 'No se pudo acceder al CV.');
+  }
+  return response;
+}
+
 export const api = {
+  getJobProfile: () => fetchJson<{ cvUpdatedAt: string | null }>('/api/job-profile'),
+  uploadJobCv: async (file: File): Promise<{ cvUpdatedAt: string }> =>
+    (await jobCvRequest({ method: 'PUT', headers: { 'Content-Type': 'application/pdf' }, body: file })).json(),
+  downloadJobCv: async () => (await jobCvRequest()).blob(),
   getPcRecords: () => fetchJson<import('./pc-records-types.js').PcRecordsStatus>('/api/pc-records'),
   getDailyStatistics: (days: number, source: 'pc' | 'web') => fetchJson<DailyStatistics>(`/api/statistics/daily?days=${days}&source=${source}`),
   getLocalRuntime: () => fetchJson<import('./runtime-types.js').LocalRuntimeState>('/api/local-runtime'),

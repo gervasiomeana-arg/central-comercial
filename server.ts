@@ -13,6 +13,7 @@ import { overviewCountKeys, type RuntimeOverview } from './src/runtime-types.js'
 import { PcRecordsRelay, registerPcRecordsRoutes } from './server/pc-records.js';
 import { LocalRuntime, registerLocalRuntimeRoutes } from './server/local-runtime.js';
 import { DATA_DIR } from './server/data-directory.js';
+import { registerJobProfileRoutes } from './server/job-profile.js';
 import { registerOwnerReportRoutes } from './server/owner-report.js';
 import { registerCheckpointRoute } from './server/checkpoint.js';
 import {registerCommercialWhatsAppRoutes} from './server/commercial-whatsapp.js';
@@ -303,6 +304,7 @@ app.post('/api/auth/logout', (req, res) => {
 const adminRouter = express.Router();
 adminRouter.use(requireAdminAuth);
 registerOwnerReportRoutes(adminRouter);
+registerJobProfileRoutes(adminRouter);
 adminRouter.post('/openjarvis/apply',(req,res)=>{try{const c=db.getCampaignById(req.body.campaignId);if(!c)throw new Error('Campaña no encontrada.');applyStrategy(jarvis,req.body.planId,c);res.json({success:true});}catch(error:any){res.status(409).json({error:error.message});}});
 
 adminRouter.get('/local-runtime', (req, res) => {
@@ -1255,7 +1257,10 @@ async function startServer() {
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        fs: { deny: ['.env', '.env.*', '*.{crt,pem,key,p12,pfx,cer,der}', '.npmrc', '.yarnrc.yml', '**/.git/**', '**/empleo-privado/**'] },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
