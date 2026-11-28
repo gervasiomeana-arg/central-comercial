@@ -51,7 +51,7 @@ export function claimWhatsApp(id:string,now=new Date()){
  }
  if (expired.length) db.save();
  const candidates = threads.filter(c => c.messages.some(m => m.direction === 'outbound' && m.channel === 'whatsapp' &&
-   m.status === 'preparado' && !m.replacementMessageId && m.reviewStatus !== 'rejected' && !m.attemptedAt));
+   ['preparado','pendiente'].includes(m.status) && !m.replacementMessageId && m.reviewStatus !== 'rejected' && !m.attemptedAt));
  if (!candidates.length) return null;
  const history = db.getConversations();
  const scheduledApp = whatsappDispatchApp(now);
@@ -64,7 +64,7 @@ export function claimWhatsApp(id:string,now=new Date()){
   const contact=db.getContactById(conv.contactId),app=db.getApplicationById(conv.appId),campaign=conv.campaignId?db.getCampaignById(conv.campaignId):undefined;
   if(!contact||!app||app.slug!==scheduledApp||app.status!=='lista'||!app.campaignsAllowed||!whatsappCampaignEligible(contact,now))continue;
   for(const msg of conv.messages){
-   if(msg.direction!=='outbound'||msg.channel!=='whatsapp'||msg.status!=='preparado'||msg.replacementMessageId||msg.reviewStatus==='rejected'||msg.attemptedAt)continue;
+   if(msg.direction!=='outbound'||msg.channel!=='whatsapp'||(msg.status!=='preparado' && !(msg.status==='pendiente' && campaign?.mode==='automatico' && !msg.replyToProviderId))||msg.replacementMessageId||msg.reviewStatus==='rejected'||msg.attemptedAt)continue;
    const reply=Boolean(msg.replyToProviderId);
    if (campaignWhatsAppPaused && (conv.campaignId || !reply)) continue;
    if(reply){if(!report.goal.answerEmail||msg.reviewStatus!=='approved')continue;}

@@ -20,28 +20,55 @@ initializeJournal(state);
 const save=()=>{const temporary=stateFile + '.tmp';const fd=fs.openSync(temporary,'w',0o600);try{fs.writeFileSync(fd,JSON.stringify(state));fs.fsyncSync(fd);}finally{fs.closeSync(fd);}fs.renameSync(temporary,stateFile);};save();
 const api=async(action,data={})=>{const response=await fetch(new URL(`/api/commercial-email/worker/${action}`,base),{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:`Bearer ${env.CHANNEL_TEST_WORKER_KEY}`},body:JSON.stringify({workerId:state.workerId,...data}),signal:AbortSignal.timeout(15000)});if(!response.ok){const error=new Error(`Central Comercial rechazó ${action}: ${response.status}`);error.status=response.status;throw error;}return response.json();};
 const smtp=nodemailer.createTransport({host:env.SMTP_HOST||'smtp.gmail.com',port:Number(env.SMTP_PORT||465),secure:env.SMTP_SECURE!=='false',requireTLS:true,auth:{user:env.SMTP_USER||env.EMAIL_ADDRESS,pass:env.SMTP_PASSWORD},connectionTimeout:15000,socketTimeout:30000,logger:false,debug:false,disableFileAccess:true,disableUrlAccess:true});
-let imap, nextConnection=0, attempts=0, reconnect=true, authBlocked=false;
-const createMailbox=()=>{
- const client=new ImapFlow({host:env.IMAP_HOST||'imap.gmail.com',port:Number(env.IMAP_PORT||993),secure:true,auth:{user:env.IMAP_USER||env.EMAIL_ADDRESS,pass:env.IMAP_PASSWORD},logger:false,socketTimeout:30000,connectionTimeout:15000,greetingTimeout:15000});
- client.on('error',()=>{if(imap===client)reconnect=true;});client.on('close',()=>{if(imap===client)reconnect=true;});return client;
-};
-async function connect(){
- if(authBlocked||Date.now()<nextConnection)return false;
- if(imap?.usable&&!reconnect)return true;
+let imap, smtpReady=false, smtpAuthBlocked=false, imapAuthBlocked=false, stopping=false;
+let nextSmtp=0, nextImap=0, smtpAttempts=0, imapAttempts=0, imapReady=false;
+const retryDelay=attempt=>Math.min(300000,5000*2**Math.min(attempt-1,6));
+const smtpAuthError=error=>error.code==='EAUTH'||[534,535].includes(error.responseCode);
+
+async function connectSmtp(){
+ if(smtpReady)return true;
+ if(stopping||smtpAuthBlocked||Date.now()<nextSmtp)return false;
  try{
-  imap?.close();imap=createMailbox();reconnect=false;
-  await smtp.verify();await imap.connect();await imap.mailboxOpen('INBOX');attempts=0;nextConnection=0;
-  console.log('Correo reconectado. Se revisa el registro antes de continuar.');return true;
+  await smtp.verify();
+  smtpReady=true; smtpAttempts=0;
+  return true;
  }catch(error){
-  reconnect=true;imap?.close();attempts++;
-  authBlocked=error.authenticationFailed===true||[534,535].includes(error.responseCode);
-  nextConnection=Date.now()+Math.min(300000,5000*2**Math.min(attempts-1,6));
-  if(authBlocked){console.error('Gmail requiere revisar la autorización. No se intentará adivinar ni cambiar la clave.');process.send?.({type:'attention',code:'email_auth'});setTimeout(()=>process.exit(78),1000);}
-  else console.error('Conexión de correo interrumpida. Se reintentará automáticamente.');
-  await api('heartbeat',{send:false,read:false,sender:env.EMAIL_ADDRESS}).catch(()=>{});return false;
+  smtpAuthBlocked=smtpAuthError(error);
+  nextSmtp=Date.now()+retryDelay(++smtpAttempts);
+  if(smtpAuthBlocked)process.send?.({type:'attention',code:'email_auth'});
+  console.error(smtpAuthBlocked?'Gmail rechazó la autorización de envío.':'Conexión SMTP interrumpida. Se reintentará automáticamente.');
+  return false;
  }
 }
-const heartbeat=()=>api('heartbeat',{send:!reconnect&&Boolean(imap?.usable),read:!reconnect&&Boolean(imap?.usable),sender:env.EMAIL_ADDRESS});
+async function connectMailbox(){
+ if(imapReady&&imap?.usable)return true;
+ if(stopping||imapAuthBlocked||Date.now()<nextImap)return false;
+ const client=new ImapFlow({host:env.IMAP_HOST||'imap.gmail.com',port:Number(env.IMAP_PORT||993),secure:true,
+  auth:{user:env.IMAP_USER||env.EMAIL_ADDRESS,pass:env.IMAP_PASSWORD},logger:false,
+  socketTimeout:30000,connectionTimeout:15000,greetingTimeout:15000});
+ imap?.close();imap=client;
+ const disconnected=()=>{if(imap===client)imapReady=false;};
+ client.on('error',disconnected);client.on('close',disconnected);
+ try{
+  await client.connect();
+  await client.mailboxOpen('INBOX');
+  imapReady=true; imapAttempts=0;
+  return true;
+ }catch(error){
+  imapReady=false;client.close();
+  imapAuthBlocked=error.authenticationFailed===true;
+  nextImap=Date.now()+retryDelay(++imapAttempts);
+  if(imapAuthBlocked)process.send?.({type:'attention',code:'email_auth'});
+  console.error(imapAuthBlocked?'Gmail rechazó la autorización de lectura.':'Conexión IMAP interrumpida. Se reintentará automáticamente.');
+  return false;
+ }
+}
+let lastHeartbeat=Promise.resolve();
+function heartbeat(){
+ const publish=()=>api('heartbeat',{send:smtpReady,read:imapReady&&Boolean(imap?.usable),sender:env.EMAIL_ADDRESS});
+ lastHeartbeat=lastHeartbeat.then(publish,publish);
+ return lastHeartbeat;
+}
 async function flush(){for(const [key,result] of Object.entries(state.outcomes)){try{await api('complete',result);}catch(error){if(error.status!==409)throw error;console.error('Resultado conservado localmente; el servidor exige revisar una asignación anterior. No se repite el envío.');}delete state.outcomes[key];save();}}
 async function send(){
   const {job}=await api('claim');if(!job)return false;
@@ -61,7 +88,14 @@ async function send(){
   try{
     const receipt=await smtp.sendMail({from:env.EMAIL_ADDRESS,to:recipient,subject:job.subject,text:job.content,messageId:job.providerMessageId,inReplyTo:job.inReplyTo,references:job.inReplyTo?[job.inReplyTo]:undefined,headers:{'X-Central-Comercial-Id':job.messageId},disableFileAccess:true,disableUrlAccess:true});
     result.outcome=receipt.accepted?.some(a=>String(a).toLowerCase()===recipient.toLowerCase())?'accepted':'rejected';result.response=String(receipt.response||'Sin respuesta SMTP');
-  }catch(error){result.outcome=error.responseCode>=500?'rejected':'unknown';result.response=String(error.response||error.code||'Resultado SMTP desconocido');if([534,535].includes(error.responseCode)){authBlocked=true;reconnect=true;process.send?.({type:'attention',code:'email_auth'});setTimeout(()=>process.exit(78),2000);}}
+  }catch(error){
+    result.outcome=error.responseCode>=500?'rejected':'unknown';
+    result.response=String(error.response||error.code||'Resultado SMTP desconocido');
+    if(smtpAuthError(error)){
+      smtpReady=false;smtpAuthBlocked=true;
+      process.send?.({type:'attention',code:'email_auth'});
+    }
+  }
   finishMessage(state,job,result);save();await flush();return true;
 }
 async function read(){
@@ -184,52 +218,62 @@ async function readMessages(range, threads, onlyBounces = false) {
   }
   for (let i=0; i<bounces.length; i+=50) await api('bounces', {items:bounces.slice(i,i+50)});
 }
-let processing=false;
-async function tick(){
- if(processing)return;
- processing=true;
+let sending=false, reading=false;
+async function sendCycle(){
+ if(sending||stopping)return;
+ sending=true;
  try{
-  if(!await connect())return;
+  const connected=await connectSmtp();
   await heartbeat();
   await flush();
-  let threads;
-  try{threads=await read();}catch(error){if(!imap?.usable)throw error;console.error('Lectura del buzón pendiente:',error.message);return;}
-  // Import replies and bounces first, then let the server authorize each send.
-  for(let count=0;count<3&&!authBlocked;count++){
+  if(!connected)return;
+  for(let count=0;count<3&&!stopping&&smtpReady;count++){
    if(count)await new Promise(resolve=>setTimeout(resolve,1500));
-   if(!await send())break;
+   if(!stopping&&!await send())break;
   }
-  if(threads)await reviewArchivedBounces(threads);
-  process.send?.({type:'healthy'});
- }catch(error){
-  console.error(new Date().toISOString(),error.message);
-  if(!imap?.usable)reconnect=true;
- }finally{processing=false;}
+  if(!smtpReady)await heartbeat();
+  else process.send?.({type:'healthy'});
+ }catch(error){console.error('Envío comercial pendiente:',error.message);}
+ finally{sending=false;}
 }
-const stop=()=>{imap?.close();smtp.close();process.exit(0);};process.on('SIGINT',stop);process.on('SIGTERM',stop);
+async function readCycle(){
+ if(reading||stopping)return;
+ reading=true;
+ try{
+  const connected=await connectMailbox();
+  await heartbeat();
+  if(!connected)return;
+  const threads=await read();
+  if(threads)await reviewArchivedBounces(threads);
+ }catch(error){
+  if(!imap?.usable)imapReady=false;
+  console.error('Lectura de respuestas y rebotes pendiente:',error.message);
+ }finally{reading=false;}
+}
+const stop=()=>{stopping=true;imap?.close();smtp.close();process.exit(0);};
+process.on('SIGINT',stop);process.on('SIGTERM',stop);
 if(process.send)process.on('disconnect',stop);
-const batch = env.CENTRAL_EMAIL_BATCH;
-if (batch === 'enviar' || batch === 'revisar') {
- try {
-  if (!await connect()) throw new Error('El correo no está disponible.');
+const batch=env.CENTRAL_EMAIL_BATCH;
+if(batch==='enviar'||batch==='revisar'){
+ try{
+  const connected=await (batch==='revisar'?connectMailbox():connectSmtp());
   await heartbeat();
   await flush();
-  if (batch === 'revisar') { const threads = await read(); if(threads)await reviewArchivedBounces(threads); }
-  else {
-   await read();
-   while (await send()) {
-    if (authBlocked) throw new Error('La autorización del correo requiere revisión.');
-    await new Promise(resolve => setTimeout(resolve, 1500));
-   }
+  if(!connected)throw new Error('El canal requerido para este lote no está disponible.');
+  if(batch==='revisar'){
+   const threads=await read();
+   if(threads)await reviewArchivedBounces(threads);
+  }else{
+   while(smtpReady&&await send())await new Promise(resolve=>setTimeout(resolve,1500));
+   if(smtpAuthBlocked){await heartbeat();throw new Error('La autorización de envío requiere revisión.');}
   }
- } catch (error) {
+ }catch(error){
   console.error(error.message);
-  process.exitCode = 1;
- } finally {
-  imap?.close();
-  smtp.close();
- }
-} else {
- await tick();
- setInterval(()=>void tick(),20000);
+  process.exitCode=1;
+ }finally{imap?.close();smtp.close();}
+}else{
+ void sendCycle();
+ void readCycle();
+ setInterval(()=>void sendCycle(),20000);
+ setInterval(()=>void readCycle(),20000);
 }
