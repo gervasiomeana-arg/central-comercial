@@ -87,6 +87,8 @@ export interface ContactHistoryItem {
 }
 
 export interface Contact {
+  audienceSources?: Record<string, string>;
+  audienceCheckedAt?: Record<string, string>;
   volleyballSource?: string;
   volleyballCheckedAt?: string;
   volleyballCoach?: boolean;
@@ -135,6 +137,7 @@ export type CampaignStatus =
 export type CampaignMode = 'manual' | 'revision_previa' | 'automatico';
 
 export interface ResearchEvidence {
+  audienceSource?: string;
   volleyballSource?: string;
   url: string; title: string; appId: string; country: string;
   topicVerified: boolean; countryVerified: boolean;
@@ -426,6 +429,7 @@ export interface DashboardMetrics {
   messagesBounced?: number;
   emailDeliveryDelayed?: number;
   emailPendingVerification?: number;
+  audiencePendingVerification?: number;
   messagesUnknown: number;
   responsesReceived: number;
   interestedCount: number;
@@ -589,11 +593,11 @@ export interface ExecutiveSummary {
 
 export interface AutonomousRun {
   id: string; campaignId: string; appId: string; country: string;
-  maxContacts: number; startedAt: string;
+  maxContacts?: number; startedAt: string;
 }
 export interface StartAutonomousInput {
   channels?:('email'|'whatsapp')[];useLocalIntelligence?:boolean;
-  appId: string; country: string; maxContacts: number;
+  appId: string; country: string; maxContacts?: number;
   targetClients: number; sendWindowStart: string; sendWindowEnd: string;
 }
 

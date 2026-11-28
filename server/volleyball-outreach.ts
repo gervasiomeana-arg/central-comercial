@@ -24,7 +24,7 @@ export function volleyballProfile(heading: string, title: string, url: URL, edit
   const identity = normalize(heading);
   if (editorial || volleyballMediaPage(url) || press.test(normalize(title)) || editorialHeadline.test(identity)) return undefined;
   if (!sport.test(identity)) return undefined;
-  if (coach.test(identity) && !institution.test(identity)) return 'coach';
+  if (coach.test(identity) && !/\b(?:buscamos|vacante|contratamos|como ser|curso para)\b/.test(identity)) return 'coach';
   if (institution.test(identity) || /\/(?:voley|volleyball|voleibol|volei)\/?$/i.test(url.pathname)) return 'organization';
   return undefined;
 }

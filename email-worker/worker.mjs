@@ -20,6 +20,7 @@ initializeJournal(state);
 const save=()=>{const temporary=stateFile + '.tmp';const fd=fs.openSync(temporary,'w',0o600);try{fs.writeFileSync(fd,JSON.stringify(state));fs.fsyncSync(fd);}finally{fs.closeSync(fd);}fs.renameSync(temporary,stateFile);};save();
 const api=async(action,data={})=>{const response=await fetch(new URL(`/api/commercial-email/worker/${action}`,base),{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:`Bearer ${env.CHANNEL_TEST_WORKER_KEY}`},body:JSON.stringify({workerId:state.workerId,...data}),signal:AbortSignal.timeout(15000)});if(!response.ok){const error=new Error(`Central Comercial rechazó ${action}: ${response.status}`);error.status=response.status;throw error;}return response.json();};
 const smtp=nodemailer.createTransport({host:env.SMTP_HOST||'smtp.gmail.com',port:Number(env.SMTP_PORT||465),secure:env.SMTP_SECURE!=='false',requireTLS:true,auth:{user:env.SMTP_USER||env.EMAIL_ADDRESS,pass:env.SMTP_PASSWORD},connectionTimeout:15000,socketTimeout:30000,logger:false,debug:false,disableFileAccess:true,disableUrlAccess:true});
+let smtpResumeAt = 0;
 let imap, smtpReady=false, smtpAuthBlocked=false, imapAuthBlocked=false, stopping=false;
 let nextSmtp=0, nextImap=0, smtpAttempts=0, imapAttempts=0, imapReady=false;
 const retryDelay=attempt=>Math.min(300000,5000*2**Math.min(attempt-1,6));
@@ -91,6 +92,9 @@ async function send(){
   }catch(error){
     result.outcome=error.responseCode>=500?'rejected':'unknown';
     result.response=String(error.response||error.code||'Resultado SMTP desconocido');
+    if ((error.responseCode >= 400 && error.responseCode < 500) || /5\.4\.5/.test(result.response)) {
+      smtpResumeAt = Date.now() + 60000;
+    }
     if(smtpAuthError(error)){
       smtpReady=false;smtpAuthBlocked=true;
       process.send?.({type:'attention',code:'email_auth'});
@@ -218,6 +222,16 @@ async function readMessages(range, threads, onlyBounces = false) {
   }
   for (let i=0; i<bounces.length; i+=50) await api('bounces', {items:bounces.slice(i,i+50)});
 }
+async function drainEmailQueue() {
+  let refreshedAt = Date.now();
+  while (!stopping && smtpReady && Date.now() >= smtpResumeAt && await send()) {
+   await new Promise(resolve=>setTimeout(resolve,1500));
+   if (Date.now() - refreshedAt > 20000) {
+    await heartbeat();
+    refreshedAt = Date.now();
+   }
+  }
+}
 let sending=false, reading=false;
 async function sendCycle(){
  if(sending||stopping)return;
@@ -227,10 +241,7 @@ async function sendCycle(){
   await heartbeat();
   await flush();
   if(!connected)return;
-  for(let count=0;count<3&&!stopping&&smtpReady;count++){
-   if(count)await new Promise(resolve=>setTimeout(resolve,1500));
-   if(!stopping&&!await send())break;
-  }
+  await drainEmailQueue();
   if(!smtpReady)await heartbeat();
   else process.send?.({type:'healthy'});
  }catch(error){console.error('Envío comercial pendiente:',error.message);}
@@ -264,7 +275,7 @@ if(batch==='enviar'||batch==='revisar'){
    const threads=await read();
    if(threads)await reviewArchivedBounces(threads);
   }else{
-   while(smtpReady&&await send())await new Promise(resolve=>setTimeout(resolve,1500));
+   await drainEmailQueue();
    if(smtpAuthBlocked){await heartbeat();throw new Error('La autorización de envío requiere revisión.');}
   }
  }catch(error){

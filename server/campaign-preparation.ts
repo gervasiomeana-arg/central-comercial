@@ -1,8 +1,7 @@
-import { governmentCampaignContact } from './campaign-audience.js';
-import { volleyballRecipientAllowed } from './volleyball-outreach.js';
+import { campaignAudienceAllowed } from './campaign-audience.js';
 import { campaignCountryAllowed } from './campaign-markets.js';
 import {recoverableEmailFailure, ownerEmailCorrection, publishedCampaignRecipients, usableContactEmail} from '../src/email-policy.js';
-import {campaignStrategyReady, unlimitedCampaignOutreach} from './sales-director.js';
+import {campaignStrategyReady} from './sales-director.js';
 import { randomUUID } from 'node:crypto';
 import type { Application, Campaign, Contact, Conversation, Message } from '../src/types.js';
 import {whatsappCampaignEligible,whatsappPhone} from '../src/whatsapp-policy.js';
@@ -46,20 +45,12 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
   const variables = [...campaign.messageTemplate.matchAll(/\{([^{}]+)\}/g)].map(m => m[1]);
   if (variables.some(v => !allowed.has(v))) return result('La plantilla contiene variables desconocidas.');
   let day: string;
-  let dates: Intl.DateTimeFormat;
   try {
-    dates = new Intl.DateTimeFormat('en-CA', {timeZone:campaign.timezone, year:'numeric', month:'2-digit', day:'2-digit'});
-    day = dates.format(now);
+    day = new Intl.DateTimeFormat('en-CA', {timeZone:campaign.timezone, year:'numeric', month:'2-digit', day:'2-digit'}).format(now);
   } catch { return result('La zona horaria de la campaña no es válida.'); }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(campaign.startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(campaign.endDate) || campaign.endDate < campaign.startDate) return result('Revisá las fechas de la campaña.');
   if (day < campaign.startDate || day > campaign.endDate) return result('La campaña está fuera de su período de preparación.');
-  const unlimited = unlimitedCampaignOutreach(campaign);
-  if (!unlimited && (!Number.isInteger(campaign.dailyLimit) || campaign.dailyLimit < 1 || campaign.dailyLimit > 500)) return result('El límite diario debe estar entre 1 y 500.');
   const previous = conversations.filter(c => c.campaignId === campaign.id);
-  const preparedToday = new Set(previous.filter(c => {
-    try { return dates.format(new Date(c.createdAt)) === day; } catch { return; }
-  }).map(c => c.contactId));
-  if(campaign.maxContacts !== undefined && (!Number.isInteger(campaign.maxContacts)||campaign.maxContacts<1||campaign.maxContacts>500))return result('El máximo total de contactos no es válido.');
   const threadsByContact = new Map<string, Conversation[]>();
   const contactMap = new Map(contacts.map(c => [c.id, c]));
   const usedRecipients = new Set<string>();
@@ -84,12 +75,6 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
   const prepare = (contact: Contact, channel: PromotionChannel, threads: Conversation[], original?: Message) => {
     const recipientKey = recipientKeyFor(contact, channel);
     if (usedRecipients.has(recipientKey)) { skip('Ya preparado en esta campaña'); return; }
-    if (!original && campaign.maxContacts !== undefined && threadsByContact.size >= campaign.maxContacts) {
-      skip('Máximo total de contactos alcanzado'); return;
-    }
-    if (!original && !unlimited && preparedToday.size >= campaign.dailyLimit && !preparedToday.has(contact.id)) {
-      skip('Límite diario alcanzado'); return;
-    }
     const queue = promotionQueue(channel, contact);
     if (capacity && capacity[queue] <= 0) { skip('Cola de promociones ocupada'); return; }
     if (capacity) capacity[queue]--;
@@ -100,7 +85,6 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
     const draft: Conversation = { id, contactId: contact.id, appId: app.id, campaignId: campaign.id, channel, classification: 'sin_clasificar', requiresHumanIntervention: campaign.mode !== 'automatico', createdAt: timestamp, lastMessageAt: timestamp, messages: [{ id: messageId, conversationId: id, direction: 'outbound', channel, content: campaign.messageTemplate.replace(/\{([^{}]+)\}/g, (_, key) => values[key]), status: 'preparado', createdAt: timestamp,
       ...(original && channel === 'email' && original.channel === 'email' ? { campaignRecipient: contact.email } : {}) }] };
     drafts.push(draft);
-    preparedToday.add(contact.id);
     if (original) replacements.push({ original, replacementId: messageId });
     threadsByContact.set(contact.id, [...threads, draft]);
     usedRecipients.add(recipientKey);
@@ -117,20 +101,20 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
     }
     if (campaign.segment?.trim() && normalized(contact.orgType || '') !== normalized(campaign.segment)) { skip('Otro segmento'); continue; }
     const whatsappAllowed = campaign.channels.includes('whatsapp') && whatsappCampaignEligible(contact, now);
+    const whatsappSlot = !capacity || capacity.whatsapp > 0;
     const emailAllowed = campaign.channels.includes('email') &&
       (contact.permission === 'autorizado' || (contact.permission === 'desconocido' &&
         campaign.allowPublicEmail === true && contact.outreachBasis === 'public_business_contact'));
     if ((!emailAllowed && !whatsappAllowed) || ['cliente', 'descartado', 'baja_solicitada'].includes(contact.status)) { skip('Sin autorización o fuera de prospección'); continue; }
     const reviewedAt = Date.parse(contact.sourceReviewDate);
     if (!contact.source?.trim() || !Number.isFinite(reviewedAt) || reviewedAt > now.getTime()) { skip('Fuente sin revisar'); continue; }
-    if (!volleyballRecipientAllowed(app, contact)) { skip('Actividad de voleibol pendiente de verificar'); continue; }
-    if (governmentCampaignContact(contact)) { skip('Organismo público fuera de la campaña'); continue; }
+    if (!campaignAudienceAllowed(app, contact)) { skip('Sin evidencia del público autorizado para esta aplicación'); continue; }
     if (responded.has(contact.id)) { skip('Ya respondió: revisar conversación'); continue; }
     const email = contact.email?.trim().toLowerCase() || '';
     const emailUsable = emailAllowed && usableContactEmail(email) && contact.undeliverableEmail !== email;
     const threads = threadsByContact.get(contact.id);
     if (!threads) {
-      if (whatsappAllowed && ((preferWhatsApp && campaign.autoSendWhatsApp !== false) || !emailUsable)) prepare(contact, 'whatsapp', []);
+      if (whatsappAllowed && whatsappSlot && ((preferWhatsApp && campaign.autoSendWhatsApp !== false) || !emailUsable)) prepare(contact, 'whatsapp', []);
       else if (emailUsable) prepare(contact, 'email', []);
       else skip('Sin WhatsApp disponible ni correo utilizable');
       continue;
@@ -168,7 +152,7 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
       if (campaign.mode === 'automatico' && !thread.requiresHumanIntervention && !message.reviewStatus &&
           ['preparado', 'pendiente'].includes(message.status) && !message.attemptedAt &&
           !message.sentAt && !message.serviceConfirmationId) {
-        const channel = message.channel === 'email' && preferWhatsApp && whatsappAllowed && campaign.autoSendWhatsApp
+        const channel = message.channel === 'email' && preferWhatsApp && whatsappSlot && whatsappAllowed && campaign.autoSendWhatsApp
           ? 'whatsapp' : message.channel === 'whatsapp' && (!whatsappAllowed || !preferWhatsApp) && emailUsable && campaign.autoSendEmail
             ? 'email' : undefined;
         if (channel) {

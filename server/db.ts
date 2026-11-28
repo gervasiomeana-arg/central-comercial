@@ -1,4 +1,4 @@
-import { governmentCampaignContact } from './campaign-audience.js';
+import { campaignAudienceAllowed, governmentCampaignContact } from './campaign-audience.js';
 import {repairDiscoveryPlan} from './discovery-plan.js';
 import {nonInterestOnlyContacts,campaignEmailAddress,funerariaMaganaEmail,normalizeContactEmail,ownerEmailCorrection,publishedCampaignRecipients,exampleContactEmail,isAutomaticNotice,isReferralAcknowledgement,usableContactEmail} from '../src/email-policy.js';
 import {campaignWhatsAppPaused, whatsappCampaignEligible} from '../src/whatsapp-policy.js';
@@ -817,7 +817,10 @@ class DatabaseManager {
     return removed;
   }
 
-  public getMonthlyGoal(month = accountingDay().slice(0, 7)) { return this.data.monthlySalesGoals.find(g => g.month === month) || defaultGoal(month); }
+  public getMonthlyGoal(month = accountingDay().slice(0, 7)) {
+    const goal = this.data.monthlySalesGoals.find(g => g.month === month) || defaultGoal(month);
+    return goal.directorEnabled && localOperationsEnabled() ? { ...goal, countries: [...americanMarkets] } : goal;
+  }
   public getSalesGoalProgress(month = accountingDay().slice(0, 7)) {
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error('Mes no válido.');
     const goal = this.getMonthlyGoal(month);
@@ -951,24 +954,24 @@ class DatabaseManager {
     const app = this.getApplicationById(input.appId);
     if (!app || app.status !== 'lista' || !app.campaignsAllowed) throw new Error('Elegí una aplicación lista para vender.');
     const country = typeof input.country === 'string' ? input.country.trim() : '';
-    if (!country || country.length > 60 || !Number.isInteger(input.maxContacts) || input.maxContacts < 1 || input.maxContacts > 20) throw new Error('Indicá un país y un máximo total de 1 a 20 contactos.');
+    if (!country || country.length > 60) throw new Error('Indicá el país de la campaña.');
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(input.sendWindowStart || '') || !/^([01]\d|2[0-3]):[0-5]\d$/.test(input.sendWindowEnd || '') || input.sendWindowStart >= input.sendWindowEnd) throw new Error('Revisá el horario de envío.');
     if (!campaignCountryAllowed(app, country)) throw new Error('El país está fuera del alcance geográfico de la aplicación.');
     const day = accountingDay(), month = day.slice(0,7);
-    const goal = { ...this.getMonthlyGoal(month), directorEnabled:false, targetClients:input.targetClients, enabled:true, discoverContacts:true, sendEmail:true, answerEmail:true, countries:[country], dailyEmailLimit:input.maxContacts, dailyResearchLimit:localOperationsEnabled()?0:20, updatedAt:new Date().toISOString() };
+    const goal = { ...this.getMonthlyGoal(month), directorEnabled:false, targetClients:input.targetClients, enabled:true, discoverContacts:true, sendEmail:true, answerEmail:true, countries:[country], dailyResearchLimit:localOperationsEnabled()?0:20, updatedAt:new Date().toISOString() };
     validateGoal(goal);
     if(goal.targetClients<1)throw new Error('El objetivo mensual debe ser de al menos un cliente.');
     const template = goalCampaigns(goal, [app], [])[0];
     if (!template) throw new Error('Esta aplicación todavía no tiene una estrategia comercial definida.');
     const campaignId = `autonomous-${month}-${app.id}-${country.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-')}`;
     const campaign = this.getCampaignById(campaignId) || { ...template, id:campaignId, name:`Piloto autónomo · ${app.name} · ${country}`, createdAt:new Date().toISOString() };
-    Object.assign(campaign, { channels,intelligenceEnabled:input.useLocalIntelligence!==false,maxContacts:input.maxContacts, dailyLimit:input.maxContacts, status:'activa', autoPrepare:true, autoSendEmail:channels.includes('email'),autoSendWhatsApp:channels.includes('whatsapp'), sendWindowStart:input.sendWindowStart, sendWindowEnd:input.sendWindowEnd, updatedAt:new Date().toISOString() });
+    Object.assign(campaign, { channels,intelligenceEnabled:input.useLocalIntelligence!==false,dailyLimit:10, status:'activa', autoPrepare:true, autoSendEmail:channels.includes('email'),autoSendWhatsApp:channels.includes('whatsapp'), sendWindowStart:input.sendWindowStart, sendWindowEnd:input.sendWindowEnd, updatedAt:new Date().toISOString() });
     if(!this.getCampaignById(campaignId)) this.data.campaigns.push(campaign);
     const existingGoal = this.data.monthlySalesGoals.findIndex(g=>g.month===month);
     if(existingGoal<0)this.data.monthlySalesGoals.push(goal);else this.data.monthlySalesGoals[existingGoal]=goal;
-    this.data.autonomousRun = {id:campaignId,campaignId,appId:app.id,country,maxContacts:input.maxContacts,startedAt:new Date().toISOString()};
+    this.data.autonomousRun = {id:campaignId,campaignId,appId:app.id,country,startedAt:new Date().toISOString()};
     this.data.scheduler.automationsPaused = false;
-    this.addLog('info','campañas',`Inicio autónomo: ${app.name}, ${country}, hasta ${input.maxContacts} contactos en total.`,{campaignId});
+    this.addLog('info','campañas',`Inicio autónomo: ${app.name}, ${country}.`,{campaignId});
     this.save(); return this.getAutonomousRunReport();
   }
   public getAutonomousRunReport(whatsappReady=false) {
@@ -1509,6 +1512,7 @@ class DatabaseManager {
     const allContactsById = new Map(this.data.contacts.map(contact => [contact.id, contact]));
     let messagesPending = 0;
     let emailPendingVerification = 0;
+    let audiencePendingVerification = 0;
     let emailDeliveryDelayed = 0;
     let messagesSent = 0;
     let messagesFailed = 0;
@@ -1528,7 +1532,9 @@ class DatabaseManager {
           if (m.attemptedAt && includedContactIds.has(conv.contactId)) attemptedIds.add(conv.contactId);
           if ((m.status === 'pendiente' || m.status === 'preparado') && !m.replacementMessageId && m.reviewStatus !== 'rejected') {
             const contact = allContactsById.get(conv.contactId);
-            if (m.channel === 'email' && !m.replyToProviderId && contact?.outreachBasis === 'public_business_contact' &&
+            const app = this.getApplicationById(conv.appId);
+            if (!m.replyToProviderId && contact && app && !campaignAudienceAllowed(app, contact)) audiencePendingVerification++;
+            else if (m.channel === 'email' && !m.replyToProviderId && contact?.outreachBasis === 'public_business_contact' &&
                 !publishedCampaignRecipients(contact).some(email => email !== contact.undeliverableEmail &&
                   (!m.campaignRecipient || email === m.campaignRecipient))) emailPendingVerification++;
             else messagesPending++;
@@ -1568,6 +1574,7 @@ class DatabaseManager {
       contactsVerified: contacts.filter(c => c.permission === 'autorizado' || (c.source && c.source.length > 3)).length,
       messagesPending,
       emailPendingVerification,
+      audiencePendingVerification,
       emailDeliveryDelayed,
       messagesSent,
       messagesFailed,

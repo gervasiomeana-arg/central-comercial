@@ -49,7 +49,6 @@ export const GuidedCampaignModal: React.FC<GuidedCampaignModalProps> = ({
   const [channels, setChannels] = useState<('email' | 'whatsapp' | 'telegram')[]>(['email']);
   const [sendWindowStart, setSendWindowStart] = useState('09:00');
   const [sendWindowEnd, setSendWindowEnd] = useState('18:00');
-  const [dailyLimit, setDailyLimit] = useState(20);
 
   // Message & Follow-up
   const [messageTemplate, setMessageTemplate] = useState('');
@@ -134,7 +133,7 @@ export const GuidedCampaignModal: React.FC<GuidedCampaignModalProps> = ({
         timezone,
         sendWindowStart,
         sendWindowEnd,
-        dailyLimit,
+        dailyLimit: 10,
         startDate: new Date().toISOString().split('T')[0],
         endDate: new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
         maxFollowUps,
@@ -457,20 +456,6 @@ export const GuidedCampaignModal: React.FC<GuidedCampaignModalProps> = ({
                   </div>
                 </div>
 
-                <div>
-                  <label className="font-bold text-slate-700 block mb-1">Límite Diario de Mensajes Salientes</label>
-                  <div className="flex items-center space-x-2">
-                    <input
-                      type="number"
-                      min="1"
-                      max="100"
-                      value={dailyLimit}
-                      onChange={e => setDailyLimit(Number(e.target.value))}
-                      className="w-24 border border-slate-300 rounded p-1.5 text-xs font-bold text-center"
-                    />
-                    <span className="text-slate-500 text-[11px]">contactos / día</span>
-                  </div>
-                </div>
               </div>
 
               {/* Message Proposal */}
@@ -502,7 +487,7 @@ export const GuidedCampaignModal: React.FC<GuidedCampaignModalProps> = ({
                     <strong>Instrucción activa para {currentApp?.name}:</strong> Contactar de forma organizada a prospectos del segmento <em>"{segment}"</em> en <em>{countries.join(', ')}</em> en idioma <em>{language.toUpperCase()}</em>.
                   </p>
                   <p>
-                    <strong>Ritmo de ejecución:</strong> Envíos vía <em>{channels.join(', ').toUpperCase()}</em> entre las <em>{sendWindowStart} y las {sendWindowEnd} hs</em> (máximo <em>{dailyLimit} contactos por día</em>).
+                    <strong>Ritmo de ejecución:</strong> Envíos vía <em>{channels.join(', ').toUpperCase()}</em> entre las <em>{sendWindowStart} y las {sendWindowEnd} hs</em>. Correo sin cupo de Central. WhatsApp hasta 10 por día entre todas las campañas de una app.
                   </p>
                   <p>
                     <strong>Reglas de detención inteligente:</strong> Si el destinatario responde o solicita la baja, los seguimientos automáticos <strong>se detienen de inmediato</strong>. Si consulta por precios no verificados o pide descuentos, se deriva una tarea urgente al administrador.

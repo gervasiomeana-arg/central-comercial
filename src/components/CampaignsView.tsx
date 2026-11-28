@@ -211,8 +211,8 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
                       </span>
                     </div>
                     <div>
-                      <span className="block text-slate-400">Límite diario:</span>
-                      <span className="font-semibold text-slate-800">{camp.dailyLimit === 0 ? 'Sin cupo diario' : `${camp.dailyLimit} envíos / día`}</span>
+                      <span className="block text-slate-400">Cupo por canal</span>
+                      <span className="font-semibold text-slate-800">{camp.channels.map(channel => channel === 'email' ? 'Correo sin cupo de Central' : 'WhatsApp hasta 10 por día entre campañas').join(' · ')}</span>
                     </div>
                     <div>
                       <span className="block text-slate-400">Ventana horaria ({camp.timezone}):</span>
@@ -522,17 +522,6 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                    <div>
-                      <label className="font-bold text-slate-700 block mb-1">Límite Diario de Envíos</label>
-                      <input
-                        type="number"
-                        min="1"
-                        max="150"
-                        value={editingCampaign.dailyLimit}
-                        onChange={e => setEditingCampaign({ ...editingCampaign, dailyLimit: Number(e.target.value) })}
-                        className="w-full border border-slate-300 rounded-lg p-2 font-bold"
-                      />
-                    </div>
                     <div>
                       <label className="font-bold text-slate-700 block mb-1">Fecha de Inicio</label>
                       <input

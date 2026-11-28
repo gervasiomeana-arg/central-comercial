@@ -1,4 +1,3 @@
-import { isOpenVoley } from './volleyball-outreach.js';
 import type {Application,Campaign} from '../src/types.js';
 import { marketFor } from './campaign-markets.js';
 import {normalize,researchQueriesFor,prospectingTerms} from './sales-director.js';
@@ -9,22 +8,24 @@ export function prospectQuery(query:string,app:Application,country:string){
    (audience.test(q) || researchQueriesFor(app,country).some(candidate=>normalize(candidate)===q))&&prospectingTerms(app,country).some(t=>q.includes(normalize(t)))&&!q.includes(normalize(app.name));
 }
 export function repairDiscoveryPlan(c:Campaign,app:Application){
- if(c.researchDiscoveryVersion===3){
-  if (!isOpenVoley(app)) return false;
-  const canonical = researchQueriesFor(app, c.country);
-  const queries = [...new Set([canonical[0], ...(c.researchQueries || []), ...canonical])].filter(Boolean);
-  if (queries.join('\n') === c.researchQueries?.join('\n')) return false;
-  if (c.researchQueries?.[0] !== queries[0]) c.researchQueryIndex = 0;
-  c.researchQueries = queries;
-  return true;
- }
+  if (c.researchDiscoveryVersion === 4) return false;
+  if (c.researchDiscoveryVersion === 3) {
+    const canonical = researchQueriesFor(app, c.country);
+    const additional = c.intelligencePlanId ? (c.researchQueries || []).filter(query => prospectQuery(query, app, c.country)) : [];
+    c.researchQueries = [...new Set([...canonical, ...additional])];
+    c.researchQueryIndex = 0;
+    c.researchDiscoveryVersion = 4;
+    delete c.researchSearchFallbackQuery;
+    return true;
+  }
  c.researchRepairArchive={at:new Date().toISOString(),queries:c.researchQueries||[],queue:c.researchQueue||[],seen:c.researchSeenUrls||[],count:c.researchCount||0,nextAttemptAt:c.researchNextAttemptAt,outcome:c.researchLastOutcome,previousAiPlan:c.intelligencePlanId};
  if(!c.researchQueries?.length||!c.researchQueries.every(q=>prospectQuery(q,app,c.country))){
   c.researchQueries=researchQueriesFor(app,c.country);c.catalogStrategy={version:1,appId:app.id,country:c.country};delete c.intelligencePlanId;
  }
+ c.researchQueries = [...new Set([...researchQueriesFor(app,c.country), ...(c.intelligencePlanId ? c.researchQueries || [] : [])])];
  // Counters below belong to the repaired plan; the global requests already spent
  // remain untouched. Old candidates/counters are retained in the archive.
- c.researchQueue=[];c.researchSeenUrls=[];c.researchCount=0;c.researchQueriesToday=0;c.researchQueryIndex=0;c.researchQueryVersion=2;c.researchDiscoveryVersion=3;
+ c.researchQueue=[];c.researchSeenUrls=[];c.researchCount=0;c.researchQueriesToday=0;c.researchQueryIndex=0;c.researchQueryVersion=2;c.researchDiscoveryVersion=4;
  delete c.researchNextAttemptAt;delete c.researchSearchFallbackQuery;
  return true;
 }

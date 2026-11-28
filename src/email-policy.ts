@@ -1,3 +1,4 @@
+import { organizationSourceKey } from './organization-source.js';
 import type {Contact, Conversation, Message} from './types.js';
 
 const ownerEmailCorrections: ReadonlyMap<string, string> = new Map([
@@ -122,11 +123,12 @@ export function publishedCampaignRecipients(contact: Contact): string[] {
   if (ownerConfirmedAddresses.has(email)) return [email];
   const pages = new Map<string, string>();
   try {
-    const host = new URL(contact.website).hostname.replace(/^www\./, '');
+    const host = organizationSourceKey(new URL(contact.website));
+    if (!host) return [];
     for (const entry of contact.emailPublications ?? []) {
       const page = new URL(entry.url);
       const email = campaignEmailAddress(entry.email);
-      if (page.protocol !== 'https:' || page.hostname.replace(/^www\./, '') !== host || !usableContactEmail(email)) continue;
+      if (page.protocol !== 'https:' || organizationSourceKey(page) !== host || !usableContactEmail(email)) continue;
       pages.set(page.pathname.replace(/\/+$/, '') || '/', email);
     }
   } catch { return []; }

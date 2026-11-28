@@ -23,10 +23,10 @@ test('repeated execution and duplicate email aliases do not create new drafts', 
   assert.equal(first.drafts.length, 1);
   assert.equal(prepareCampaign(campaign, app, contacts, first.drafts, now).drafts.length, 0);
 });
-test('respects quota by campaign local day including previous drafts', () => {
+test('maintains the campaign period without applying legacy daily or total quotas', () => {
   const contacts = ['one', 'two', 'three'].map(id => contact(id));
   const previous = prepareCampaign(campaign, app, contacts.slice(0, 1), [], now).drafts;
-  assert.equal(prepareCampaign(campaign, app, contacts, previous, now).drafts.length, 1);
+  assert.equal(prepareCampaign({ ...campaign, maxContacts: 1 }, app, contacts, previous, now).drafts.length, 2);
   assert.equal(prepareCampaign({ ...campaign, startDate: '2026-11-12' }, app, contacts, [], now).drafts.length, 0);
 });
 test('excludes revoked, unreviewed, malformed and irrelevant contacts', () => {
@@ -35,8 +35,8 @@ test('excludes revoked, unreviewed, malformed and irrelevant contacts', () => {
   assert.equal(result.drafts.length, 0);
   assert.equal(Object.values(result.skipped).reduce((a, b) => a + b, 0), 8);
 });
-test('rejects unknown placeholders, invalid timezone, invalid limits and disabled applications', () => {
-  for (const patch of [{ messageTemplate: '{precio_inventado}' }, { timezone: 'Invalid/Zone' }, { dailyLimit: -1 }, { dailyLimit: 0 }, { endDate: '2026-01-01' }]) {
+test('rejects unknown placeholders, invalid timezone, invalid dates and disabled applications', () => {
+  for (const patch of [{ messageTemplate: '{precio_inventado}' }, { timezone: 'Invalid/Zone' }, { endDate: '2026-01-01' }]) {
     assert.ok(prepareCampaign({ ...campaign, ...patch }, app, [contact('one')], [], now).blockedReason);
   }
   assert.ok(prepareCampaign(campaign, { ...app, status: 'en_desarrollo' }, [contact('one')], [], now).blockedReason);
@@ -132,7 +132,7 @@ test('prioriza WhatsApp y conserva el lugar del borrador reasignado', () => {
   const [emailDraft] = prepareCampaign({ ...oneRecipient, channels: ['email'] }, app, [granted], [], now).drafts;
 
   const prepared = prepareCampaign(oneRecipient, app, [granted, ungranted], [emailDraft], now);
-  assert.equal(prepared.drafts.length, 0);
+  assert.deepEqual(prepared.drafts.map(draft => [draft.contactId, draft.channel]), [['two', 'email']]);
   assert.deepEqual(prepared.moves.map(move => [move.message.id, move.channel]), [[emailDraft.messages[0].id, 'whatsapp']]);
   assert.equal(prepareCampaign(oneRecipient, app, [ungranted], [], now).drafts[0]?.channel, 'email');
   assert.equal(prepareCampaign(oneRecipient, app, [granted], [], now).drafts[0]?.channel, 'whatsapp');

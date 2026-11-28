@@ -42,7 +42,12 @@ export function validateActivity(value: RuntimeActivity): RuntimeActivity {
           item.contactsAccepted > item.contactsAttempted || item.contactsAttempted > counts.contactsTotal)) {
         throw new Error('Cobertura de contactos inválida.');
       }
-      return { ...counts, ...contactCoverage, appId:item.appId, dailyMarketActivity:item.dailyMarketActivity };
+      const deliveryCounts = Object.fromEntries(
+        (['emailPendingVerification', 'audiencePendingVerification', 'emailDeliveryDelayed', 'messagesBounced'] as const)
+          .flatMap(key => item[key] === undefined ? [] : [[key, item[key]]])
+      );
+      if (!Object.values(deliveryCounts).every(isCount)) throw new Error('Detalle de cola inválido.');
+      return { ...counts, ...contactCoverage, ...deliveryCounts, appId:item.appId, dailyMarketActivity:item.dailyMarketActivity };
     });
   }
   const delivery = value.delivery;

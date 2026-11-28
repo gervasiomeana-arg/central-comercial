@@ -36,7 +36,7 @@ export function DashboardView(props: DashboardViewProps) {
   const pending = tasks.filter(t => t.status === 'pendiente');
   const kpis = [
     { label: 'Contactos', value: metrics.contactsTotal, detail: props.selectedPeriod === 'all' ? contactCoverage(metrics) : 'Total en la base comercial', icon: Users },
-    { label: 'Mensajes aceptados', value: metrics.messagesSent, detail: `${metrics.messagesPending} en cola de Central · ${metrics.emailPendingVerification ?? 0} por verificar · ${metrics.emailDeliveryDelayed ?? 0} con entrega demorada · ${metrics.messagesBounced ?? 0} rebotes`, icon: Send },
+    { label: 'Mensajes aceptados', value: metrics.messagesSent, detail: `${metrics.messagesPending} en cola de Central · ${metrics.emailPendingVerification ?? 0} correos por verificar · ${metrics.audiencePendingVerification ?? 0} pendientes de validar destinatario · ${metrics.emailDeliveryDelayed ?? 0} con entrega demorada · ${metrics.messagesBounced ?? 0} rebotes`, icon: Send },
     { label: 'Respuestas sin avisos automáticos', value: metrics.responsesReceived, detail: metrics.interestedCount + ' interesados', icon: MessageSquare },
     { label: 'Suscripciones activas', value: metrics.activeSubscriptionsCount, detail: metrics.trialClientsCount + ' en período de prueba', icon: CreditCard }
   ];
@@ -124,7 +124,7 @@ export function PcMonitorOverview({ appId, onStatistics, onConnections }: {
   }).format(summaryTime);
   const kpis = summary ? [
     { label: 'Contactos', value: summary.contactsTotal, detail: contactCoverage(summary), Icon: Users },
-    { label: 'Mensajes aceptados', value: summary.messagesSent, detail: summary.messagesPending + ' en cola de Central', Icon: Send },
+    { label: 'Mensajes aceptados', value: summary.messagesSent, detail: summary.audiencePendingVerification === undefined ? summary.messagesPending + ' en cola de Central' : `${summary.messagesPending} en cola · ${summary.emailPendingVerification ?? 0} correos por verificar · ${summary.audiencePendingVerification} destinatarios por validar · ${summary.emailDeliveryDelayed ?? 0} demorados · ${summary.messagesBounced ?? 0} rebotes`, Icon: Send },
     { label: 'Respuestas sin avisos automáticos', value: summary.responsesReceived, detail: summary.interestedCount + ' interesados', Icon: MessageSquare },
     { label: 'Suscripciones activas', value: summary.activeSubscriptionsCount, detail: summary.trialClientsCount + ' en período de prueba', Icon: CreditCard },
   ] : [];

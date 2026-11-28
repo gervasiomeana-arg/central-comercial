@@ -2,7 +2,7 @@ import {prospectQuery} from './discovery-plan.js';
 import {db} from './db.js';
 import type {JarvisQueue} from './openjarvis.js';
 import {enqueueJarvisPlan,planningQuotaMessage} from './openjarvis.js';
-import {normalize,prospectingTerms,unlimitedDirectorOutreach} from './sales-director.js';
+import {normalize,prospectingTerms,researchQueriesFor,unlimitedDirectorOutreach} from './sales-director.js';
 import type {JarvisStrategy} from '../src/openjarvis-types.js';
 import type {Application,Campaign} from '../src/types.js';
 let queue:JarvisQueue|undefined;
@@ -21,7 +21,7 @@ export function applyStrategy(q:JarvisQueue,planId:string,campaign:Campaign){
  if(!plan||!app||app.status!=='lista'||!app.campaignsAllowed||plan.context.app.id!==campaign.appId||normalize(plan.context.country)!==normalize(campaign.country)||plan.context.goal.month!==goal.month||campaign.goalMonth!==goal.month)throw new Error('La estrategia no corresponde a esta aplicación, país y mes.');
  let queries:string[];try{queries=strategyQueries(plan.strategy,app,campaign.country);}catch(error){q.rejectStrategy(planId);throw error;}
  if(campaign.intelligencePlanId===planId)return;
- delete campaign.catalogStrategy;campaign.researchQueries=queries;campaign.researchQueryVersion=2;campaign.researchQueryIndex=0;campaign.researchSegment=plan.strategy.segments.map(s=>s.name).join('; ');campaign.intelligenceEnabled=true;campaign.intelligencePlanId=planId;delete campaign.intelligenceRequestId;delete campaign.intelligenceNextAttemptAt;delete campaign.intelligenceError;db.save();
+ delete campaign.catalogStrategy;campaign.researchQueries=[...new Set([...researchQueriesFor(app,campaign.country), ...queries])];campaign.researchQueryVersion=2;campaign.researchQueryIndex=0;campaign.researchSegment=plan.strategy.segments.map(s=>s.name).join('; ');campaign.intelligenceEnabled=true;campaign.intelligencePlanId=planId;delete campaign.intelligenceRequestId;delete campaign.intelligenceNextAttemptAt;delete campaign.intelligenceError;db.save();
  // The verified promotional template, limits, consent, prices and payment policies stay in force.
 }
 let planning=false;

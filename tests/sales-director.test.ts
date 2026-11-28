@@ -44,7 +44,7 @@ test('el alcance cubre América y reserva Funeraria Control exclusivamente para 
   assert.ok(canada.researchQueries?.every(query => query.includes('Canada')));
   const funeraria = apps.find(app => app.slug === 'funeraria')!;
   assert.equal(extractContact('<h1>Funeraria en New Mexico</h1>info@fixture.test', 'https://fixture.test', funeraria, 'México', now), null);
-  assert.equal(extractContact('<h1>Funeraria en Sonora</h1>info@fixture.mx', 'https://fixture.mx', funeraria, 'México', now)?.country, 'México');
+  assert.equal(extractContact('<h1>Funeraria en Sonora</h1>Ofrecemos servicios funerarios y cremación. info@fixture.mx', 'https://fixture.mx', funeraria, 'México', now)?.country, 'México');
 });
 test('public fetch rejects local networks, credentials and insecure URLs',()=>{
   for(const address of ['127.0.0.1','10.0.0.1','169.254.169.254','172.16.0.2','192.168.1.2','100.64.0.1','::1'])assert.equal(publicAddress(address),false);
@@ -157,10 +157,53 @@ test('el refuerzo de Funeraria requiere el director activo en México y admite c
   assert.match(pilot.messageTemplate, /información entre turnos/);
   const funeral = apps.find(app => app.slug === 'funeraria')!;
   const url = 'https://funeraria-local.test/contacto';
-  const direct = '<title>Funeraria Local</title>Funeraria en México. Atención 24 horas. <a href="https://wa.me/525555555555">WhatsApp</a>';
+  const direct = '<title>Funeraria Local</title>Funeraria en México. Servicios funerarios y velación. Atención 24 horas. <a href="https://wa.me/525555555555">WhatsApp</a>';
   assert.equal(extractContact(direct,url,funeral,'México',now)?.funeralShiftEvidence,url);
   assert.equal(extractContact(direct.replace('Atención 24 horas.', ''),url,funeral,'México',now)?.funeralShiftEvidence,undefined);
   assert.equal(extractContact(direct.replace('Funeraria Local', 'Directorio de funerarias'),url,funeral,'México',now)?.funeralShiftEvidence,undefined);
   assert.equal(createFuneralShiftPilot(goal, apps, [pilot], now), undefined);
   assert.equal(createFuneralShiftPilot({ ...goal, countries: ['Argentina'] }, apps, [], now), undefined);
+});
+
+test('exige evidencia del destinatario por aplicación y separa perfiles de una misma red social', async () => {
+  const { campaignAudienceAllowed } = await import('../server/campaign-audience.js');
+  const { publishedCampaignRecipients } = await import('../src/email-policy.js');
+  const app = (slug: string) => apps.find(item => item.slug === slug)!;
+  const email = '<a href="mailto:equipo@fixture.test">Email</a>';
+  const lead = (title: string, body: string) => `<title>${title}</title><h1>${title}</h1><main>${body} ${email}</main>`;
+  const trainer = extractContact(lead('Ana Pérez | Entrenadora de vóley | Club del Sur', 'Argentina'),
+    'https://fixture.test/equipo/ana', app('open-voley'), 'Argentina', now)!;
+  assert.equal(trainer.volleyballCoach, true);
+  assert.equal(campaignAudienceAllowed(app('open-voley'), trainer), true);
+  assert.equal(extractContact(lead('Escuela de tenis', 'Argentina. Noticias de voleibol.'), 'https://fixture.test/',
+    app('open-voley'), 'Argentina', now), null);
+  assert.equal(extractContact(lead('Radio Comunitaria | Club de voleibol', 'Argentina'), 'https://fixture.test/',
+    app('open-voley'), 'Argentina', now), null);
+  const funeral = app('funeraria');
+  assert.equal(extractContact(lead('Directorio de funerarias', 'México. Servicios funerarios y cremación.'),
+    'https://fixture.test/', funeral, 'México', now), null);
+  assert.equal(extractContact(lead('Funeraria del Sur', 'Servicios funerarios, cremación y velación. Argentina.'),
+    'https://fixture.test/', funeral, 'México', now), null);
+  assert.ok(extractContact(lead('Funeraria del Sur', 'Servicios funerarios, cremación y velación. México.'),
+    'https://fixture.test/', funeral, 'México', now));
+  assert.equal(new Set(mexicoRegions.filter(region =>
+    goalCampaigns({ ...defaultGoal('2026-11'), countries: ['México'] }, [funeral], [], now)[0].researchQueries?.some(q => q.includes(` ${region}, México`)))).size, 32);
+  const neuro = app('neuroplaneta');
+  assert.ok(extractContact(lead('Asociación de Padres Crecer', 'Argentina. Familias con niños con autismo y TDAH.'),
+    'https://fixture.test/', neuro, 'Argentina', now));
+  assert.equal(extractContact(lead('Escuela Primaria Pública', 'Argentina. Programas para niños.'), 'https://fixture.test/',
+    neuro, 'Argentina', now), null);
+  assert.equal(extractContact(lead('Asociación de productores', 'Argentina. Marketing, educación y un artículo sobre TDAH.'),
+    'https://fixture.test/', neuro, 'Argentina', now), null);
+  const visibility = app('visibility-ai');
+  const page = 'https://www.facebook.com/panaderiaindependiente/';
+  const shop = extractContact(lead('Panadería Independiente', 'Argentina. Nuestros productos y pedidos.'), page, visibility, 'Argentina', now)!;
+  assert.equal(campaignAudienceAllowed(visibility, shop), true);
+  assert.equal(campaignAudienceAllowed(visibility, { ...shop, website: 'https://www.facebook.com/otraempresa/' }), false);
+  assert.deepEqual(publishedCampaignRecipients({ ...shop, emailPublications: [
+    ...shop.emailPublications!, { url: 'https://www.facebook.com/otraempresa/about', email: shop.email },
+  ] }), []);
+  assert.deepEqual(publishedCampaignRecipients({ ...shop, emailPublications: [
+    ...shop.emailPublications!, { url: page + 'about', email: shop.email },
+  ] }), [shop.email]);
 });

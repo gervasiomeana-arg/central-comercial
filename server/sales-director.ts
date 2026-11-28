@@ -1,14 +1,15 @@
 import type { Application, Campaign, Conversation, MonthlySalesGoal, PaymentRecord, Client, Message } from '../src/types.js';
+import { campaignAudienceAllowed } from './campaign-audience.js';
 import { localOperationsEnabled } from './execution-role.js';
 import { accountingDay, validDay } from '../src/ledger.js';
 import {usableContactEmail} from '../src/email-policy.js';
-import {whatsappAuthorized} from '../src/whatsapp-policy.js';
+import {whatsappCampaignEligible} from '../src/whatsapp-policy.js';
 
-import { americanMarkets, campaignCountryAllowed, marketLanguage, marketSearchName, normalize } from './campaign-markets.js';
+import { americanMarkets, campaignCountryAllowed, marketLanguage, marketSearchName, mexicoRegions, normalize } from './campaign-markets.js';
 export { normalize } from './campaign-markets.js';
 
 // Give each application an opportunity before one with more drafts takes another turn.
-export function orderCommercialConversations(conversations: Conversation[], now: Date, history = conversations, channel?: 'email' | 'whatsapp') {
+export function orderCommercialConversations(conversations: Conversation[], now: Date, history = conversations, channel?: 'email' | 'whatsapp', priority = (_conversation: Conversation) => 0) {
   const day = accountingDay(now);
   const attempts = new Map<string,number>();
   for (const conversation of history) {
@@ -17,7 +18,7 @@ export function orderCommercialConversations(conversations: Conversation[], now:
     attempts.set(conversation.appId, (attempts.get(conversation.appId) || 0) + count);
   }
   return [...conversations].sort((a,b)=>(attempts.get(a.appId)||0)-(attempts.get(b.appId)||0) ||
-    a.createdAt.localeCompare(b.createdAt));
+    priority(b) - priority(a) || a.createdAt.localeCompare(b.createdAt));
 }
 
 export function unlimitedDirectorOutreach(goal: MonthlySalesGoal) {
@@ -42,27 +43,27 @@ export function validateGoal(input: MonthlySalesGoal) {
 }
 export function playbook(app: Application) {
   const name = normalize(`${app.slug} ${app.name}`);
-  if (name.includes('voley')) return { audience: 'Clubes, escuelas, asociaciones y técnicos de voleibol', reason: 'Sus entrenadores registran partidos y preparan análisis y entrenamientos.', terms: ['voleibol', 'voley', 'volley', 'vôlei', 'volleyball', 'volleybal'], segments: ['entrenador de voleibol contacto profesional', 'director técnico de vóley contacto profesional', 'club voleibol contacto', 'club vóley contacto', 'federación voleibol contacto', 'asociación voley contacto', 'escuela voleibol contacto'] };
-  if (name.includes('visibility')) return { audience: 'Agencias digitales, consultoras y pymes con sitio web', reason: 'Pueden contratar auditorías y seguimiento o sumar el servicio para sus clientes.', terms: ['agencia', 'marketing', 'consultora', 'digital', 'seo'], segments: ['agencia marketing digital contacto', 'consultora SEO contacto', 'agencia diseño web contacto'] };
-  if (name.includes('funer')) return {audience:'Empresas funerarias y salas velatorias',reason:'Pueden organizar los servicios, recursos, agenda e inventario de su empresa.',terms:['funeraria','funerarias','funerario','funerarios','funeral','funerales','velatorio','velatorios','velatoria','velatorias','servicios funebres'],segments:['empresa funeraria contacto','servicios funerarios contacto','sala velatoria contacto']};
-  if (name.includes('neuro')) return { audience: 'Instituciones educativas y centros con contacto institucional público', reason: 'Pueden conocer las actividades y herramientas de acompañamiento adulto. No se investigan familias ni datos de niños.', terms: ['educacion', 'educativo', 'educativa', 'educacao', 'infantil', 'escola', 'infancia', 'escuela', 'inclusion', 'neurodesarrollo', 'actividades infantiles', 'jardin de infantes', 'autismo', 'tdah', 'psicopedagog', 'terapeutic'], segments: ['centro educativo contacto institucional', 'institución educativa actividades niños contacto', 'fundación educación familias contacto'] };
+  if (name.includes('voley')) return { audience: 'Técnicos y entrenadores de voleibol; también clubes, equipos, escuelas y asociaciones de vóley', reason: 'Sus entrenadores registran partidos y preparan análisis y entrenamientos.', terms: ['voleibol', 'voley', 'volley', 'vôlei', 'volleyball', 'volleybal'], segments: ['entrenador de voleibol contacto profesional', 'director técnico de vóley contacto profesional', 'club voleibol contacto', 'club vóley contacto', 'federación voleibol contacto', 'asociación voley contacto', 'escuela voleibol contacto'] };
+  if (name.includes('visibility')) return { audience: 'Pymes con web comercial o presencia pública en redes sociales', reason: 'Pueden mejorar la visibilidad de su negocio en internet.', terms: ['pyme', 'pymes', 'mipyme', 'mipymes', 'negocio local', 'empresa familiar', 'pequena empresa', 'comercio local', 'small business', 'local business', 'family-owned', 'petite entreprise', 'commerce local', 'mkb', 'lokaal bedrijf', 'comercio', 'hotel', 'restaurante', 'tienda', 'agencia', 'consultora', 'marketing', 'digital', 'seo'], segments: ['pyme sitio web contacto', 'negocio local Instagram Facebook contacto', 'empresa familiar comercio sitio oficial contacto', 'hotel independiente o restaurante sitio oficial contacto', 'agencia digital independiente contacto'] };
+  if (name.includes('funer')) return {audience:'Empresas funerarias y salas velatorias de todo México',reason:'Pueden organizar los servicios, recursos, agenda e inventario de su empresa.',terms:['funeraria','funerarias','funerario','funerarios','funeral','funerales','velatorio','velatorios','velatoria','velatorias','servicios funebres'],segments:['empresa funeraria contacto','servicios funerarios sucursales contacto','sala velatoria o crematorio privado contacto','funeraria local servicios velación contacto']};
+  if (name.includes('neuro')) return { audience: 'Centros educativos, fundaciones privadas y asociaciones de familias de niños con autismo o TDAH', reason: 'Pueden conocer las actividades y herramientas de acompañamiento adulto. No se investigan familias ni datos de niños.', terms: ['educacion', 'educativo', 'educativa', 'educacao', 'infantil', 'escola', 'infancia', 'criancas', 'enfants', 'kinderen', 'escuela', 'inclusion', 'neurodesarrollo', 'actividades infantiles', 'jardin de infantes', 'autismo', 'tdah', 'adhd', 'autism', 'psicopedagog', 'terapeutic'], segments: ['centro educativo infancia contacto institucional', 'fundación privada autismo niños contacto institucional', 'asociación de padres niños con autismo contacto', 'asociación de familias niños con TDAH contacto'] };
   return { audience: app.targetAudience, reason: 'La aplicación debe estar lista y habilitada para campañas.', terms: [], segments: [] };
 }
 const translatedProspecting = {
   en: {
     voley: ['volleyball coach professional contact', 'volleyball club', 'volleyball federation', 'volleyball academy'],
-    visibility: ['digital marketing agency', 'SEO consultancy', 'web design agency'],
-    neuro: ['early childhood education centre', 'kindergarten', 'family education foundation'],
+    visibility: ['small business official website', 'local business Instagram Facebook public contact', 'family-owned store', 'independent digital agency'],
+    neuro: ['early childhood education centre', 'kindergarten', 'autism children private foundation', 'ADHD parent association'],
   },
   fr: {
     voley: ['entraîneur de volleyball', 'club de volleyball', 'fédération de volleyball', 'école de volleyball'],
-    visibility: ['agence de marketing numérique', 'consultant SEO', 'agence web'],
-    neuro: ['école maternelle', 'centre de la petite enfance', 'association éducative'],
+    visibility: ['petite entreprise site officiel', 'commerce local Instagram Facebook', 'entreprise familiale', 'agence web indépendante'],
+    neuro: ['école maternelle', 'centre de la petite enfance', 'fondation privée autisme enfants', 'association de parents TDAH'],
   },
   nl: {
     voley: ['volleyballtrainer', 'volleybalclub', 'volleybalbond', 'volleybalschool'],
-    visibility: ['digitaal marketingbureau', 'SEO adviesbureau', 'webdesignbureau'],
-    neuro: ['kleuterschool', 'centrum voor kinderopvang', 'educatieve stichting'],
+    visibility: ['mkb officiële website', 'lokaal bedrijf Instagram Facebook', 'familiebedrijf', 'digitaal marketingbureau'],
+    neuro: ['kleuterschool', 'centrum voor kinderopvang', 'autisme stichting kinderen', 'ADHD oudervereniging'],
   },
 };
 function audienceKey(app: Application) {
@@ -72,8 +73,10 @@ function audienceKey(app: Application) {
 export function prospectingTerms(app: Application, country: string) {
   const language = marketLanguage(country);
   const key = audienceKey(app);
+  const terms = key === 'visibility' ? ['business', 'company', 'store', 'restaurant', 'entreprise', 'commerce', 'bedrijf', 'winkel']
+    : key === 'neuro' ? ['school', 'education', 'kindergarten', 'ecole', 'stichting', 'kinderopvang'] : [];
   return key && language in translatedProspecting
-    ? [...playbook(app).terms, ...translatedProspecting[language as keyof typeof translatedProspecting][key]]
+    ? [...playbook(app).terms, ...terms, ...translatedProspecting[language as keyof typeof translatedProspecting][key]]
     : playbook(app).terms;
 }
 export function researchQueriesFor(app: Application, country: string) {
@@ -82,9 +85,14 @@ export function researchQueriesFor(app: Application, country: string) {
   if (key && language in translatedProspecting) {
     return translatedProspecting[language as keyof typeof translatedProspecting][key].map(segment => `${segment} contact ${market}`);
   }
+  if (app.slug === 'funeraria' && normalize(country) === 'mexico') {
+    const segments = playbook(app).segments;
+    return [...segments.map(segment => `${segment} ${market}`),
+      ...mexicoRegions.map((region, i) => `${segments[i % segments.length]} ${region}, ${market}`)];
+  }
   if (language !== 'pt-BR') return playbook(app).segments.map(segment => `${segment} ${market}`);
   const name=normalize(`${app.slug} ${app.name}`);
-  const segments=name.includes('voley')?['treinador de vôlei contato profissional','técnico de voleibol contato profissional','clube vôlei contato','escola voleibol contato','federação voleibol contato']:name.includes('visibility')?['agência marketing digital contato','consultoria SEO contato','agência desenvolvimento web contato']:name.includes('funer')?['empresa funerária contato','serviços funerários contato','sala velatória contato']:name.includes('neuro')?['instituição educação infantil contato','escola atividades infantis contato','fundação educação famílias contato']:[];
+  const segments=name.includes('voley')?['treinador de vôlei contato profissional','técnico de voleibol contato profissional','clube vôlei contato','escola voleibol contato','federação voleibol contato']:name.includes('visibility')?['pequena empresa comércio local site contato','pequena empresa Instagram Facebook contato','empresa familiar site oficial contato','agência digital independente contato']:name.includes('funer')?['empresa funerária contato','serviços funerários contato','sala velatória contato']:name.includes('neuro')?['instituição educação infantil contato','fundação privada autismo crianças contato','associação de pais crianças autismo contato','associação de famílias TDAH contato']:[];
   return segments.map(segment=>`${segment} ${country}`);
 }
 // Catalog execution is explicit and distinct from a completed AI proposal.
@@ -203,7 +211,7 @@ export function operationalSummary(
     if (!value || !Number.isFinite(Date.parse(value))) return false;
     return accountingDay(new Date(value)).slice(0, 7) === month;
   };
-  const pool = contacts.filter(c => c.interestedAppIds?.includes(app.id) && !['cliente', 'descartado', 'baja_solicitada'].includes(c.status) && c.permission !== 'revocado' && c.source?.trim() && Number.isFinite(Date.parse(c.sourceReviewDate)) && (usableContactEmail(c.email) || whatsappAuthorized(c)));
+  const pool = contacts.filter(c => c.interestedAppIds?.includes(app.id) && !['cliente', 'descartado', 'baja_solicitada'].includes(c.status) && c.permission !== 'revocado' && campaignAudienceAllowed(app,c) && c.source?.trim() && Number.isFinite(Date.parse(c.sourceReviewDate)) && (usableContactEmail(c.email) || whatsappCampaignEligible(c)));
   const threads = conversations.filter(c => c.appId === app.id);
   const attempted = threads.flatMap(c => c.messages.map(m => ({ ...m, contactId: c.contactId })));
   const contactById = new Map(contacts.map(c => [c.id,c]));
@@ -218,7 +226,7 @@ export function operationalSummary(
     contactsAvailable: pool.length,
     prepared: attempted.filter(m => {
       const contact = contactById.get(m.contactId);
-      return m.direction === 'outbound' && m.status === 'preparado' && !m.replacementMessageId && m.reviewStatus !== 'rejected' && inMonth(m.createdAt) && contact && !['descartado','baja_solicitada'].includes(contact.status) && contact.permission !== 'revocado' && (m.channel === 'email' ? usableContactEmail(contact.email) : m.channel === 'whatsapp' && whatsappAuthorized(contact));
+      return m.direction === 'outbound' && m.status === 'preparado' && !m.replacementMessageId && m.reviewStatus !== 'rejected' && inMonth(m.createdAt) && contact && !['descartado','baja_solicitada'].includes(contact.status) && contact.permission !== 'revocado' && campaignAudienceAllowed(app,contact) && (m.channel === 'email' ? usableContactEmail(contact.email) : m.channel === 'whatsapp' && whatsappCampaignEligible(contact));
     }).length,
     acceptedContacts: new Set(accepted.map(m => m.contactId)).size,
     responses: new Set(received.map(c => c.contactId)).size,

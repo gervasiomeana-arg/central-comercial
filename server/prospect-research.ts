@@ -1,5 +1,6 @@
-import { governmentCampaignContact } from './campaign-audience.js';
-import { isOpenVoley, volleyballMediaDomain, volleyballRecipientAllowed } from './volleyball-outreach.js';
+import { campaignAudienceAllowed, governmentCampaignContact } from './campaign-audience.js';
+import { isOpenVoley } from './volleyball-outreach.js';
+import { organizationSourceHome, organizationSourceKey } from '../src/organization-source.js';
 import { Resolver } from 'node:dns/promises';
 import { emailDomainsWithDeliveryProblems, recoverableEmailFailure, normalizeContactEmail, ownerEmailCorrection, publishedCampaignRecipients } from '../src/email-policy.js';
 import { whatsappPhone } from '../src/whatsapp-policy.js';
@@ -10,11 +11,11 @@ import { db } from './db.js';
 import { accountingDay } from '../src/ledger.js';
 import { fetchPublicText, relevantSearchLinks, contactLinks, reviewContactPage, publicUrl } from './public-web.js';
 import { normalize, researchQueriesFor } from './sales-director.js';
-import type { Contact, ResearchCandidate, ResearchOutcome } from '../src/types.js';
+import type { Application, Contact, ResearchCandidate, ResearchOutcome } from '../src/types.js';
 
 let running=false;
 class ResearchQuota extends Error {}
-const host=(url:string)=>new URL(url).hostname.toLowerCase().replace(/^www\./,'');
+const host = (url: string) => organizationSourceKey(new URL(url));
 const candidateKey=(candidate:ResearchCandidate)=>{const u=new URL(candidate.url);return `${u.hostname.toLowerCase().replace(/^www\./,'')}${u.pathname.replace(/\/$/,'')||'/'}${u.search}`;};
 const reason=(outcome:ResearchOutcome,label:string)=>{outcome.reasons[label]=(outcome.reasons[label]||0)+1;};
 
@@ -66,11 +67,11 @@ async function recoverBouncedContacts(fetcher: typeof fetchPublicText) {
     try {
       site = publicUrl(contact.website);
       source = publicUrl(contact.source);
-      if (host(site.href) !== host(source.href)) continue;
+      if (!host(site.href) || host(site.href) !== host(source.href)) continue;
     } catch { continue; }
     reviewedCount++;
     db.saveContact({ ...contact, emailRecoveryCheckedAt: now.toISOString() });
-    const queue = [...new Set([source.href, new URL('/', site).href])];
+    const queue = [...new Set([source.href, organizationSourceHome(site)])];
     let context: ResearchCandidate['context'];
     const publications = new Map<string, { url: string; email: string }>();
     for (let index = 0; index < Math.min(queue.length, 5); index++) {
@@ -103,6 +104,7 @@ async function saveRecoveredAddress(id: string, original: string, rejected: stri
     ...latest, email: nextEmail,
     emailPublications: publications.filter(entry => entry.email === nextEmail),
     undeliverableEmail: rejected, source: found.source, sourceReviewDate: found.sourceReviewDate,
+    audienceSources: { ...latest.audienceSources, ...found.audienceSources },
     history: [...(latest.history || []), { id: `recovered-${Date.now()}`, type: 'nota', timestamp: new Date().toISOString(),
       description: `Dirección alternativa encontrada en dos páginas de la organización después de un rebote definitivo.`,
       author: 'Central Comercial' }],
@@ -110,29 +112,54 @@ async function saveRecoveredAddress(id: string, original: string, rejected: stri
   return true;
 }
 
-async function verifyQueuedEmailPublications(fetcher: typeof fetchPublicText) {
+async function recheckCampaignContacts(fetcher: typeof fetchPublicText, verifyEmail: boolean) {
   const now = Date.now();
-  const pending = new Map(db.getConversations().filter(c => c.campaignId &&
-    db.campaignInActiveRun(c.campaignId) && c.messages.some(m =>
-      m.channel === 'email' && m.direction === 'outbound' && ['preparado', 'pendiente'].includes(m.status) &&
-      !m.replyToProviderId && !m.attemptedAt && m.reviewStatus !== 'rejected')).map(c => [c.contactId, c.appId]));
-  const contacts = db.getContacts().filter(c => pending.has(c.id) && c.outreachBasis === 'public_business_contact' &&
-    !publishedCampaignRecipients(c).some(email => email !== c.undeliverableEmail) && c.permission !== 'revocado' &&
-    !['descartado', 'baja_solicitada', 'cliente'].includes(c.status) &&
-    (!c.emailPublicationCheckedAt || Date.parse(c.emailPublicationCheckedAt) < now - 86400000));
-  contacts.sort((a, b) => (a.emailPublicationCheckedAt || '').localeCompare(b.emailPublicationCheckedAt || '') || a.createdAt.localeCompare(b.createdAt));
-  await Promise.allSettled(contacts.slice(0, 4).map(contact => verifyQueuedContact(contact, pending.get(contact.id)!, now, fetcher)));
+  const pending = new Map<string, Set<string>>();
+  for (const thread of db.getConversations()) {
+    if (!thread.campaignId || !db.campaignInActiveRun(thread.campaignId) || !thread.messages.some(m =>
+      m.direction === 'outbound' && ['preparado', 'pendiente'].includes(m.status) &&
+      !m.replyToProviderId && !m.attemptedAt && !m.replacementMessageId && m.reviewStatus !== 'rejected')) continue;
+    const apps = pending.get(thread.contactId) || new Set<string>();
+    apps.add(thread.appId);
+    pending.set(thread.contactId, apps);
+  }
+  const active = new Set(db.getCampaigns().filter(c => db.campaignInActiveRun(c.id) &&
+    ['lista', 'activa', 'bloqueada_por_configuracion'].includes(c.status))
+    .map(c => JSON.stringify([c.appId, normalize(c.country)])));
+  const apps = new Map(db.getApplications().filter(a => a.campaignsAllowed && a.status === 'lista').map(a => [a.id, a]));
+  const work = db.getContacts().flatMap(contact => {
+    if (!contact.website || !contact.source || contact.permission === 'revocado' ||
+        ['cliente', 'baja_solicitada', 'descartado'].includes(contact.status) || governmentCampaignContact(contact)) return [];
+    return contact.interestedAppIds.flatMap(appId => {
+      const app = apps.get(appId);
+      if (!app || !active.has(JSON.stringify([appId, normalize(contact.country)]))) return [];
+      const queued = pending.get(contact.id)?.has(appId) === true;
+      const audiencePending = !campaignAudienceAllowed(app, contact);
+      const emailPending = verifyEmail && contact.outreachBasis === 'public_business_contact' && Boolean(contact.email) &&
+        !publishedCampaignRecipients(contact).some(email => email !== contact.undeliverableEmail);
+      const checkedAt = audiencePending ? contact.audienceCheckedAt?.[appId] : contact.emailPublicationCheckedAt;
+      if ((!audiencePending && !emailPending) || (checkedAt && Date.parse(checkedAt) > now - 86400000)) return [];
+      return [{contact, app, queued, emailPending, checkedAt}];
+    });
+  }).sort((a, b) => Number(b.queued) - Number(a.queued) ||
+    (a.checkedAt || '').localeCompare(b.checkedAt || '') || a.contact.createdAt.localeCompare(b.contact.createdAt));
+  const reviewed = new Set<string>();
+  await Promise.allSettled(work.filter(({contact}) => {
+    if (reviewed.has(contact.id)) return false;
+    reviewed.add(contact.id);
+    return true;
+  }).slice(0, 8).map(({contact, app, emailPending}) => recheckCampaignContact(contact, app, now, emailPending, fetcher)));
 }
 
-async function verifyQueuedContact(contact: Contact, appId: string, now: number, fetcher: typeof fetchPublicText) {
-  const app = db.getApplicationById(appId);
-  if (!app) return;
-  contact.emailPublicationCheckedAt = new Date(now).toISOString();
+async function recheckCampaignContact(contact: Contact, app: Application, now: number, emailPending: boolean, fetcher: typeof fetchPublicText) {
+  const checkedAt = new Date(now).toISOString();
+  contact.audienceCheckedAt = { ...contact.audienceCheckedAt, [app.id]: checkedAt };
+  if (emailPending) contact.emailPublicationCheckedAt = checkedAt;
   db.save();
   try {
     const site = publicUrl(contact.website), source = publicUrl(contact.source);
-    if (host(site.href) !== host(source.href)) return;
-    const pages = [...new Set([source.href, new URL('/',site).href])];
+    if (!host(site.href) || host(site.href) !== host(source.href)) return;
+    const pages = [...new Set([source.href, organizationSourceHome(site)])];
     let context: ResearchCandidate['context'];
     for (let i = 0; i < Math.min(pages.length, 5); i++) {
       if (db.getSchedulerState().automationsPaused) return;
@@ -140,55 +167,31 @@ async function verifyQueuedContact(contact: Contact, appId: string, now: number,
       if (db.getSchedulerState().automationsPaused) return;
       if (!page || host(page.url) !== host(site.href)) continue;
       const result = reviewContactPage(page.text, page.url, app, contact.country, new Date(now), context);
-      context = result.evidence;
-      for (const link of contactLinks(page.text,page.url,isOpenVoley(app))) if (!pages.includes(link)) pages.push(link);
-      const latest = db.getContactById(contact.id);
-      const entry = result.contact?.emailPublications?.[0];
-      if (!latest || host(latest.website) !== host(site.href) || !entry ||
-          (latest.volleyballCoach && entry.email !== normalizeContactEmail(latest.email))) continue;
-      latest.emailPublications = [...(latest.emailPublications || []).filter(item => item.url !== entry.url), entry].slice(-12);
+      if (!context?.topicVerified || result.evidence.topicVerified) context = result.evidence;
+      if (!isOpenVoley(app) || !contact.volleyballCoach) {
+        for (const link of contactLinks(page.text, page.url, isOpenVoley(app))) if (!pages.includes(link)) pages.push(link);
+      }
+      const latest = db.getContactById(contact.id), found = result.contact;
+      if (!latest || latest.website !== contact.website || latest.country !== contact.country || !found ||
+          latest.permission === 'revocado' || ['cliente', 'baja_solicitada', 'descartado'].includes(latest.status)) continue;
+      const sameEmail = Boolean(found.email && normalizeContactEmail(latest.email) === found.email);
+      const samePhone = Boolean(found.phone && whatsappPhone(latest.phone) === found.phone);
+      if (found.volleyballSource && (sameEmail || samePhone) &&
+          (!latest.email || sameEmail) && (!latest.phone || samePhone)) {
+        latest.volleyballSource = found.volleyballSource;
+        latest.volleyballCoach = found.volleyballCoach;
+      }
+      if (found.audienceSources?.[app.id]) latest.audienceSources = { ...latest.audienceSources, ...found.audienceSources };
+      if (found.funeralShiftEvidence) latest.funeralShiftEvidence = found.funeralShiftEvidence;
+      const entry = found.emailPublications?.[0];
+      if (emailPending && entry && (!latest.volleyballCoach || sameEmail)) {
+        latest.emailPublications = [...(latest.emailPublications || []).filter(item => item.url !== entry.url), entry].slice(-12);
+      }
       db.save();
-      if (publishedCampaignRecipients(latest).some(email => email !== latest.undeliverableEmail)) return;
+      if (campaignAudienceAllowed(app, latest) &&
+          (!emailPending || publishedCampaignRecipients(latest).some(email => email !== latest.undeliverableEmail))) return;
     }
-  } catch { /* Keep the draft pending when there is insufficient evidence. */ }
-}
-
-async function reviewExistingVolleyballContact(fetcher: typeof fetchPublicText) {
-  const app = db.getApplications().find(isOpenVoley);
-  if (!app?.campaignsAllowed) return;
-  const contacts = db.getContacts();
-  const candidate = contacts.filter(contact => contact.interestedAppIds.includes(app.id) && contact.website &&
-    contact.permission !== 'revocado' && !['cliente', 'baja_solicitada', 'descartado'].includes(contact.status) &&
-    !volleyballMediaDomain(contact.email?.split('@').pop() || '') && !volleyballRecipientAllowed(app, contact) &&
-    (!contact.volleyballCheckedAt || Date.parse(contact.volleyballCheckedAt) <= Date.now() - 7 * 86400000))
-    .sort((a, b) => (a.volleyballCheckedAt || '').localeCompare(b.volleyballCheckedAt || ''))[0];
-  if (!candidate) return;
-  candidate.volleyballCheckedAt = new Date().toISOString();
-  db.save();
-  try {
-    const site = publicUrl(candidate.website);
-    const pages = [new URL('/', site).href];
-    if (candidate.source && host(candidate.source) === host(site.href) && !pages.includes(candidate.source)) pages.unshift(candidate.source);
-    let context: ResearchCandidate['context'];
-    for (let i = 0; i < pages.length && i < 3; i++) {
-      if (db.getSchedulerState().automationsPaused) return;
-      const page = await fetcher(pages[i]).catch(() => undefined);
-      if (!page || host(page.url) !== host(site.href)) continue;
-      const reviewed = reviewContactPage(page.text, page.url, app, candidate.country, new Date(), context);
-      context = reviewed.evidence;
-      for (const link of contactLinks(page.text, page.url, true)) if (!pages.includes(link)) pages.push(link);
-      const verified = reviewed.contact;
-      const latest = db.getContactById(candidate.id);
-      if (!verified?.volleyballSource || !latest || latest.website !== candidate.website || db.getSchedulerState().automationsPaused) continue;
-      const sameEmail = verified.email && normalizeContactEmail(latest.email || '') === verified.email;
-      const samePhone = verified.phone && whatsappPhone(latest.phone || '') === verified.phone;
-      if (!(sameEmail || samePhone) || (latest.email && !sameEmail) || (latest.phone && !samePhone)) continue;
-      latest.volleyballSource = verified.volleyballSource;
-      latest.volleyballCoach = verified.volleyballCoach;
-      db.save();
-      return;
-    }
-  } catch { /* Keep the contact out of promotions until the source can be verified. */ }
+  } catch { /* A missing or unavailable source stays in review. */ }
 }
 
 export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetchPublicText) {
@@ -197,9 +200,9 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
   try {
     const report=db.getSalesGoalProgress(), goal=report.goal, state=db.getResearchState(), day=accountingDay();
     if (!goal.enabled || report.paused) return;
-    if (goal.sendEmail && report.remaining && fetcher === fetchPublicText) {
-      await verifyQueuedEmailPublications(fetcher);
-      await recoverBouncedContacts(fetcher);
+    if (report.remaining && fetcher === fetchPublicText) {
+      await recheckCampaignContacts(fetcher, goal.sendEmail);
+      if (goal.sendEmail) await recoverBouncedContacts(fetcher);
     }
     if (!goal.discoverContacts || db.getSchedulerState().automationsPaused) return;
     if(state.month!==goal.month)Object.assign(state,{month:goal.month,day,requests:0,visited:[],status:'pending',detail:undefined,lastError:undefined});
@@ -224,21 +227,12 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
       }
       return;
     }
-    if (report.remaining && remaining() > 1 && fetcher === fetchPublicText) {
-      await reviewExistingVolleyballContact(async url => {
-        if (remaining() <= 1) throw new ResearchQuota('Cupo de páginas alcanzado.');
-        state.requests++;
-        db.save();
-        return fetcher(url);
-      });
-    }
     const lastAppResearch=new Map<string,string>();
     for(const c of campaigns){
       if(c.lastResearchAt && c.lastResearchAt>(lastAppResearch.get(c.appId)||''))lastAppResearch.set(c.appId,c.lastResearchAt);
     }
     const eligible=campaigns.filter(c=>{
       if(!campaignStrategyReady(c,db.getApplicationById(c.appId)))return false;
-      if (c.funeralShiftPilot && c.maxContacts && c.stats.contactsCount >= c.maxContacts) return false;
       if(c.researchDay!==day){c.researchDay=day;c.researchCount=0;c.researchQueriesToday=0;}
       if((c.researchNextAttemptAt||0)>Date.now())return false;
       if(c.researchQueue?.some(item=>(item.retryAt||0)<=Date.now()))return true;
@@ -332,7 +326,7 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
         if(reviewed.contact){
           const contact=reviewed.contact;
           const sameWebsite = (record: typeof contact) => {
-            try { return host(record.website) === host(page.url); }
+            try { return Boolean(host(page.url) && host(record.website) === host(page.url)); }
             catch { return false; }
           };
           const foundEmail = ownerEmailCorrection(contact.email) || normalizeContactEmail(contact.email);
@@ -370,6 +364,9 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
                  (!existing.phone || whatsappPhone(existing.phone) === contact.phone))) {
               existing.volleyballSource = contact.volleyballSource;
             }
+            if (canUpdate && sameWebsite(existing) && contact.audienceSources) {
+              existing.audienceSources = { ...existing.audienceSources, ...contact.audienceSources };
+            }
             if (canUpdate && sameWebsite(existing) && contact.funeralShiftEvidence) {
               existing.funeralShiftEvidence = contact.funeralShiftEvidence;
             }
@@ -381,10 +378,10 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
         }
         if (!reviewed.contact?.email || !reviewed.contact.phone || reviewed.contact.emailPublications?.length === 1) {
           const context=reviewed.evidence;
-          if(!context.topicVerified && !candidate.context && new URL(page.url).pathname!=='/') {enqueue({url:new URL('/',page.url).href,context,returnTo:page.url},true);}
+          if(!context.topicVerified && !candidate.context && new URL(page.url).pathname!=='/') {enqueue({url:organizationSourceHome(new URL(page.url)),context,returnTo:page.url},true);}
           if(context.topicVerified && !reviewed.contact?.volleyballCoach){
           for(const url of contactLinks(page.text,page.url,isOpenVoley(app)).reverse())if(url!==page.url)enqueue({url,context},true);
-          const root=new URL('/',page.url).href;
+          const root=organizationSourceHome(new URL(page.url));
           if(page.url!==root && !candidate.context)enqueue({url:root,context,returnTo:page.url},true);
           if(candidate.returnTo&&context.topicVerified&&context.countryVerified)enqueue({url:candidate.returnTo,context},true);
           }

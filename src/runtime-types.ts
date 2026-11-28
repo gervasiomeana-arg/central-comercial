@@ -67,5 +67,9 @@ export type RuntimeOverview = Record<typeof overviewCountKeys[number],number> & 
   appId: string;
   contactsAccepted?: number;
   contactsAttempted?: number;
+  emailPendingVerification?: number;
+  audiencePendingVerification?: number;
+  emailDeliveryDelayed?: number;
+  messagesBounced?: number;
   dailyMarketActivity: string;
 };

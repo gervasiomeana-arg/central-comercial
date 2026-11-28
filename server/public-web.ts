@@ -1,4 +1,5 @@
-import { isGovernmentAudience } from './campaign-audience.js';
+import { organizationSourceHome, organizationSourceKey, socialBusinessProfile } from '../src/organization-source.js';
+import { commercialAudienceEvidence, commercialPageExcluded, isGovernmentAudience } from './campaign-audience.js';
 import { isOpenVoley, volleyballMediaPage, volleyballProfile } from './volleyball-outreach.js';
 import {normalizeContactEmail, usableContactEmail} from '../src/email-policy.js';
 import https from 'node:https';
@@ -52,7 +53,7 @@ const decode = (value: string) => value.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '
   const hex=entity.toLowerCase().startsWith('&#x'), code=parseInt(entity.slice(hex?3:2,-1),hex?16:10);
   return code>0&&code<=0x10ffff?String.fromCodePoint(code):entity;
 });
-const hostKey=(value:string)=>new URL(value).hostname.toLowerCase().replace(/^www\./,'');
+const hostKey = (value: string) => organizationSourceKey(new URL(value));
 const excluded = /(^|\.)(bing|microsoft|google|facebook|instagram|linkedin|youtube|wikipedia|twitter|x)\.(com|org)$/i;
 export function searchLinks(xml: string) {
   return [...new Set([...xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)].flatMap(item => {
@@ -67,13 +68,14 @@ export function contactLinks(html: string, base: string, includeVolleyball = fal
 }
 const word=(text:string,term:string)=>new RegExp(`\\b${normalize(term).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}\\b`).test(normalize(text));
 function organizationData(html:string) {
-  const found:{countries:string[];emails:string[];government:boolean}={countries:[],emails:[],government:false};
+  const found:{countries:string[];emails:string[];government:boolean;types:string[]}={countries:[],emails:[],government:false,types:[]};
   const visit=(value:any,depth=0)=>{
     if(depth>4||!value||typeof value!=='object')return;
     if(Array.isArray(value)){value.slice(0,40).forEach(v=>visit(v,depth+1));return;}
     const type=String(value['@type']||'');
     if(/GovernmentOrganization|GovernmentOffice/i.test(type)) found.government=true;
-    if(/Organization|LocalBusiness|School|SportsClub|SportsActivityLocation|EducationalOrganization/i.test(type)) {
+    if(/Organization|LocalBusiness|School|SportsClub|SportsActivityLocation|EducationalOrganization|ChildCare|FuneralHome|Restaurant|Store|Hotel|ProfessionalService/i.test(type)) {
+      found.types.push(...[value['@type']].flat().filter((item): item is string => typeof item === 'string'));
       const address=Array.isArray(value.address)?value.address:[value.address];
       for(const item of address){const country=item?.addressCountry;const name=typeof country==='string'?country:country?.name||country?.identifier;if(typeof name==='string')found.countries.push(name);}
       for(const email of [value.email].flat())if(typeof email==='string')found.emails.push(email.replace(/^mailto:/i,''));
@@ -90,20 +92,32 @@ export function reviewContactPage(html: string, url: string, app: Application, c
   const clean=html.replace(/<!--[\s\S]*?-->/g,'').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'').replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi,'');
   const text=decode(clean.replace(/<[^>]+>/g,' ')).replace(/\s+/g,' ');
   const hostname = hostKey(url);
-  if (/(?:^|\.)(?:wikipedia\.org|wikimedia\.org|ecured\.cu)$/.test(hostname)) {
-    return {contact:null,evidence:{url,appId:app.id,country,title:hostname,countryVerified:false,topicVerified:false},reason:'Directorio externo; no es la fuente institucional'};
+  if (/(?:^|\.)(?:wikipedia\.org|wikimedia\.org|ecured\.cu)$/.test(hostname || '')) {
+    return {contact:null,evidence:{url,appId:app.id,country,title:hostname || '',countryVerified:false,topicVerified:false},reason:'Directorio externo; no es la fuente institucional'};
   }
   const inherited=context&&context.appId===app.id&&normalize(context.country)===normalize(country)&&hostKey(context.url)===hostKey(url)?context:undefined;
   const structured=organizationData(html), rule=marketFor(country);
   const title=decode(clean.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]?.replace(/<[^>]+>/g,'').replace(/\s+/g,' ').trim()||new URL(url).hostname).slice(0,160);
   const volleyball = isOpenVoley(app);
   const page = new URL(url);
+  const socialProfile = socialBusinessProfile(page);
+  if (!hostname || (socialProfile && app.slug !== 'visibility-ai')) {
+    return {contact:null,evidence:{url,appId:app.id,country,title,countryVerified:false,topicVerified:false},reason:'Sin perfil comercial público verificable'};
+  }
+  const description = [...html.matchAll(/<meta\b[^>]*>/gi)].find(tag => /(?:name|property)=["'](?:og:description|description)["']/i.test(tag[0]))?.[0]
+    .match(/content\s*=\s*(["'])(.*?)\1/i)?.[2] || '';
+  const profileText = socialProfile ? text + ' ' + decode(description) : text;
   const heading = decode(clean.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1]?.replace(/<[^>]+>/g, ' ') || '');
   if (structured.government || isGovernmentAudience({urls:[url],names:[title,heading,inherited?.title ?? '']})) {
     return {contact:null,evidence:{url,appId:app.id,country,title,countryVerified:false,topicVerified:false},
       reason:'Organismo público fuera de las campañas comerciales'};
   }
   const editorial = /property=["']og:type["'][^>]*content=["']article["']|["']@type["']\s*:\s*["'](?:NewsArticle|Article|BlogPosting)["']/i.test(html);
+  const commercialPageTitle = socialProfile ? title.replace(/\s*[|-]\s*(?:Facebook|Instagram)\s*$/i, '') : title;
+  if (commercialPageExcluded(commercialPageTitle, heading, page, editorial)) {
+    return {contact:null,evidence:{url,appId:app.id,country,title,countryVerified:false,topicVerified:false},
+      reason:'Medio, artículo o directorio fuera de las campañas comerciales'};
+  }
   const profile = volleyball ? volleyballProfile(heading, title, page, editorial) ||
     volleyballProfile(title, title, page, editorial) : undefined;
   const main = clean.match(/<main\b[^>]*>([\s\S]*?)<\/main>/i)?.[1];
@@ -117,7 +131,7 @@ export function reviewContactPage(html: string, url: string, app: Application, c
   const phone = /^[1-9]\d{9,14}$/.test(candidatePhone) ? candidatePhone : '';
   const telephone=channelHtml.match(/href\s*=\s*["']tel:\s*(\+[^"']+)["']/i)?.[1].replace(/\D/g,'')||'';
   const volleyballSource = profile ? url : !editorial && !volleyballMediaPage(page) ? inherited?.volleyballSource : undefined;
-  const countryText = rule?.iso === 'MX' ? text.replace(/\b(?:new|nuevo) m[eé]xico\b/gi, '') : text;
+  const countryText = rule?.iso === 'MX' ? profileText.replace(/\b(?:new|nuevo) m[eé]xico\b/gi, '') : profileText;
   const structuredCountry = structured.countries.some(name =>
     (rule?.aliases || [country]).some(alias => normalize(alias) === normalize(name)) || rule?.iso === name.toUpperCase());
   const mexicanRegion = rule?.iso === 'MX' && new URL(url).hostname.endsWith('.mx') &&
@@ -128,23 +142,25 @@ export function reviewContactPage(html: string, url: string, app: Application, c
   const funeralShiftEvidence = app.slug === 'funeraria' && !/directorio|ranking|\blista de\b|\bmejores funerarias\b/i.test(title) &&
     /\b(?:24\s*(?:horas|hrs?\.?|h)\b|nuestras sucursales\b|varias sucursales\b)/i.test(text)
     ? url : inherited?.funeralShiftEvidence;
-  const evidence:ResearchEvidence = { url, appId: app.id, country, title, countryVerified, funeralShiftEvidence,
+  const audienceSource = commercialAudienceEvidence(app, heading + ' ' + commercialPageTitle, profileText, structured.types) ? url : inherited?.audienceSource;
+  const evidence:ResearchEvidence = { url, appId: app.id, country, title, countryVerified, funeralShiftEvidence, audienceSource,
     volleyballSource: volleyball ? volleyballSource : undefined,
-    topicVerified: volleyball ? Boolean(volleyballSource) : Boolean(inherited?.topicVerified || prospectingTerms(app,country).some(term => word(text,term))) };
+    topicVerified: volleyball ? Boolean(volleyballSource) : ['funeraria', 'neuroplaneta', 'visibility-ai'].includes(app.slug)
+      ? Boolean(audienceSource) : Boolean(inherited?.topicVerified || prospectingTerms(app,country).some(term => word(text,term))) };
   if(!evidence.topicVerified)return {contact:null,evidence,reason:volleyball?'Sin actividad propia de voleibol verificada':'Actividad de la organización sin verificar'};
   if(!evidence.countryVerified)return {contact:null,evidence,reason:'País de la organización sin verificar'};
   const visibleEmailText=decode(channelHtml.replace(/<textarea\b[^>]*>[\s\S]*?<\/textarea>/gi,'').replace(/<[^>]+>/g,' '));
   const emails:string[]=visibleEmailText.match(/[A-Z0-9.!#$%&'*+\/=?^_`{|}~-]+@[\p{L}\p{M}\p{N}.-]+\.[A-Z]{2,}/giu)||[];
   for(const link of channelHtml.matchAll(/href\s*=\s*["']mailto:([^"'?]+)(?:\?[^"']*)?["']/gi)) {try{emails.push(decodeURIComponent(decode(link[1])));}catch{/* Malformed mail links are ignored. */}}
   if (profile !== 'coach') emails.push(...structured.emails);
-  const emailHost = hostname.replace(/^www\./, '');
+  const emailHost = page.hostname.replace(/^www\./, '');
   const declared = new Set(profile === 'coach' ? [] : structured.emails.map(normalizeContactEmail));
   for (const link of channelHtml.matchAll(/href\s*=\s*["']mailto:([^"'?]+)(?:\?[^"']*)?["']/gi)) {
     try { declared.add(normalizeContactEmail(decodeURIComponent(decode(link[1])))); } catch {}
   }
   const valid=[...new Set(emails.map(normalizeContactEmail))].filter(email => usableContactEmail(email) && !excludedEmails.has(email) && !excludedMailDomains.has(email.split('@')[1]) && !isGovernmentAudience({email}) &&
     !/^(?:filler@|[^@]+@(?:empresa\.mx|tumarca\.com|mailservice\.com)$)/i.test(email) &&
-    (declared.has(email) || email.split('@')[1] === emailHost || (profile === 'coach' && Boolean(main))) &&
+    (declared.has(email) || (!socialProfile && email.split('@')[1] === emailHost) || (profile === 'coach' && Boolean(main))) &&
     (profile !== 'coach' || !/^(?:info|contacto?|contato|administracion|secretaria|hola)@/.test(email)));
   const institutional = /^(?:info|contacto|contact|administracion|secretaria|hola|contato)@/;
   const email = valid.sort((a, b) => Number(declared.has(b)) - Number(declared.has(a)) ||
@@ -152,7 +168,8 @@ export function reviewContactPage(html: string, url: string, app: Application, c
   if (profile === 'coach' && !email && !phone) return {contact:null,evidence:{...evidence,volleyballSource:undefined,topicVerified:false},reason:'Perfil técnico sin contacto profesional publicado'};
   if(!email&&!phone)return {contact:null,evidence,reason:'Sin email ni enlace de WhatsApp publicados'};
   const additional=inherited?` Actividad y país contrastados también en ${inherited.url}.`:'';
-  const contact:Contact={id:`contact-${randomUUID()}`,orgName:inherited?.title&&!/^(contacto|contact|contato|home|inicio)$/i.test(inherited.title)?inherited.title:title,contactPerson:'',role:'Contacto institucional público',orgType:playbook(app).audience,country,language:marketLanguage(country),timezone:'America/Argentina/Buenos_Aires',website:new URL(url).origin,email,phone,emailPublications:email&&!/\b(?:directorio|ranking|lista de|mejores funerarias)\b/i.test(title)?[{url,email}]:undefined,funeralShiftEvidence,publishedWhatsApp:phone?{number:phone,source:url}:undefined,source:url,sourceReviewDate:now.toISOString(),interestedAppIds:[app.id],assignedTo:'Central Comercial',notes:`Datos publicados por la organización y verificados en su sitio.${additional}`,history:[],preferredChannel:phone?'whatsapp':'email',permission:'desconocido',outreachBasis:'public_business_contact',status:'prospecto',nextFollowUpDate:null,createdAt:now.toISOString(),updatedAt:now.toISOString()};
+  const contact:Contact={id:`contact-${randomUUID()}`,orgName:inherited?.title&&!/^(contacto|contact|contato|home|inicio)$/i.test(inherited.title)?inherited.title:title,contactPerson:'',role:'Contacto institucional público',orgType:playbook(app).audience,country,language:marketLanguage(country),timezone:'America/Argentina/Buenos_Aires',website:socialProfile ? organizationSourceHome(page) : page.origin,email,phone,emailPublications:email&&!/\b(?:directorio|ranking|lista de|mejores funerarias)\b/i.test(title)?[{url,email}]:undefined,funeralShiftEvidence,publishedWhatsApp:phone?{number:phone,source:url}:undefined,source:url,sourceReviewDate:now.toISOString(),interestedAppIds:[app.id],assignedTo:'Central Comercial',notes:`Datos publicados por la organización y verificados en su sitio.${additional}`,history:[],preferredChannel:phone?'whatsapp':'email',permission:'desconocido',outreachBasis:'public_business_contact',status:'prospecto',nextFollowUpDate:null,createdAt:now.toISOString(),updatedAt:now.toISOString()};
+  if (audienceSource) contact.audienceSources = { [app.id]: audienceSource };
   if (volleyball && volleyballSource) contact.volleyballSource = volleyballSource;
   if (profile === 'coach') {
     contact.volleyballCoach = true;
@@ -190,6 +207,6 @@ export function relevantSearchLinks(document:string,app:Application,country:stri
  return [...new Set(entries.flatMap(item=>{try{const u=publicUrl(item.url),text=item.text+' '+u.hostname+u.pathname;
   const topic=prospectingTerms(app,country).some(t=>word(text,t));
   const place=(rule?.aliases||[country]).some(t=>word(text,t))||Boolean(rule && u.hostname.endsWith('.'+rule.iso.toLowerCase()));
-  return !excluded.test(u.hostname)&&!isGovernmentAudience({urls:[u.href]})&&(!isOpenVoley(app)||!volleyballMediaPage(u))&&topic&&place?[u.href]:[];
+  return (!excluded.test(u.hostname) || app.slug === 'visibility-ai' && socialBusinessProfile(u))&&!isGovernmentAudience({urls:[u.href]})&&(!isOpenVoley(app)||!volleyballMediaPage(u))&&topic&&place?[u.href]:[];
  }catch{return [];}}))].slice(0,10);
 }

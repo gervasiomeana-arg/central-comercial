@@ -1,9 +1,7 @@
-import { governmentCampaignContact } from './campaign-audience.js';
-import { volleyballRecipientAllowed } from './volleyball-outreach.js';
+import { campaignAudienceAllowed } from './campaign-audience.js';
 import { accountingDay } from '../src/ledger.js';
 import { isAutomaticNotice } from '../src/email-policy.js';
-import { campaignCountryAllowed } from './campaign-markets.js';
-import {campaignStrategyReady, orderCommercialConversations, unlimitedCampaignOutreach, unlimitedDirectorOutreach,dailyOutreachKeys,outreachKey} from './sales-director.js';
+import {campaignStrategyReady, orderCommercialConversations, unlimitedCampaignOutreach, unlimitedDirectorOutreach, dailyOutreachKeys, outreachKey} from './sales-director.js';
 import {randomUUID,createHash} from 'node:crypto';
 import type {Express} from 'express';
 import {db} from './db.js';
@@ -57,7 +55,7 @@ export function claimWhatsApp(id:string,now=new Date()){
  const scheduledApp = whatsappDispatchApp(now);
  if (!scheduledApp) return null;
  const directorUnlimited=unlimitedDirectorOutreach(report.goal);
- const conversations = report.goal.directorEnabled ? orderCommercialConversations(candidates,now,history) : candidates;
+ const conversations = report.goal.directorEnabled ? orderCommercialConversations(candidates, now, history, 'whatsapp', c => Number(Boolean(db.getContactById(c.contactId)?.volleyballCoach))) : candidates;
  const pilotIds = new Set(db.getCampaigns().filter(c => c.funeralShiftPilot).map(c => c.id));
  conversations.sort((a, b) => Number(pilotIds.has(b.campaignId || '')) - Number(pilotIds.has(a.campaignId || '')));
  for(const conv of conversations){
@@ -69,7 +67,7 @@ export function claimWhatsApp(id:string,now=new Date()){
    if (campaignWhatsAppPaused && (conv.campaignId || !reply)) continue;
    if(reply){if(!report.goal.answerEmail||msg.reviewStatus!=='approved')continue;}
    else{
-    if (governmentCampaignContact(contact) || !volleyballRecipientAllowed(app, contact) || contact.status === 'cliente' || !campaignCountryAllowed(app, contact.country)) continue;
+    if (!campaignAudienceAllowed(app, contact) || contact.status === 'cliente') continue;
     const reviewedAt = Date.parse(contact.sourceReviewDate);
     if (!contact.source?.trim() || !Number.isFinite(reviewedAt) || reviewedAt > now.getTime()) continue;
     if(!report.remaining||!campaign?.autoSendWhatsApp||!campaign.channels.includes('whatsapp')||!db.campaignInActiveRun(campaign.id)||!campaignStrategyReady(campaign,db.getApplicationById(campaign.appId))||!['lista','activa','bloqueada_por_configuracion'].includes(campaign.status)||conv.messages.some(m=>m.direction==='inbound'))continue;
@@ -79,9 +77,11 @@ export function claimWhatsApp(id:string,now=new Date()){
     if(!unlimited&&campaign.dailyLimit<1)continue;
     const day=new Intl.DateTimeFormat('en-CA',{timeZone:campaign.timezone}).format(now),time=new Intl.DateTimeFormat('en-GB',{timeZone:campaign.timezone,hour:'2-digit',minute:'2-digit',hour12:false}).format(now);
     if(day<campaign.startDate||day>campaign.endDate||(!unlimited&&(time<campaign.sendWindowStart||time>=campaign.sendWindowEnd)))continue;
+    // The global 10-attempt rotation applies before any job is claimed.
+    // Existing campaign-specific WhatsApp safeguards can only reduce that ceiling.
     if (campaign.maxContacts !== undefined) {
       const attemptedContacts = new Set(history.filter(c => c.campaignId === campaign.id &&
-        c.messages.some(m => m.direction === 'outbound' && !m.replyToProviderId && m.attemptedAt)).map(c => c.contactId));
+        c.messages.some(m => m.channel === 'whatsapp' && m.direction === 'outbound' && !m.replyToProviderId && m.attemptedAt)).map(c => c.contactId));
       if (!attemptedContacts.has(conv.contactId) && attemptedContacts.size >= campaign.maxContacts) continue;
     }
     if (!unlimited) {

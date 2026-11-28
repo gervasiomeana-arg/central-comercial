@@ -14,6 +14,7 @@ test('commercial email lifecycle persists attempts, stops repeats, routes verifi
     await fs.symlink(path.resolve('node_modules'),path.join(directory,'node_modules'),'junction');
     for(const name of ['db.ts','data-directory.ts','execution-role.ts','sales-director.ts','commercial-catalog.ts','campaign-preparation.ts','commercial-email.ts','commercial-whatsapp.ts','channelTests.ts','discovery-plan.ts', 'campaign-markets.ts', 'volleyball-outreach.ts', 'campaign-audience.ts'])await fs.copyFile(new URL(`../server/${name}`,import.meta.url),path.join(directory,'server',name));
     await fs.copyFile(new URL('../src/whatsapp-policy.ts',import.meta.url),path.join(directory,'src','whatsapp-policy.ts'));
+    await fs.copyFile(new URL('../src/organization-source.ts',import.meta.url),path.join(directory,'src','organization-source.ts'));
     await fs.copyFile(new URL('../src/email-policy.ts',import.meta.url),path.join(directory,'src','email-policy.ts'));
     await fs.copyFile(new URL('../src/ledger.ts',import.meta.url),path.join(directory,'src','ledger.ts'));
     const {db}=await import(pathToFileURL(path.join(directory,'server','db.ts')).href);
