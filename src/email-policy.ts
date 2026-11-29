@@ -1,9 +1,10 @@
 import { organizationSourceKey } from './organization-source.js';
 import type {Contact, Conversation, Message} from './types.js';
 
+export const funerariaMaganaEmail = 'contacto@funerariamagana.com';
+const obsoleteMaganaDomain = 'xn--funerariamagaa-2nb.com';
+
 const ownerEmailCorrections: ReadonlyMap<string, string> = new Map([
-  ['contacto@funerariamagana.com', 'contacto@xn--funerariamagaa-2nb.com'],
-  ['contact@xn--funerariamagaa-2nb.com', 'contacto@xn--funerariamagaa-2nb.com'],
   ['contato@huiosweb.com.br', 'contact@huiosweb.com.br'],
   ['caring@jennyjennyfoundation.com', 'jennyjennyfoundation@gmail.com'],
 ]);
@@ -22,14 +23,14 @@ export function normalizeContactEmail(value: string): string {
 }
 
 export function ownerEmailCorrection(value: string | undefined): string | undefined {
-  return ownerEmailCorrections.get(normalizeContactEmail(value || ''));
+  const email = normalizeContactEmail(value || '');
+  if (email === 'contacto@' + obsoleteMaganaDomain || email === 'contact@' + obsoleteMaganaDomain) return funerariaMaganaEmail;
+  return ownerEmailCorrections.get(email);
 }
 
 export function campaignEmailAddress(value: string): string {
   return ownerEmailCorrection(value) || normalizeContactEmail(value);
 }
-
-export const funerariaMaganaEmail = 'contacto@xn--funerariamagaa-2nb.com';
 
 // Syntax is not proof of ownership or publication. This final guard also rejects
 // common form examples; legitimate addresses on free-mail domains remain valid.
@@ -46,7 +47,7 @@ export function exampleContactEmail(value: unknown): boolean {
 }
 export function unexpectedEmailDomain(email: string, website?: string) {
   const domain = normalizeContactEmail(email).split('@')[1];
-  if (domain === 'digitalawah.com.watsof.com') return true;
+  if (domain === 'digitalawah.com.watsof.com' || domain === obsoleteMaganaDomain) return true;
   if (!domain || !website) return false;
   try {
     const host = new URL(website).hostname.toLowerCase().replace(/^www\./, '').replace(/\.$/, '');
@@ -79,8 +80,17 @@ export function emailPromotionHold(messages: Message[], now = Date.now()) {
 }
 
 export function recoverableEmailFailure(diagnostic: string, status?: string) {
-  return invalidEmailDestination(diagnostic, status) || /^(?:4\.4\.[1-7])$/.test(status || '') ||
+  return invalidEmailDestination(diagnostic, status) || status === '4.1.1' || /^4\.4\.[1-7]$/.test(status || '') ||
     /\b550[ -]5\.4\.1\b.{0,160}recipient address rejected/i.test(diagnostic);
+}
+
+export function promotionalAddressOnHold(message: Message, now: number) {
+  if (message.channel !== 'email' || message.direction !== 'outbound' ||
+      message.replyToProviderId || !message.approvedRecipient) return false;
+  const code = message.emailDeliveryStatus || '';
+  if (message.status === 'fallido') return code === '4.1.1' || /^4\.4\.[1-7]$/.test(code);
+  const at = Date.parse(message.emailDelayAt || '');
+  return message.status === 'aceptado_proveedor' && code === '4.1.1' && at <= now && at > now - 48 * 3600000;
 }
 
 export function emailDomainsWithDeliveryProblems(messages: Message[], now: number) {
@@ -139,7 +149,9 @@ export function publishedCampaignRecipients(contact: Contact): string[] {
     if (!host) return [];
     for (const entry of contact.emailPublications ?? []) {
       const page = new URL(entry.url);
-      const email = campaignEmailAddress(entry.email);
+      const raw = normalizeContactEmail(entry.email);
+      const email = campaignEmailAddress(raw);
+      if (email === funerariaMaganaEmail && raw !== email) continue;
       if (page.protocol !== 'https:' || organizationSourceKey(page) !== host || !usableContactEmail(email, contact.website)) continue;
       pages.set(page.pathname.replace(/\/+$/, '') || '/', email);
     }

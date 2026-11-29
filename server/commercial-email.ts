@@ -1,7 +1,7 @@
 import { campaignAudienceAllowed, governmentCampaignContact } from './campaign-audience.js';
 import { campaignWhatsAppPaused, whatsappAuthorized, whatsappCampaignEligible, whatsappPhone } from '../src/whatsapp-policy.js';
 import { marketLanguage } from './campaign-markets.js';
-import {campaignEmailAddress, emailDomainsWithDeliveryProblems, emailPromotionHold, invalidEmailDestination, normalizeContactEmail, recoverableEmailFailure, isAutomaticNotice, isReferralAcknowledgement, publishedCampaignRecipients, usableContactEmail} from '../src/email-policy.js';
+import {campaignEmailAddress, emailDomainsWithDeliveryProblems, emailPromotionHold, invalidEmailDestination, normalizeContactEmail, promotionalAddressOnHold, recoverableEmailFailure, isAutomaticNotice, isReferralAcknowledgement, publishedCampaignRecipients, usableContactEmail} from '../src/email-policy.js';
 import {campaignStrategyReady, orderCommercialConversations, unlimitedCampaignOutreach, unlimitedDirectorOutreach} from './sales-director.js';
 import { randomUUID, createHash } from 'node:crypto';
 import type { Express } from 'express';
@@ -55,24 +55,23 @@ export function claimCommercialEmail(id: string, now = new Date()) {
   const invalid = new Set(all.filter(m => m.channel === 'email' && m.status === 'fallido' &&
     m.approvedRecipient && invalidEmailDestination(m.serviceError || '')).map(m => m.approvedRecipient!.toLowerCase()));
   const delayedDomains = emailDomainsWithDeliveryProblems(all, now.getTime());
-  // Do not start the same app's promotion again at an address with a final connection failure.
-  const finalConnectionFailures = new Set(db.getConversations().flatMap(conversation =>
-    conversation.messages.filter(message => message.channel === 'email' && message.direction === 'outbound' &&
-      !message.replyToProviderId && message.status === 'fallido' && /^4\.4\.[1-7]$/.test(message.emailDeliveryStatus || '') &&
-      message.approvedRecipient).map(message => JSON.stringify([conversation.appId, normalizeContactEmail(message.approvedRecipient!)]))));
+  const addressHolds = new Set(db.getConversations().flatMap(conversation =>
+    conversation.messages.filter(message => promotionalAddressOnHold(message, now.getTime()))
+      .map(message => JSON.stringify([conversation.appId, normalizeContactEmail(message.approvedRecipient!)]))));
 
   const directorUnlimited = unlimitedDirectorOutreach(goal);
   for (const conv of goal.directorEnabled ? orderCommercialConversations(db.getConversations(), now, undefined, 'email', c => Number(Boolean(db.getContactById(c.contactId)?.volleyballCoach))) : db.getConversations()) {
     const app = db.getApplicationById(conv.appId), contact = db.getContactById(conv.contactId), campaign = conv.campaignId ? db.getCampaignById(conv.campaignId) : undefined;
     if (!app || app.status !== 'lista' || !app.campaignsAllowed || !contact || contact.status === 'baja_solicitada' || contact.status === 'descartado' || contact.permission === 'revocado') continue;
     if (!contact.source || !Number.isFinite(Date.parse(contact.sourceReviewDate)) || Date.parse(contact.sourceReviewDate) > now.getTime()) continue;
+    const addressOnHold = (email: string) => addressHolds.has(JSON.stringify([app.id, normalizeContactEmail(email)]));
     for (const msg of conv.messages) {
       if (msg.channel !== 'email' || msg.direction !== 'outbound' || (msg.status !== 'preparado' && !(msg.status === 'pendiente' && campaign?.mode === 'automatico' && !msg.replyToProviderId)) || msg.replacementMessageId || msg.reviewStatus === 'rejected' || msg.attemptedAt) continue;
       const replying = Boolean(msg.replyToProviderId);
       const defaultRecipient = replying ? normalizeContactEmail(contact.email || '') : campaignEmailAddress(contact.email || '');
       const discoveredPromotion = !replying && contact.outreachBasis === 'public_business_contact';
       const verified = discoveredPromotion ? publishedCampaignRecipients(contact).filter(email =>
-        !invalid.has(email) && !governmentCampaignContact(contact, email) && email !== contact.undeliverableEmail && !delayedDomains.has(email.split('@')[1])) : [];
+        !invalid.has(email) && !addressOnHold(email) && !governmentCampaignContact(contact, email) && email !== contact.undeliverableEmail && !delayedDomains.has(email.split('@')[1])) : [];
       const approvedRecipient = msg.approvedRecipient && (replying ? normalizeContactEmail : campaignEmailAddress)(msg.approvedRecipient);
       const campaignRecipient = msg.campaignRecipient && campaignEmailAddress(msg.campaignRecipient);
       const recipient = replying ? approvedRecipient || defaultRecipient
@@ -81,7 +80,7 @@ export function claimCommercialEmail(id: string, now = new Date()) {
           (discoveredPromotion && !verified.includes(recipient))) continue;
       if (replying) { if (!goal.answerEmail || msg.reviewStatus !== 'approved') continue; }
       else {
-        if (finalConnectionFailures.has(JSON.stringify([app.id, normalizeContactEmail(recipient)]))) continue;
+        if (addressOnHold(recipient)) continue;
         if (!campaignAudienceAllowed(app, contact, recipient) || contact.status === 'cliente' || delayedDomains.has(recipient.split('@')[1]) || promotionHold) continue;
         if (!goal.sendEmail || !report.remaining || campaign&&!campaignStrategyReady(campaign,app) || (campaign && !db.campaignInActiveRun(campaign.id)) || (campaign?.goalMonth && (campaign.goalMonth !== goal.month || !goal.countries.includes(campaign.country))) || !campaign?.autoSendEmail || !campaign.channels.includes('email') || !['lista','activa','bloqueada_por_configuracion'].includes(campaign.status) || conv.messages.some(m => m.direction === 'inbound')) continue;
         if (contact.permission !== 'autorizado' && !(contact.permission === 'desconocido' && campaign.allowPublicEmail && contact.outreachBasis === 'public_business_contact')) continue;
@@ -181,7 +180,7 @@ export function recordCommercialBounce(input: { references?: unknown; recipient?
     message.emailDeliveryStatus = input.status;
     delete message.emailDelayAt;
     message.serviceError = 'Rebote permanente confirmado: ' + input.status + (diagnostic ? ' · ' + diagnostic : '');
-    if (recoverableEmailFailure(diagnostic, input.status) && !input.status.startsWith('4.')) {
+    if (recoverableEmailFailure(diagnostic, input.status) && (!input.status.startsWith('4.') || input.status === '4.1.1')) {
       for (const contact of db.getContacts().filter(c => c.email?.trim().toLowerCase() === recipient)) contact.undeliverableEmail = recipient;
     }
     const campaign = conversation.campaignId ? db.getCampaignById(conversation.campaignId) : undefined;

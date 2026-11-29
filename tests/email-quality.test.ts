@@ -68,3 +68,33 @@ test('conserva en pausa un dominio con fallo reciente aunque cambie el nombre de
  assert.equal(emailDomainsWithDeliveryProblems(failures, now).has('contact@huiosweb.com.br'.split('@')[1]), true);
  assert.equal(emailDomainsWithDeliveryProblems(failures, now + 49 * 3600000).size, 0);
 });
+
+test('Magaña conserva el dominio publicado y sus alias obsoletos no cuentan como prueba', async () => {
+ const { campaignEmailAddress, publishedCampaignRecipients } = await import('../src/email-policy.js');
+ const correct = 'contacto@funerariamagana.com';
+ const obsolete = 'contacto@xn--funerariamagaa-2nb.com';
+ const website = 'https://funerariamagana.com';
+ assert.equal(campaignEmailAddress(correct), correct);
+ assert.equal(campaignEmailAddress(obsolete), correct);
+ assert.equal(usableContactEmail(obsolete), false);
+ const contact = {email: obsolete, website, emailPublications: [
+   {url: website, email: obsolete}, {url: website + '/contacto', email: correct},
+ ]} as import('../src/types.js').Contact;
+ assert.deepEqual(publishedCampaignRecipients(contact), []);
+ contact.emailPublications![0].email = correct;
+ assert.deepEqual(publishedCampaignRecipients(contact), [correct]);
+});
+
+test('distingue demora 4.1.1 de fallo final y limita la espera al buzón afectado', async () => {
+ const { promotionalAddressOnHold, recoverableEmailFailure, emailDomainsWithDeliveryProblems } = await import('../src/email-policy.js');
+ const now = Date.parse('2026-11-29T14:00:00Z');
+ const message = {channel:'email', direction:'outbound', status:'aceptado_proveedor',
+   emailDeliveryStatus:'4.1.1', approvedRecipient:'support@affandigitalagency.com',
+   emailDelayAt:'2026-11-29T12:00:00Z'} as import('../src/types.js').Message;
+ assert.equal(promotionalAddressOnHold(message, now), true);
+ assert.equal(promotionalAddressOnHold(message, now + 49 * 3600000), false);
+ const failed = {...message, status:'fallido' as const, emailFailureAt:'2026-11-29T12:00:00Z'};
+ assert.equal(promotionalAddressOnHold(failed, now + 49 * 3600000), true);
+ assert.equal(recoverableEmailFailure('Recipient address rejected: unverified address', '4.1.1'), true);
+ assert.equal(emailDomainsWithDeliveryProblems([failed], now).size, 0);
+});

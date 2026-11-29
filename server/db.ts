@@ -225,12 +225,14 @@ class DatabaseManager {
     contact.email = email;
     contact.updatedAt = new Date().toISOString();
     if (corrected) {
-      contact.undeliverableEmail = original;
+      if (email !== funerariaMaganaEmail || !contact.undeliverableEmail) contact.undeliverableEmail = original;
       contact.history ||= [];
       contact.history.push({
         id: `owner-email-correction-${contact.id}-${contact.updatedAt}`, timestamp: contact.updatedAt,
         type: 'nota', author: 'Administrador',
-        description: `Corrección de correo indicada por el titular: ${original} → ${email}.`,
+        description: email === funerariaMaganaEmail
+          ? `Dominio antiguo descartado. Dirección publicada de Funeraria Magaña: ${email}.`
+          : `Corrección de correo indicada por el titular: ${original} → ${email}.`,
       });
     }
     for (const thread of conversations) {
