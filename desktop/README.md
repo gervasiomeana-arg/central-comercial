@@ -48,6 +48,8 @@ No se instalan programas ni modelos en silencio. La app web no puede instalar so
 
 Se recomienda `qwen3.5:2b` para equipos con menos de 16 GB y `qwen3.5:4b` a partir de 16 GB; se reutiliza el modelo 2b si el 4b no está instalado. Esta selección es orientativa, no garantía de velocidad. Con menos de 6 GB no se arranca automáticamente la IA local. `OPENJARVIS_MODEL` permite elegir explícitamente otro modelo ya instalado; no se cambia por otro si se indicó esa variable.
 
+Para comparar el 2B con una versión local de 4B, abrir `PROBAR_IA_LOCAL.bat` en la versión actualizada. Si falta `qwen3.5:4b-q4_K_M`, lo descarga de Ollama (unos 3,3 GB). Se comparan 12 casos comerciales simulados y se conserva el resultado en `runtime/model-evaluation.json`. El 4B se elige si mejora la puntuación, obtiene al menos 10 aciertos y evita todas las aprobaciones indebidas. Si el 4B elegido falla al cargar después, Central vuelve al 2B disponible para esa sesión. La comparación no solicita datos de clientes ni genera envíos. El iniciador conserva el funcionamiento habitual del correo y la sesión de WhatsApp.
+
 El supervisor inicia OpenJarvis con motor Ollama y agente `simple`, en `127.0.0.1:8765`, con un perfil propio de Central Comercial. No conecta canales ni herramientas de shell al modelo. No hereda claves de proveedores cloud o contraseñas de correo. La configuración gestionada se guarda en `%LOCALAPPDATA%\CentralComercial\runtime\intelligence`; el perfil personal de OpenJarvis se conserva. El puente se conecta al modelo desde esta misma computadora; el usuario no necesita abrir una segunda interfaz de OpenJarvis.
 
 ## Límites claros

@@ -10,6 +10,7 @@ import { retryDelay, upgradeWorker, atomicJSON, readOwnerReport, waitForChildExi
 import { saveCheckpoint } from './checkpoint.mjs';
 import { prepareLocalRecords, dependenciesReady, installDependencies, installWhatsAppDependencies } from './local-app.mjs';
 import { findOllamaExecutable, ollamaModels, verifyLocalOllamaModel, missingWindowsOllamaRunner, repairWindowsOllama } from './ollama-runtime.mjs';
+import { candidateLocalModel, currentLocalModel, evaluateLocalModels, preferredEvaluatedModel } from './model-evaluation.mjs';
 import { activeRelease, refreshInstalledUpdater } from './auto-update.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -29,7 +30,9 @@ const idFile = path.join(runtimeDir, 'id');
 const workerId = fs.existsSync(idFile) ? fs.readFileSync(idFile, 'utf8').trim() : randomUUID();
 fs.writeFileSync(idFile, workerId, { mode: 0o600 });
 const startedAt = Date.now(), ramGB = Math.round(os.totalmem() / 1024 ** 3);
-let model = selectedModel(ramGB, process.env.OPENJARVIS_MODEL);
+const requestedModel = process.env.OPENJARVIS_MODEL;
+let model = selectedModel(ramGB, requestedModel);
+const evaluationStop = new AbortController();
 const components = { email: 'missing', whatsapp: 'missing', intelligence: 'missing' };
 const issues = new Set(), children = new Set();
 const intentionalStops = new WeakSet();
@@ -275,6 +278,7 @@ const profile = path.join(runtimeDir, 'intelligence'); fs.mkdirSync(profile, { r
 fs.writeFileSync(path.join(profile, 'config.toml'), '[engine]\ndefault = "ollama"\n[server]\nhost = "127.0.0.1"\nport = 8765\nagent = ""\n');
 const jarvis = findJarvis();
 async function startIntelligence() {
+  const evaluate = !diagnosticMode && !requestedModel && process.env.CENTRAL_EVALUATE_LOCAL_AI === 'true';
   if (ramGB < 6) { issues.add('low_memory'); log('intelligence', 'Memoria insuficiente para iniciar automáticamente el modelo local recomendado.'); return; }
   if (!jarvis) { issues.add('jarvis_missing'); log('intelligence', 'OpenJarvis aún no está instalado. El correo y los informes escritos siguen disponibles.'); return; }
 
@@ -300,28 +304,51 @@ async function startIntelligence() {
 
   try {
     let available = await availableModels();
+    let evaluatedModel = !requestedModel && preferredEvaluatedModel(runtimeDir);
+    if (evaluate && evaluatedModel) {
+      log('intelligence', `Se conserva la evaluación guardada. Modelo elegido: ${evaluatedModel}.`);
+    }
+    if (evaluate && !evaluatedModel) {
+      try {
+        const result = await evaluateLocalModels(runtimeDir, available, evaluationStop.signal, line => log('intelligence', line));
+        log('intelligence', `Qwen 2B: ${result.baseline.correct}/${result.total}. Qwen 4B: ${result.candidate.correct}/${result.total}. Modelo elegido: ${result.preferredModel}.`);
+        evaluatedModel = result.preferredModel;
+        available = await ollamaModels();
+      } catch (error) {
+        if (stopping) return;
+        log('intelligence', `Evaluación pendiente: ${error.message}.`);
+      }
+    }
     const availableModel = name => available.some(entry => entry.name === name || entry.model === name);
-    if (!process.env.OPENJARVIS_MODEL && !availableModel(model) && availableModel('qwen3.5:2b')) model = 'qwen3.5:2b';
+    if (evaluatedModel && availableModel(evaluatedModel)) model = evaluatedModel;
+    if (!requestedModel && !availableModel(model) && availableModel(currentLocalModel)) model = currentLocalModel;
     if (!availableModel(model)) { issues.add('model_missing'); log('intelligence', `Falta el modelo local ${model}.`); return; }
     try {
       await verifyLocalOllamaModel(model);
     } catch (error) {
-      if (stopping || process.platform !== 'win32' ||
-          (error.code !== 'OLLAMA_RUNNER_MISSING' && !await missingWindowsOllamaRunner(findOllamaExecutable()))) throw error;
-      log('intelligence', 'Falta el ejecutable de inferencia de Ollama. Reparando con WinGet; los modelos se conservan.');
-      if (ownedOllama) {
-        const closed = waitForChildExit(ownedOllama, 5000);
-        intentionalStops.add(ownedOllama);
-        if (ownedOllama.connected) ownedOllama.disconnect();
-        if (!await closed) throw new Error('Ollama sigue cerrándose. La reparación no arrancó.');
-        ownedOllama = undefined;
+      if (stopping) return;
+      if (model === candidateLocalModel && !requestedModel && availableModel(currentLocalModel) && error.code !== 'OLLAMA_RUNNER_MISSING') {
+        log('intelligence', 'El modelo 4B no pudo cargar. Se recupera el 2B para esta sesión.');
+        model = currentLocalModel;
+        await verifyLocalOllamaModel(model);
+      } else {
+        if (process.platform !== 'win32' ||
+            (error.code !== 'OLLAMA_RUNNER_MISSING' && !await missingWindowsOllamaRunner(findOllamaExecutable()))) throw error;
+        log('intelligence', 'Falta el ejecutable de inferencia de Ollama. Reparando con WinGet; los modelos se conservan.');
+        if (ownedOllama) {
+          const closed = waitForChildExit(ownedOllama, 5000);
+          intentionalStops.add(ownedOllama);
+          if (ownedOllama.connected) ownedOllama.disconnect();
+          if (!await closed) throw new Error('Ollama sigue cerrándose. La reparación no arrancó.');
+          ownedOllama = undefined;
+        }
+        if (stopping) return;
+        await repairWindowsOllama(runtimeDir);
+        if (stopping) return;
+        available = await availableModels();
+        if (!availableModel(model)) { issues.add('model_missing'); log('intelligence', `Ollama no encontró el modelo local ${model} después de la reparación.`); return; }
+        await verifyLocalOllamaModel(model);
       }
-      if (stopping) return;
-      await repairWindowsOllama(runtimeDir);
-      if (stopping) return;
-      available = await availableModels();
-      if (!availableModel(model)) { issues.add('model_missing'); log('intelligence', `Ollama no encontró el modelo local ${model} después de la reparación.`); return; }
-      await verifyLocalOllamaModel(model);
     }
     if (stopping) return;
     const probe = http.createServer();
@@ -407,7 +434,7 @@ await heartbeat(); timer = setInterval(() => void heartbeat(), 20000);
 if (process.platform === 'win32') spawn('rundll32.exe', ['url.dll,FileProtocolHandler', config.url.href], { windowsHide: true, stdio: 'ignore' }).on('error', () => {});
 async function stop() {
   clearInterval(whatsappLinkTimer);
-  if (stopping) return; stopping = true; clearInterval(timer);clearInterval(backupTimer);
+  if (stopping) return; stopping = true; evaluationStop.abort();clearInterval(timer);clearInterval(backupTimer);
   fs.writeFileSync(path.join(runtimeDir, 'manual-stop'), String(Date.now()));
   for (const retry of retryTimers) clearTimeout(retry);
   // Keep the local backend available while WhatsApp closes Chromium and saves its profile.
