@@ -25,3 +25,24 @@ test('el resumen no ofrece correos de ejemplo ni cuenta notas de contactos desca
  const report=operationalSummary(app,'2026-11',contacts,[],conversations,[],[]);
  assert.equal(report.contactsAvailable,1);assert.equal(report.prepared,1);
 });
+
+test('rechaza dominios agregados tras el dominio institucional, sin recortarlos ni bloquear subdominios propios', async () => {
+ const { publishedCampaignRecipients } = await import('../src/email-policy.js');
+ const website = 'https://digitalawah.com';
+ const wrong = 'info@digitalawah.com.watsof.com';
+ const right = 'info@digitalawah.com';
+ const page = '<title>Agencia digital Jamaica</title><h1>Agencia digital Jamaica</h1><p>Nuestros servicios.</p>';
+ const review = reviewContactPage(page + `<a href="mailto:${wrong}">Correo anterior</a><p>${right}</p>`, website, app, 'Jamaica');
+ assert.equal(review.contact?.email, right);
+ assert.equal(usableContactEmail(wrong), false);
+ assert.equal(usableContactEmail('hola@empresa.com.hosting.net', 'https://www.empresa.com'), false);
+ assert.equal(usableContactEmail('hola@mail.empresa.com', 'https://www.empresa.com'), true);
+ assert.equal(usableContactEmail('hola@empresa.com.ar', 'https://www.empresa.com.ar'), true);
+ const contact = review.contact!;
+ assert.deepEqual(publishedCampaignRecipients({ ...contact, emailPublications: [
+   {url: website, email: wrong}, {url: website + '/about-us/', email: wrong}
+ ] }), []);
+ assert.deepEqual(publishedCampaignRecipients({ ...contact, emailPublications: [
+   {url: website, email: right}, {url: website + '/about-us/', email: right}
+ ] }), [right]);
+});

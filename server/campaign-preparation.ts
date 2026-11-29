@@ -111,7 +111,7 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
     if (!campaignAudienceAllowed(app, contact)) { skip('Sin evidencia del público autorizado para esta aplicación'); continue; }
     if (responded.has(contact.id)) { skip('Ya respondió: revisar conversación'); continue; }
     const email = contact.email?.trim().toLowerCase() || '';
-    const emailUsable = emailAllowed && usableContactEmail(email) && contact.undeliverableEmail !== email;
+    const emailUsable = emailAllowed && usableContactEmail(email, contact.website) && contact.undeliverableEmail !== email;
     const threads = threadsByContact.get(contact.id);
     if (!threads) {
       if (whatsappAllowed && whatsappSlot && ((preferWhatsApp && campaign.autoSendWhatsApp !== false) || !emailUsable)) prepare(contact, 'whatsapp', []);

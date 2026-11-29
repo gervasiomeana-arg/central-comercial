@@ -43,10 +43,21 @@ export function exampleContactEmail(value: unknown): boolean {
  const exampleName=/^(?:tu|tucorreo|tuemail|you|your|yourname|nombre|usuario|name|email|correo|test|example|ejemplo)(?:[._+-]?(?:name|email|correo|\d+))?$/;
  return exampleDomain.test(domain)&&exampleName.test(local);
 }
-export function usableContactEmail(value: unknown): value is string {
+export function unexpectedEmailDomain(email: string, website?: string) {
+  const domain = normalizeContactEmail(email).split('@')[1];
+  if (domain === 'digitalawah.com.watsof.com') return true;
+  if (!domain || !website) return false;
+  try {
+    const host = new URL(website).hostname.toLowerCase().replace(/^www\./, '').replace(/\.$/, '');
+    // A hostname placed before another domain belongs to that other domain.
+    return host.includes('.') && domain.startsWith(host + '.');
+  } catch { return false; }
+}
+
+export function usableContactEmail(value: unknown, website?: string): value is string {
  if(typeof value!=='string')return false;
  const email=value.trim().toLowerCase();
- return email.length<=200&&/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(email)&&!/\.(png|jpg|webp|svg|css|js)$/.test(email)&&!/^(?:no[-_.]?reply|do[-_.]?not[-_.]?reply)@/.test(email)&&!/(?:^|\.)hostingersite\.com$/.test(email.split('@')[1])&&!exampleContactEmail(email);
+ return !unexpectedEmailDomain(email, website)&&email.length<=200&&/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(email)&&!/\.(png|jpg|webp|svg|css|js)$/.test(email)&&!/^(?:no[-_.]?reply|do[-_.]?not[-_.]?reply)@/.test(email)&&!/(?:^|\.)hostingersite\.com$/.test(email.split('@')[1])&&!exampleContactEmail(email);
 }
 
 export function emailPromotionHold(messages: Message[], now = Date.now()) {
@@ -128,7 +139,7 @@ export function publishedCampaignRecipients(contact: Contact): string[] {
     for (const entry of contact.emailPublications ?? []) {
       const page = new URL(entry.url);
       const email = campaignEmailAddress(entry.email);
-      if (page.protocol !== 'https:' || organizationSourceKey(page) !== host || !usableContactEmail(email)) continue;
+      if (page.protocol !== 'https:' || organizationSourceKey(page) !== host || !usableContactEmail(email, contact.website)) continue;
       pages.set(page.pathname.replace(/\/+$/, '') || '/', email);
     }
   } catch { return []; }

@@ -2,7 +2,7 @@ import { campaignAudienceAllowed, governmentCampaignContact } from './campaign-a
 import { isOpenVoley } from './volleyball-outreach.js';
 import { organizationSourceHome, organizationSourceKey } from '../src/organization-source.js';
 import { Resolver } from 'node:dns/promises';
-import { emailDomainsWithDeliveryProblems, recoverableEmailFailure, normalizeContactEmail, ownerEmailCorrection, publishedCampaignRecipients } from '../src/email-policy.js';
+import { emailDomainsWithDeliveryProblems, recoverableEmailFailure, normalizeContactEmail, ownerEmailCorrection, publishedCampaignRecipients, unexpectedEmailDomain } from '../src/email-policy.js';
 import { whatsappPhone } from '../src/whatsapp-policy.js';
 import { campaignCountryAllowed, mexicoRegions } from './campaign-markets.js';
 import {searchRequest} from './discovery-plan.js';
@@ -186,6 +186,11 @@ async function recheckCampaignContact(contact: Contact, app: Application, now: n
       const entry = found.emailPublications?.[0];
       if (emailPending && entry && (!latest.volleyballCoach || sameEmail)) {
         latest.emailPublications = [...(latest.emailPublications || []).filter(item => item.url !== entry.url), entry].slice(-12);
+      }
+      const verifiedEmails = publishedCampaignRecipients(latest);
+      if (emailPending && unexpectedEmailDomain(latest.email, latest.website) &&
+          verifiedEmails.length === 1 && verifiedEmails[0] !== latest.undeliverableEmail) {
+        latest.email = verifiedEmails[0];
       }
       db.save();
       if (campaignAudienceAllowed(app, latest) &&

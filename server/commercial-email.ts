@@ -71,7 +71,7 @@ export function claimCommercialEmail(id: string, now = new Date()) {
       const campaignRecipient = msg.campaignRecipient && campaignEmailAddress(msg.campaignRecipient);
       const recipient = replying ? approvedRecipient || defaultRecipient
         : discoveredPromotion ? campaignRecipient ?? verified[0] : defaultRecipient;
-      if (!usableContactEmail(recipient) || invalid.has(recipient) || contact.undeliverableEmail === recipient ||
+      if (!usableContactEmail(recipient, replying ? undefined : contact.website) || invalid.has(recipient) || contact.undeliverableEmail === recipient ||
           (discoveredPromotion && !verified.includes(recipient))) continue;
       if (replying) { if (!goal.answerEmail || msg.reviewStatus !== 'approved') continue; }
       else {
