@@ -1,4 +1,5 @@
 import { Resolver } from 'node:dns/promises';
+import { isIP } from 'node:net';
 import { createHash } from 'node:crypto';
 export function smtpRecipient(value) {
   if (typeof value !== 'string') return undefined;
@@ -65,16 +66,24 @@ export function collectBounces(mail, originalHeaders, threads, sender) {
 
 
 const domainCache = new Map();
-export async function hasInvalidMailDomain(address, {requireMx = false} = {}) {
+function publicMailExchanger(exchange) {
+  const hostname = String(exchange || '').toLowerCase().replace(/\.$/, '');
+  return hostname.includes('.') && !isIP(hostname) &&
+    !/(?:^|\.)(?:localhost|local|localdomain|internal|test|invalid|example)$/.test(hostname);
+}
+
+/** @param {string} address
+ * @param {{requireMx?: boolean, resolver?: Pick<Resolver, 'resolveMx' | 'resolve4' | 'resolve6'>}} [options]
+ */
+export async function hasInvalidMailDomain(address, {requireMx = false, resolver = new Resolver({ timeout: 2000, tries: 2 })} = {}) {
   const domain = address.split('@').at(-1).toLowerCase();
   const key = `${domain}:${requireMx}`;
   const cached = domainCache.get(key);
   if (cached?.expiresAt > Date.now()) return cached.invalid;
-  const resolver = new Resolver({ timeout: 2000, tries: 2 });
   let invalid;
   try {
     const records = await resolver.resolveMx(domain);
-    if (records.length) invalid = records.every(record => !record.exchange || record.exchange === '.');
+    if (records.length) invalid = records.every(record => !publicMailExchanger(record.exchange));
   } catch (error) {
     if (error.code === 'ENOTFOUND') invalid = true;
     else if (error.code !== 'ENODATA') return false;

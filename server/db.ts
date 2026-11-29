@@ -1,4 +1,4 @@
-import { campaignAudienceAllowed, governmentCampaignContact } from './campaign-audience.js';
+import { campaignAudienceAllowed, governmentCampaignContact, mediaCampaignContact } from './campaign-audience.js';
 import {repairDiscoveryPlan} from './discovery-plan.js';
 import {nonInterestOnlyContacts,campaignEmailAddress,funerariaMaganaEmail,normalizeContactEmail,ownerEmailCorrection,publishedCampaignRecipients,exampleContactEmail,isAutomaticNotice,isReferralAcknowledgement,usableContactEmail} from '../src/email-policy.js';
 import {campaignWhatsAppPaused, whatsappCampaignEligible} from '../src/whatsapp-policy.js';
@@ -299,10 +299,10 @@ class DatabaseManager {
       const contact = contactsById.get(thread.contactId);
       const recipient = message.channel === 'email' ? message.campaignRecipient || message.approvedRecipient || contact?.email : contact?.email;
       if (contact && thread.campaignId && !message.replyToProviderId && message.reviewStatus !== 'rejected' &&
-          governmentCampaignContact(contact, recipient)) {
+          (governmentCampaignContact(contact, recipient) || mediaCampaignContact(contact, recipient))) {
         message.reviewStatus = 'rejected';
         message.reviewedAt = new Date().toISOString();
-        message.reviewedBy = 'Regla comercial: organismo público fuera de campaña';
+        message.reviewedBy = 'Regla comercial: medio u organismo público fuera de campaña';
         message.draftRevision = (message.draftRevision || 0) + 1;
         changed = true;
         continue;

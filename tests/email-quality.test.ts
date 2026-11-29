@@ -46,3 +46,25 @@ test('rechaza dominios agregados tras el dominio institucional, sin recortarlos 
    {url: website, email: right}, {url: website + '/about-us/', email: right}
  ] }), [right]);
 });
+
+test('ignora direcciones ilustrativas y rechaza servidores MX locales sin bloquear un MX público alternativo', async () => {
+ const {hasInvalidMailDomain} = await import('../email-worker/journal.mjs');
+ const page = '<title>Agencia digital Argentina</title><h1>Agencia digital Argentina</h1><p>Nuestros servicios.</p>';
+ assert.equal(usableContactEmail('devs@tuagencia.com'), false);
+ assert.equal(reviewContactPage(page + '<p>Ej: devs@proveedor.net</p><a href="mailto:devs@proveedor.net">Ejemplo</a>', 'https://agencia.test/', app, 'Argentina').contact, null);
+ const localMx = {exchange:'LOCALHOST.', priority:10};
+ const resolver = (records: {exchange:string; priority:number}[]) => ({resolveMx: async () => records, resolve4: async () => [], resolve6: async () => []});
+ assert.equal(await hasInvalidMailDomain('mail@invalid-mx.test', {requireMx:true, resolver:resolver([localMx])}), true);
+ assert.equal(await hasInvalidMailDomain('mail@mixed-mx.test', {requireMx:true, resolver:resolver([
+   localMx, {exchange:'mx.provider.net.',priority:20}
+ ])}), false);
+});
+
+test('conserva en pausa un dominio con fallo reciente aunque cambie el nombre del buzón', async () => {
+ const {emailDomainsWithDeliveryProblems} = await import('../src/email-policy.js');
+ const now = Date.parse('2026-11-29T14:00:00Z');
+ const failures = [{channel:'email', direction:'outbound', status:'fallido', approvedRecipient:'contato@huiosweb.com.br',
+   emailDeliveryStatus:'4.4.1', emailFailureAt:'2026-11-29T12:00:00Z'}] as import('../src/types.js').Message[];
+ assert.equal(emailDomainsWithDeliveryProblems(failures, now).has('contact@huiosweb.com.br'.split('@')[1]), true);
+ assert.equal(emailDomainsWithDeliveryProblems(failures, now + 49 * 3600000).size, 0);
+});

@@ -38,6 +38,7 @@ export function exampleContactEmail(value: unknown): boolean {
  const email=value.trim().toLowerCase();
  if(!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(email))return false;
  const [local,domain]=email.split('@');
+ if (/(?:^|\.)tuagencia\.com$/.test(domain)) return true;
  if(/(^|\.)(?:example\.(?:com|org|net)|ejemplo\.(?:com|org|net)|example|invalid|localhost)$/.test(domain))return true;
  const exampleDomain=/^(?:email|correo|domain|dominio|tudominio|yourdomain|tuempresa|empresa|company)\.(?:com|org|net|es)$/;
  const exampleName=/^(?:tu|tucorreo|tuemail|you|your|yourname|nombre|usuario|name|email|correo|test|example|ejemplo)(?:[._+-]?(?:name|email|correo|\d+))?$/;
@@ -88,7 +89,7 @@ export function emailDomainsWithDeliveryProblems(messages: Message[], now: numbe
     if (message.channel !== 'email' || message.direction !== 'outbound' ||
         !/^4\.4\.[1-7]$/.test(message.emailDeliveryStatus || '')) continue;
     const at = Date.parse((message.status === 'fallido' ? message.emailFailureAt : message.emailDelayAt) || '');
-    const domain = message.approvedRecipient?.toLowerCase().split('@')[1];
+    const domain = normalizeContactEmail(message.approvedRecipient || '').split('@')[1];
     if (domain && at <= now && at > now - 48 * 3600000) domains.add(domain);
   }
   return domains;

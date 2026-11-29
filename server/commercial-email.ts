@@ -55,6 +55,12 @@ export function claimCommercialEmail(id: string, now = new Date()) {
   const invalid = new Set(all.filter(m => m.channel === 'email' && m.status === 'fallido' &&
     m.approvedRecipient && invalidEmailDestination(m.serviceError || '')).map(m => m.approvedRecipient!.toLowerCase()));
   const delayedDomains = emailDomainsWithDeliveryProblems(all, now.getTime());
+  // Do not start the same app's promotion again at an address with a final connection failure.
+  const finalConnectionFailures = new Set(db.getConversations().flatMap(conversation =>
+    conversation.messages.filter(message => message.channel === 'email' && message.direction === 'outbound' &&
+      !message.replyToProviderId && message.status === 'fallido' && /^4\.4\.[1-7]$/.test(message.emailDeliveryStatus || '') &&
+      message.approvedRecipient).map(message => JSON.stringify([conversation.appId, normalizeContactEmail(message.approvedRecipient!)]))));
+
   const directorUnlimited = unlimitedDirectorOutreach(goal);
   for (const conv of goal.directorEnabled ? orderCommercialConversations(db.getConversations(), now, undefined, 'email', c => Number(Boolean(db.getContactById(c.contactId)?.volleyballCoach))) : db.getConversations()) {
     const app = db.getApplicationById(conv.appId), contact = db.getContactById(conv.contactId), campaign = conv.campaignId ? db.getCampaignById(conv.campaignId) : undefined;
@@ -75,6 +81,7 @@ export function claimCommercialEmail(id: string, now = new Date()) {
           (discoveredPromotion && !verified.includes(recipient))) continue;
       if (replying) { if (!goal.answerEmail || msg.reviewStatus !== 'approved') continue; }
       else {
+        if (finalConnectionFailures.has(JSON.stringify([app.id, normalizeContactEmail(recipient)]))) continue;
         if (!campaignAudienceAllowed(app, contact, recipient) || contact.status === 'cliente' || delayedDomains.has(recipient.split('@')[1]) || promotionHold) continue;
         if (!goal.sendEmail || !report.remaining || campaign&&!campaignStrategyReady(campaign,app) || (campaign && !db.campaignInActiveRun(campaign.id)) || (campaign?.goalMonth && (campaign.goalMonth !== goal.month || !goal.countries.includes(campaign.country))) || !campaign?.autoSendEmail || !campaign.channels.includes('email') || !['lista','activa','bloqueada_por_configuracion'].includes(campaign.status) || conv.messages.some(m => m.direction === 'inbound')) continue;
         if (contact.permission !== 'autorizado' && !(contact.permission === 'desconocido' && campaign.allowPublicEmail && contact.outreachBasis === 'public_business_contact')) continue;

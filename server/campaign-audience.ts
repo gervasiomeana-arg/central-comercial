@@ -1,7 +1,7 @@
 import { organizationSourceKey } from '../src/organization-source.js';
 import type { Application, Contact } from '../src/types.js';
 import { campaignCountryAllowed, normalize } from './campaign-markets.js';
-import { volleyballMediaPage, volleyballRecipientAllowed } from './volleyball-outreach.js';
+import { volleyballMediaDomain, volleyballMediaPage, volleyballRecipientAllowed } from './volleyball-outreach.js';
 
 const governmentDomain = /(?:^|\.)(?:gov|gob|gouv|govt|gub|mil)(?:\.[a-z]{2,3})?\.?$/i;
 const governmentIdentity = /\b(?:gobernacion|gobierno (?:del?|estatal|municipal|provincial|regional|nacional)|ayuntamiento|alcaldia|municipalidad|minist[ée]rio|gobierno federal|governo (?:federal|estadual|municipal)|prefeitura|oficina (?:de )?recaudacion|recaudacion tributaria|administracion tributaria|agencia tributaria|secretaria de (?:hacienda|finanzas|educacion)|government (?:of|department|office)|ministry of|tax (?:office|authority|administration|collection)|collectivite territoriale|ministere de)\b/;
@@ -26,8 +26,17 @@ export function governmentCampaignContact(contact: Contact, email = contact.emai
   });
 }
 
+export function mediaCampaignContact(contact: Contact, email = contact.email) {
+  if (volleyballMediaDomain(email?.split('@').pop()?.replace(/\.$/, '') || '')) return true;
+  return [contact.website, contact.source, contact.publishedWhatsApp?.source].some(value => {
+    if (!value) return false;
+    try { return volleyballMediaDomain(new URL(value).hostname.replace(/\.$/, '')); }
+    catch { return false; }
+  }) || directoryOrPress.test(normalize(contact.orgName || ''));
+}
+
 export function campaignAudienceAllowed(app: Application, contact: Contact, email = contact.email) {
-  if (!campaignCountryAllowed(app, contact.country) || governmentCampaignContact(contact, email)) return false;
+  if (!campaignCountryAllowed(app, contact.country) || governmentCampaignContact(contact, email) || mediaCampaignContact(contact, email)) return false;
   if (app.slug === 'open-voley') {
     if (!volleyballRecipientAllowed(app, contact, email)) return false;
     return !commercialPageExcluded('', '', new URL(contact.volleyballSource!), false);

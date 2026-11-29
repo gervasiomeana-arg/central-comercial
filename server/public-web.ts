@@ -158,7 +158,10 @@ export function reviewContactPage(html: string, url: string, app: Application, c
   for (const link of channelHtml.matchAll(/href\s*=\s*["']mailto:([^"'?]+)(?:\?[^"']*)?["']/gi)) {
     try { declared.add(normalizeContactEmail(decodeURIComponent(decode(link[1])))); } catch {}
   }
-  const valid=[...new Set(emails.map(normalizeContactEmail))].filter(email => usableContactEmail(email, page.origin) && !excludedEmails.has(email) && !excludedMailDomains.has(email.split('@')[1]) && !isGovernmentAudience({email}) &&
+  const illustrativeEmails = new Set([...visibleEmailText.matchAll(
+    /(?:\b(?:ej(?:emplo)?|p\.\s*ej|por ejemplo|exemplo|for example|e\.g)\.?\s*[:：]?\s*)([\w.!#$%&'*+/=?^_`{|}~-]+@[\w.-]+\.[a-z]{2,})/gi
+  )].map(match => normalizeContactEmail(match[1])));
+  const valid=[...new Set(emails.map(normalizeContactEmail))].filter(email => !illustrativeEmails.has(email) && usableContactEmail(email, page.origin) && !excludedEmails.has(email) && !excludedMailDomains.has(email.split('@')[1]) && !isGovernmentAudience({email}) &&
     !/^(?:filler@|[^@]+@(?:empresa\.mx|tumarca\.com|mailservice\.com)$)/i.test(email) &&
     (declared.has(email) || (!socialProfile && email.split('@')[1] === emailHost) || (profile === 'coach' && Boolean(main))) &&
     (profile !== 'coach' || !/^(?:info|contacto?|contato|administracion|secretaria|hola)@/.test(email)));

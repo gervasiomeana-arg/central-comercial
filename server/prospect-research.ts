@@ -1,4 +1,4 @@
-import { campaignAudienceAllowed, governmentCampaignContact } from './campaign-audience.js';
+import { campaignAudienceAllowed, governmentCampaignContact, mediaCampaignContact } from './campaign-audience.js';
 import { isOpenVoley } from './volleyball-outreach.js';
 import { organizationSourceHome, organizationSourceKey } from '../src/organization-source.js';
 import { Resolver } from 'node:dns/promises';
@@ -41,7 +41,7 @@ async function recoverBouncedContacts(fetcher: typeof fetchPublicText) {
     const contact = db.getContactById(thread.contactId);
     const campaign = thread.campaignId && db.getCampaignById(thread.campaignId);
     const app = db.getApplicationById(thread.appId);
-    if (!contact || governmentCampaignContact(contact) || !campaign || !app || !campaign.autoSendEmail || !campaign.channels.includes('email') ||
+    if (!contact || governmentCampaignContact(contact) || mediaCampaignContact(contact) || !campaign || !app || !campaign.autoSendEmail || !campaign.channels.includes('email') ||
         !['lista','activa','bloqueada_por_configuracion'].includes(campaign.status) ||
         !campaignStrategyReady(campaign, app) || !db.campaignInActiveRun(campaign.id) || contact.outreachBasis !== 'public_business_contact' ||
         contact.permission === 'revocado' || ['baja_solicitada','descartado','cliente'].includes(contact.status) ||
