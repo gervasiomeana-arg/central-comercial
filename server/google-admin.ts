@@ -1,10 +1,18 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { Express, Request } from 'express';
 import { authManager, googleSessionCookie, requestAdminToken } from './auth.js';
-import { cloudMonitorMode } from './execution-role.js';
+import { cloudMonitorMode, cloudOperationsEnabled } from './execution-role.js';
 
 export const GOOGLE_ADMIN_START = 'https://central-comercial.ai.studio/api/auth/google';
-const callback = GOOGLE_ADMIN_START + '/callback';
+export function googleAdminStart() {
+  if (cloudMonitorMode()) return GOOGLE_ADMIN_START;
+  const publicUrl = process.env.CENTRAL_CLOUD_PUBLIC_URL?.trim();
+  if (!cloudOperationsEnabled() || !publicUrl) return undefined;
+  const origin = new URL(publicUrl);
+  if (origin.protocol !== 'https:' || origin.username || origin.password ||
+      origin.pathname !== '/' || origin.search || origin.hash) throw new Error('CENTRAL_CLOUD_PUBLIC_URL debe ser una URL raíz HTTPS.');
+  return origin.origin + '/api/auth/google';
+}
 const stateCookie = '__Host-central-oauth';
 export const googleCookieOptions = { httpOnly: true, secure: true, sameSite: 'lax' as const, path: '/' };
 const stateAgeMs = 5 * 60 * 1000;
@@ -33,15 +41,16 @@ export function verifiedGoogleAdmin(profile: unknown, ownerEmail: string) {
 export function registerGoogleAdminRoutes(app: Express) {
   app.get('/api/auth/google', (req, res) => {
     res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
-    const config = cloudMonitorMode() ? googleAdminConfig() : undefined;
-    if (!config) return res.redirect(303, '/?google_login=unavailable');
+    const start = googleAdminStart();
+    const config = start && googleAdminConfig();
+    if (!start || !config) return res.redirect(303, '/?google_login=unavailable');
 
     const state = randomBytes(32).toString('base64url');
     const verifier = randomBytes(32).toString('base64url');
     res.cookie(stateCookie, [state, verifier, Date.now()].join('.'), { ...googleCookieOptions, maxAge: stateAgeMs });
     const destination = new URL('https://accounts.google.com/o/oauth2/v2/auth');
     destination.search = new URLSearchParams({
-      client_id: config.clientId, redirect_uri: callback, response_type: 'code',
+      client_id: config.clientId, redirect_uri: start + '/callback', response_type: 'code',
       scope: 'openid email', state, prompt: 'select_account',
       code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256',
     }).toString();
@@ -50,8 +59,9 @@ export function registerGoogleAdminRoutes(app: Express) {
 
   app.get('/api/auth/google/callback', async (req, res) => {
     res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
-    const config = cloudMonitorMode() ? googleAdminConfig() : undefined;
-    if (!config) return res.redirect(303, '/?google_login=unavailable');
+    const start = googleAdminStart();
+    const config = start && googleAdminConfig();
+    if (!start || !config) return res.redirect(303, '/?google_login=unavailable');
 
     const attempt = cookie(req, stateCookie);
     res.clearCookie(stateCookie, googleCookieOptions);
@@ -68,7 +78,7 @@ export function registerGoogleAdminRoutes(app: Express) {
       const exchange = await fetch('https://oauth2.googleapis.com/token', {
         method: 'POST',
         body: new URLSearchParams({
-          code, client_id: config.clientId, client_secret: config.clientSecret, redirect_uri: callback,
+          code, client_id: config.clientId, client_secret: config.clientSecret, redirect_uri: start + '/callback',
           grant_type: 'authorization_code', code_verifier: match[2],
         }),
         redirect: 'error', signal: AbortSignal.timeout(10000),

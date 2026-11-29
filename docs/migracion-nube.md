@@ -15,6 +15,21 @@ El directorio [deploy](../deploy) permite desplegar la misma aplicación con un 
 
 Este despliegue reutiliza el generador MP4 y sus pantallas públicas, requiere autenticación administrativa y conserva la base en disco. El modo de nube no sincroniza automáticamente con la antigua base de Publish. WhatsApp Business, el envío automático de videos y la publicación en Instagram requieren sus integraciones oficiales y una prueba real antes de habilitar los canales.
 
+## Inicio con Oracle Always Free y Gemini
+
+La opción de costo cero usa una sola VM Oracle Always Free, un volumen persistente y el ejecutor de Gmail. El ciclo de investigación usa Gemini 3.8 Flash para priorizar búsquedas del catálogo. Central conserva sus controles de público, fuente y destinatario. Ante errores o falta de cuota, sigue investigando con el orden del catálogo y mantiene los trabajos pendientes.
+
+1. Preparar la VM y el disco marcados como Always Free. Restaurar allí una copia conciliada de los registros mediante el procedimiento anterior. Guardar también una copia externa del respaldo y del diario de correo.
+2. Crear `deploy/.env.gemini` con `CENTRAL_GEMINI_RESEARCH_KEY` de un proyecto Gemini en el nivel Free, con facturación desactivada. Este archivo es privado. Solo el servicio web usa esa clave y envía las consultas estándar del catálogo. Contactos, conversaciones y datos del CV permanecen fuera de ese proyecto.
+3. Con `CENTRAL_CLOUD_SENDS=false` en `deploy/.env`, arrancar el piloto y comprobar `cloudOperations`, `geminiResearchConfigured` y `outboundEnabled` en `/api/status`. Para usar el panel por HTTPS con Google, configurar `CENTRAL_CLOUD_PUBLIC_URL` y registrar `/api/auth/google/callback` en ese origen con las credenciales de Google OAuth. Configurar el correo en `deploy/.env.email` para comprobar SMTP e IMAP desde el servidor.
+
+   ```bash
+   docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.gemini.yaml --profile email up -d --build --wait
+   ```
+
+4. Hacer el corte de correo con el último respaldo y el diario conciliados. Detener el envío de correo de la instalación anterior antes de habilitar `CENTRAL_CLOUD_SENDS=true` en el servidor. Confirmar que el ejecutor está conectado, empieza a procesar la cola y conserva el diario después de reiniciar.
+5. La sesión Web de WhatsApp permanece en la PC. La VM no inicia WhatsApp ni tiene acceso al perfil del navegador. El cupo promocional de WhatsApp es de 10 por día para una sola app, con rotación por día argentino. Antes de habilitar ambos canales contra un mismo historial, apuntar el ejecutor de WhatsApp de la PC al servidor y verificar que sea el único ejecutor de ese canal.
+
 ## Datos y cambio de operación
 
 1. Conservar por separado la base publicada y el último punto de control de la PC dedicada. Incluir base comercial, colas, historial de OpenJarvis, comprobantes de envío y archivos de video que se quieran conservar. Registrar fecha, checksum y conteos. Conservar credenciales y configuraciones sensibles fuera del repositorio, con acceso restringido.

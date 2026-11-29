@@ -176,6 +176,7 @@ export interface Campaign {
   researchDay?: string;
   researchQueryVersion?: number;
   researchQueryIndex?: number;
+  geminiResearchPriority?: { scope: string; indexes: number[]; at: string };
   researchQueriesToday?: number;
   researchQueue?: ResearchCandidate[];
   researchSeenUrls?: string[];

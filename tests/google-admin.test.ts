@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import test from 'node:test';
 import express from 'express';
 import { requireAdminAuth } from '../server/auth.js';
-import { registerGoogleAdminRoutes } from '../server/google-admin.js';
+import { googleAdminStart, registerGoogleAdminRoutes } from '../server/google-admin.js';
 import { LocalRuntime, registerLocalRuntimeRoutes } from '../server/local-runtime.js';
 import { PcRecordsRelay, registerPcRecordsRoutes } from '../server/pc-records.js';
 
@@ -102,4 +102,23 @@ test('Publish exige una cuenta de Google verificada y autorizada antes de abrir 
   assert.deepEqual((await readRecords()).records, records);
   now += 45000;
   assert.deepEqual(await readRecords(), { online: true });
+});
+
+
+test('OAuth on the operations host uses its configured HTTPS origin', t => {
+  const settings = {
+    CENTRAL_LOCAL_MODE: 'false', CENTRAL_CLOUD_OPERATIONS: 'true',
+    CENTRAL_CLOUD_PUBLIC_URL: 'https://central.example.com/',
+  };
+  for (const [key, value] of Object.entries(settings)) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+  }
+  assert.equal(googleAdminStart(), 'https://central.example.com/api/auth/google');
+  process.env.CENTRAL_CLOUD_PUBLIC_URL = 'http://central.example.com';
+  assert.throws(() => googleAdminStart(), /HTTPS/);
 });

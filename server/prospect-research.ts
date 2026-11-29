@@ -5,6 +5,7 @@ import { Resolver } from 'node:dns/promises';
 import { emailDomainsWithDeliveryProblems, recoverableEmailFailure, normalizeContactEmail, ownerEmailCorrection, publishedCampaignRecipients, unexpectedEmailDomain } from '../src/email-policy.js';
 import { whatsappPhone } from '../src/whatsapp-policy.js';
 import { campaignCountryAllowed, mexicoRegions } from './campaign-markets.js';
+import {researchQueryOrder} from './gemini-research.js';
 import {searchRequest} from './discovery-plan.js';
 import {campaignStrategyReady} from './sales-director.js';
 import { db } from './db.js';
@@ -281,7 +282,12 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
     if(index<0){
       const fallback=campaign.researchSearchFallbackQuery;
       const searchIndex=campaign.researchQueryIndex||0;
-      const base=queries[searchIndex%queries.length];
+      // Send only canonical catalog searches to Gemini. Custom or local AI queries may contain private data.
+      const canonical = researchQueriesFor(app, country);
+      const ranked = fallback || !queries.every(query => canonical.includes(query)) ? queries
+        : await researchQueryOrder(campaign, app, queries);
+      if (db.getSchedulerState().automationsPaused) return;
+      const base=ranked[searchIndex%ranked.length];
       // Rotate geography and search intent after exhausting the initial fixed query set.
       const regions=normalize(country)==='argentina'?['Córdoba','Rosario','Mendoza','Tucumán','Mar del Plata','La Plata','Salta','Neuquén','Bahía Blanca','Santa Fe']:normalize(country)==='brasil'?['São Paulo','Rio de Janeiro','Campinas','Curitiba','Belo Horizonte','Porto Alegre','Recife','Santos']:normalize(country)==='mexico'?mexicoRegions:[];
       const round=Math.floor(searchIndex/queries.length);

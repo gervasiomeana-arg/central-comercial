@@ -4,6 +4,7 @@ import { registerCommercialBatches } from './server/commercial-batches.js';
 import { dailyStatistics } from './server/daily-statistics.js';
 import {registerPromoCaptureRoutes} from './server/promo-capture.js';
 import { registerCommercialEmailRoutes,replyDecision } from './server/commercial-email.js';
+import {geminiResearchEnabled} from './server/gemini-research.js';
 import {cloudMonitorMode,diagnosticMode,cloudOpenJarvisEnabled,openJarvisWorkerKey,cloudOperationsEnabled,outboundEnabled,cloudBatchesEnabled} from './server/execution-role.js';
 import {release} from './server/release.js';
 import { JarvisQueue, registerJarvisWorkerRoutes, enqueueJarvisPlan } from './server/openjarvis.js';
@@ -33,7 +34,7 @@ import { scheduler } from './server/scheduler.js';
 import { ChannelTestQueue, registerWorkerTestRoutes, workerAuthorized } from './server/channelTests.js';
 import { analyzeAndSuggestResponse } from './server/ai.js';
 import { authManager, requireAdminAuth, passwordlessTestingEnabled, TESTING_ADMIN, requestAdminToken, googleSessionCookie } from './server/auth.js';
-import { GOOGLE_ADMIN_START, googleAdminConfig, googleCookieOptions, registerGoogleAdminRoutes } from './server/google-admin.js';
+import { googleAdminStart, googleAdminConfig, googleCookieOptions, registerGoogleAdminRoutes } from './server/google-admin.js';
 import { testConnectorReal } from './server/connectors.js';
 import type { Contact, Campaign, Application, PaymentRecord, ClientSubscription } from './src/types.js';
 
@@ -176,6 +177,7 @@ app.get('/api/status', (req, res) => {
     persistence: persistenceStatus,
     pipeline: pipelineStatus,
     adminConfigured: authManager.isConfigured(),
+    geminiResearchConfigured: geminiResearchEnabled(),
     geminiConfigured: Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY')
   });
 });
@@ -194,8 +196,9 @@ app.get('/api/auth/status', (req, res) => {
   }
   const session = authManager.validateSession(requestAdminToken(req));
   const isConfigured = authManager.isConfigured();
-  const google = cloudMonitorMode();
-  const googleLoginUrl = google && googleAdminConfig() ? GOOGLE_ADMIN_START : undefined;
+  const googleStart = googleAdminStart();
+  const google = Boolean(googleStart);
+  const googleLoginUrl = googleAdminConfig() ? googleStart : undefined;
 
   res.json({
     configured: google ? Boolean(googleLoginUrl) : isConfigured,
@@ -210,7 +213,7 @@ registerGoogleAdminRoutes(app);
 
 // The published monitor only accepts Google sign-in.
 app.use(['/api/auth/setup', '/api/auth/recover', '/api/auth/login'], (req, res, next) => {
-  if (cloudMonitorMode()) {
+  if (googleAdminStart()) {
     return res.status(409).json({ error: 'Ingresá con tu cuenta de Google.' });
   }
   if (passwordlessTestingEnabled()) {
@@ -296,7 +299,7 @@ app.post('/api/auth/login', (req, res) => {
 // Admin Logout
 app.post('/api/auth/logout', (req, res) => {
   authManager.logout(requestAdminToken(req));
-  if (cloudMonitorMode()) res.clearCookie(googleSessionCookie, googleCookieOptions);
+  if (googleAdminStart()) res.clearCookie(googleSessionCookie, googleCookieOptions);
   res.json({ success: true });
 });
 
@@ -1255,6 +1258,7 @@ app.use('/api', adminRouter);
 
 // --- VITE MIDDLEWARE SETUP ---
 async function startServer() {
+  googleAdminStart(); // Validate the configured OAuth origin before listening.
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({

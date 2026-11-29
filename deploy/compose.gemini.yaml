@@ -1,0 +1,10 @@
+services:
+  app:
+    env_file:
+      - path: .env.gemini
+        required: true
+    environment:
+      CENTRAL_GEMINI_RESEARCH: 'true'
+      CENTRAL_CLOUD_OPENJARVIS: 'false'
+      CENTRAL_CLOUD_BATCHES: 'false'
+      GEMINI_API_KEY: ''
