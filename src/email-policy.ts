@@ -111,6 +111,32 @@ export function invalidEmailDestination(diagnostic: string, status?: string) {
 }
 
 
+export function campaignEmailDeliveryHolds(conversations: Conversation[], now = Date.now()) {
+  const invalid = new Set<string>();
+  const heldAddresses = new Map<string, Set<string>>();
+  const messages = conversations.flatMap(conversation => {
+    for (const message of conversation.messages) {
+      if (message.channel !== 'email' || !message.approvedRecipient) continue;
+      const address = normalizeContactEmail(message.approvedRecipient);
+      if (message.status === 'fallido' && invalidEmailDestination(message.serviceError || '')) invalid.add(address);
+      if (!promotionalAddressOnHold(message, now)) continue;
+      const addresses = heldAddresses.get(conversation.appId) ?? new Set<string>();
+      addresses.add(address);
+      heldAddresses.set(conversation.appId, addresses);
+    }
+    return conversation.messages;
+  });
+  const delayedDomains = emailDomainsWithDeliveryProblems(messages, now);
+  return {
+    invalid,
+    blocks(appId: string, email: string) {
+      return invalid.has(email) || heldAddresses.get(appId)?.has(email) || delayedDomains.has(email.split('@')[1]);
+    },
+  };
+}
+
+export type CampaignEmailDeliveryHolds = ReturnType<typeof campaignEmailDeliveryHolds>;
+
 export function isAutomaticNotice(content: string): boolean {
   const text = content.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   return /(?:fuera|fora) (?:de|do|del|dos) (?:nuestro |nosso )?horario (?:habil|de atencion|de atendimento)|horario de atencion al socio|estamos recibiendo un alto volumen de consultas|estamos recebendo um alto volume de (?:consultas|mensagens)|gracias por comunicar(?:te|se) con .{1,100}(?:en que podemos ayudar|como podemos ayudar|no podemos responder)|te interesa estudiar en .{1,80}pronto te enviaremos la informacion|(?:hemos recibido|recebemos) (?:su|seu|a sua) (?:mensaje|mensagem|contato)|(?:out of office|automatic reply|resposta automatica|respuesta automatica)/.test(text);

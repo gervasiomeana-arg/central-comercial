@@ -1,3 +1,4 @@
+import { campaignEmailDeliveryHolds } from '../src/email-policy.js';
 import { campaignAudienceAllowed } from './campaign-audience.js';
 import { normalize } from './sales-director.js';
 import { researchGoalProspects } from './prospect-research.js';
@@ -124,19 +125,25 @@ class CommercialScheduler {
       const capacities = new Map(db.getApplications().map(app => [
         app.id, { email: 12, 'email-review': 8, whatsapp: 10 } satisfies PromotionCapacity,
       ]));
-      for (const thread of db.getConversations()) {
+      const conversations = db.getConversations();
+      const deliveryHolds = campaignEmailDeliveryHolds(conversations, now.getTime());
+      const pendingReview = new Set(db.getTasks().filter(task => task.status === 'pendiente').map(task => task.relatedId));
+      for (const thread of conversations) {
         const campaign = thread.campaignId && active.get(thread.campaignId);
         const capacity = capacities.get(thread.appId);
         const contact = contactById.get(thread.contactId);
         const app = db.getApplicationById(thread.appId);
         if (!campaign || !capacity || !contact || !app || !campaignAudienceAllowed(app, contact) ||
-            campaign.mode !== 'automatico') continue;
+            ['cliente', 'descartado', 'baja_solicitada'].includes(contact.status) || contact.permission === 'revocado' ||
+            campaign.mode !== 'automatico' || (thread.requiresHumanIntervention && pendingReview.has(thread.id)) ||
+            thread.messages.some(message => message.direction === 'inbound')) continue;
         for (const message of thread.messages) {
           if (message.direction !== 'outbound' || message.replyToProviderId || message.replacementMessageId ||
-              message.reviewStatus === 'rejected' || !['preparado','pendiente'].includes(message.status)) continue;
+              message.reviewStatus === 'rejected' || message.attemptedAt || !['preparado','pendiente'].includes(message.status)) continue;
           if ((message.channel === 'email' && campaign.autoSendEmail) ||
               (message.channel === 'whatsapp' && campaign.autoSendWhatsApp)) {
-            capacity[promotionQueue(message.channel, contact)]--;
+            const queue = promotionQueue(message.channel, contact, app.id, deliveryHolds, message);
+            if (queue) capacity[queue]--;
           }
         }
       }
@@ -151,6 +158,7 @@ class CommercialScheduler {
             const automatic = campaign.mode === 'automatico';
             db.prepareCampaignDrafts(campaign.id, {
               persist: false,
+              deliveryHolds,
               capacity: automatic ? capacities.get(campaign.appId) : undefined,
               preferWhatsApp: !automatic || Boolean(whatsappApp && db.getApplicationById(campaign.appId)?.slug === whatsappApp),
             });

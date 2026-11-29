@@ -429,6 +429,9 @@ export interface DashboardMetrics {
   messagesBounced?: number;
   emailDeliveryDelayed?: number;
   emailPendingVerification?: number;
+  emailPendingDeliveryHold?: number;
+  emailAccepted?: number;
+  whatsappAccepted?: number;
   audiencePendingVerification?: number;
   messagesUnknown: number;
   responsesReceived: number;

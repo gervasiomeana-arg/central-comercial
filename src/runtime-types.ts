@@ -68,6 +68,9 @@ export type RuntimeOverview = Record<typeof overviewCountKeys[number],number> & 
   contactsAccepted?: number;
   contactsAttempted?: number;
   emailPendingVerification?: number;
+  emailPendingDeliveryHold?: number;
+  emailAccepted?: number;
+  whatsappAccepted?: number;
   audiencePendingVerification?: number;
   emailDeliveryDelayed?: number;
   messagesBounced?: number;

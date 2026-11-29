@@ -1,10 +1,11 @@
-import { campaignAudienceAllowed, governmentCampaignContact } from './campaign-audience.js';
+import { campaignAudienceAllowed } from './campaign-audience.js';
 import { campaignWhatsAppPaused, whatsappAuthorized, whatsappCampaignEligible, whatsappPhone } from '../src/whatsapp-policy.js';
 import { marketLanguage } from './campaign-markets.js';
-import {campaignEmailAddress, emailDomainsWithDeliveryProblems, emailPromotionHold, invalidEmailDestination, normalizeContactEmail, promotionalAddressOnHold, recoverableEmailFailure, isAutomaticNotice, isReferralAcknowledgement, publishedCampaignRecipients, usableContactEmail} from '../src/email-policy.js';
+import {campaignEmailAddress, campaignEmailDeliveryHolds, emailPromotionHold, invalidEmailDestination, normalizeContactEmail, recoverableEmailFailure, isAutomaticNotice, isReferralAcknowledgement, usableContactEmail} from '../src/email-policy.js';
 import {campaignStrategyReady, orderCommercialConversations, unlimitedCampaignOutreach, unlimitedDirectorOutreach} from './sales-director.js';
 import { randomUUID, createHash } from 'node:crypto';
 import type { Express } from 'express';
+import { campaignEmailRecipients } from './campaign-preparation.js';
 import { db } from './db.js';
 import { workerAuthorized } from './channelTests.js';
 import { accountingDay } from '../src/ledger.js';
@@ -52,36 +53,25 @@ export function claimCommercialEmail(id: string, now = new Date()) {
   }
   if (expired.length) db.save();
   const promotionHold = emailPromotionHold(all, now.getTime());
-  const invalid = new Set(all.filter(m => m.channel === 'email' && m.status === 'fallido' &&
-    m.approvedRecipient && invalidEmailDestination(m.serviceError || '')).map(m => m.approvedRecipient!.toLowerCase()));
-  const delayedDomains = emailDomainsWithDeliveryProblems(all, now.getTime());
-  const addressHolds = new Set(db.getConversations().flatMap(conversation =>
-    conversation.messages.filter(message => promotionalAddressOnHold(message, now.getTime()))
-      .map(message => JSON.stringify([conversation.appId, normalizeContactEmail(message.approvedRecipient!)]))));
+  const holds = campaignEmailDeliveryHolds(db.getConversations(), now.getTime());
 
   const directorUnlimited = unlimitedDirectorOutreach(goal);
   for (const conv of goal.directorEnabled ? orderCommercialConversations(db.getConversations(), now, undefined, 'email', c => Number(Boolean(db.getContactById(c.contactId)?.volleyballCoach))) : db.getConversations()) {
     const app = db.getApplicationById(conv.appId), contact = db.getContactById(conv.contactId), campaign = conv.campaignId ? db.getCampaignById(conv.campaignId) : undefined;
     if (!app || app.status !== 'lista' || !app.campaignsAllowed || !contact || contact.status === 'baja_solicitada' || contact.status === 'descartado' || contact.permission === 'revocado') continue;
     if (!contact.source || !Number.isFinite(Date.parse(contact.sourceReviewDate)) || Date.parse(contact.sourceReviewDate) > now.getTime()) continue;
-    const addressOnHold = (email: string) => addressHolds.has(JSON.stringify([app.id, normalizeContactEmail(email)]));
     for (const msg of conv.messages) {
       if (msg.channel !== 'email' || msg.direction !== 'outbound' || (msg.status !== 'preparado' && !(msg.status === 'pendiente' && campaign?.mode === 'automatico' && !msg.replyToProviderId)) || msg.replacementMessageId || msg.reviewStatus === 'rejected' || msg.attemptedAt) continue;
       const replying = Boolean(msg.replyToProviderId);
-      const defaultRecipient = replying ? normalizeContactEmail(contact.email || '') : campaignEmailAddress(contact.email || '');
       const discoveredPromotion = !replying && contact.outreachBasis === 'public_business_contact';
-      const verified = discoveredPromotion ? publishedCampaignRecipients(contact).filter(email =>
-        !invalid.has(email) && !addressOnHold(email) && !governmentCampaignContact(contact, email) && email !== contact.undeliverableEmail && !delayedDomains.has(email.split('@')[1])) : [];
       const approvedRecipient = msg.approvedRecipient && (replying ? normalizeContactEmail : campaignEmailAddress)(msg.approvedRecipient);
-      const campaignRecipient = msg.campaignRecipient && campaignEmailAddress(msg.campaignRecipient);
-      const recipient = replying ? approvedRecipient || defaultRecipient
-        : discoveredPromotion ? campaignRecipient ?? verified[0] : defaultRecipient;
-      if (!usableContactEmail(recipient, replying ? undefined : contact.website) || invalid.has(recipient) || contact.undeliverableEmail === recipient ||
-          (discoveredPromotion && !verified.includes(recipient))) continue;
+      const verified = replying ? [] : campaignEmailRecipients(app.id, contact, holds, msg).recipients;
+      const recipient = replying ? approvedRecipient || normalizeContactEmail(contact.email || '') : verified[0];
+      if (!recipient || (replying && (!usableContactEmail(recipient) || holds.invalid.has(recipient) ||
+          contact.undeliverableEmail === recipient))) continue;
       if (replying) { if (!goal.answerEmail || msg.reviewStatus !== 'approved') continue; }
       else {
-        if (addressOnHold(recipient)) continue;
-        if (!campaignAudienceAllowed(app, contact, recipient) || contact.status === 'cliente' || delayedDomains.has(recipient.split('@')[1]) || promotionHold) continue;
+        if (!campaignAudienceAllowed(app, contact, recipient) || contact.status === 'cliente' || promotionHold) continue;
         if (!goal.sendEmail || !report.remaining || campaign&&!campaignStrategyReady(campaign,app) || (campaign && !db.campaignInActiveRun(campaign.id)) || (campaign?.goalMonth && (campaign.goalMonth !== goal.month || !goal.countries.includes(campaign.country))) || !campaign?.autoSendEmail || !campaign.channels.includes('email') || !['lista','activa','bloqueada_por_configuracion'].includes(campaign.status) || conv.messages.some(m => m.direction === 'inbound')) continue;
         if (contact.permission !== 'autorizado' && !(contact.permission === 'desconocido' && campaign.allowPublicEmail && contact.outreachBasis === 'public_business_contact')) continue;
         if (campaign.mode !== 'automatico' && msg.reviewStatus !== 'approved') continue;

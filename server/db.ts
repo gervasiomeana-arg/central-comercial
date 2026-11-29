@@ -1,6 +1,6 @@
 import { campaignAudienceAllowed, governmentCampaignContact, mediaCampaignContact } from './campaign-audience.js';
 import {repairDiscoveryPlan} from './discovery-plan.js';
-import {nonInterestOnlyContacts,campaignEmailAddress,funerariaMaganaEmail,normalizeContactEmail,ownerEmailCorrection,publishedCampaignRecipients,exampleContactEmail,isAutomaticNotice,isReferralAcknowledgement,usableContactEmail} from '../src/email-policy.js';
+import {nonInterestOnlyContacts,campaignEmailAddress,funerariaMaganaEmail,normalizeContactEmail,ownerEmailCorrection,campaignEmailDeliveryHolds,type CampaignEmailDeliveryHolds,exampleContactEmail,isAutomaticNotice,isReferralAcknowledgement,usableContactEmail} from '../src/email-policy.js';
 import {campaignWhatsAppPaused, whatsappCampaignEligible} from '../src/whatsapp-policy.js';
 import { createFuneralShiftPilot, funeralShiftQueries,  campaignStrategyReady, defaultGoal, goalProgress, goalCampaigns, unlimitedDirectorOutreach, validateGoal, playbook, operationalSummary, researchQueriesFor, normalize } from './sales-director.js';
 import { accountingDay, generateCharges, validateLedgerSubscription, clientLedger, cents, validDay } from '../src/ledger.js';
@@ -9,7 +9,7 @@ import { DATA_DIR } from './data-directory.js';
 import { cloudMonitorMode, localOperationsEnabled } from './execution-role.js';
 import { americanMarkets, campaignCountryAllowed } from './campaign-markets.js';
 import fs from 'fs';
-import { prepareCampaign, type PromotionCapacity } from './campaign-preparation.js';
+import { campaignEmailRecipients, prepareCampaign, type PromotionCapacity } from './campaign-preparation.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import type {
@@ -1113,7 +1113,7 @@ class DatabaseManager {
     return { campaign };
   }
 
-  public prepareCampaignDrafts(id: string, {persist = true, capacity, preferWhatsApp = true}: {persist?: boolean; capacity?: PromotionCapacity; preferWhatsApp?: boolean} = {}) {
+  public prepareCampaignDrafts(id: string, {persist = true, capacity, preferWhatsApp = true, deliveryHolds}: {persist?: boolean; capacity?: PromotionCapacity; preferWhatsApp?: boolean; deliveryHolds?: CampaignEmailDeliveryHolds} = {}) {
     const campaign = this.getCampaignById(id);
     if (!campaign) throw new Error('Campaña no encontrada');
     const app = this.getApplicationById(campaign.appId);
@@ -1121,7 +1121,7 @@ class DatabaseManager {
     const otherPilotIds = new Set(this.data.campaigns.filter(c => c.funeralShiftPilot && c.appId === campaign.appId && c.id !== id).map(c => c.id));
     const allocated = new Set(this.data.conversations.filter(c => c.campaignId && otherPilotIds.has(c.campaignId)).map(c => c.contactId));
     const contacts = allocated.size ? this.data.contacts.filter(c => !allocated.has(c.id)) : this.data.contacts;
-    const result = prepareCampaign(campaign, app, contacts, this.data.conversations, new Date(), capacity, preferWhatsApp);
+    const result = prepareCampaign(campaign, app, contacts, this.data.conversations, new Date(), capacity, preferWhatsApp, deliveryHolds);
     for (const { original, replacementId } of result.replacements) original.replacementMessageId = replacementId;
     for (const { thread, message, channel } of result.moves) {
       thread.channel = message.channel = channel;
@@ -1514,9 +1514,13 @@ class DatabaseManager {
     const allContactsById = new Map(this.data.contacts.map(contact => [contact.id, contact]));
     let messagesPending = 0;
     let emailPendingVerification = 0;
+    let emailPendingDeliveryHold = 0;
+    const emailDeliveryHolds = campaignEmailDeliveryHolds(this.data.conversations);
     let audiencePendingVerification = 0;
     let emailDeliveryDelayed = 0;
     let messagesSent = 0;
+    let emailAccepted = 0;
+    let whatsappAccepted = 0;
     let messagesFailed = 0;
     let messagesBounced = 0;
     let messagesUnknown = 0;
@@ -1534,11 +1538,16 @@ class DatabaseManager {
           if (m.attemptedAt && includedContactIds.has(conv.contactId)) attemptedIds.add(conv.contactId);
           if ((m.status === 'pendiente' || m.status === 'preparado') && !m.replacementMessageId && m.reviewStatus !== 'rejected') {
             const contact = allContactsById.get(conv.contactId);
+            if (!contact || ['descartado', 'baja_solicitada'].includes(contact.status) || contact.permission === 'revocado' ||
+                (contact.status === 'cliente' && !m.replyToProviderId)) continue;
             const app = this.getApplicationById(conv.appId);
             if (!m.replyToProviderId && contact && app && !campaignAudienceAllowed(app, contact)) audiencePendingVerification++;
-            else if (m.channel === 'email' && !m.replyToProviderId && contact?.outreachBasis === 'public_business_contact' &&
-                !publishedCampaignRecipients(contact).some(email => email !== contact.undeliverableEmail &&
-                  (!m.campaignRecipient || email === m.campaignRecipient))) emailPendingVerification++;
+            else if (m.channel === 'email' && !m.replyToProviderId && contact) {
+              const {recipients, needsVerification} = campaignEmailRecipients(conv.appId, contact, emailDeliveryHolds, m);
+              if (recipients.length) messagesPending++;
+              else if (needsVerification) emailPendingVerification++;
+              else emailPendingDeliveryHold++;
+            }
             else messagesPending++;
           }
           else if (m.channel === 'email' && m.status === 'aceptado_proveedor' &&
@@ -1548,6 +1557,8 @@ class DatabaseManager {
           }
           else if (['enviado','aceptado_proveedor','entrega_confirmada'].includes(m.status) && m.serviceConfirmationId) {
             messagesSent++;
+            if (m.channel === 'email') emailAccepted++;
+            if (m.channel === 'whatsapp') whatsappAccepted++;
             if (includedContactIds.has(conv.contactId)) {
               contactedIds.add(conv.contactId);
               attemptedIds.add(conv.contactId);
@@ -1576,9 +1587,12 @@ class DatabaseManager {
       contactsVerified: contacts.filter(c => c.permission === 'autorizado' || (c.source && c.source.length > 3)).length,
       messagesPending,
       emailPendingVerification,
+      emailPendingDeliveryHold,
       audiencePendingVerification,
       emailDeliveryDelayed,
       messagesSent,
+      emailAccepted,
+      whatsappAccepted,
       messagesFailed,
       messagesBounced,
       messagesUnknown,

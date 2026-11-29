@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { prepareCampaign } from '../server/campaign-preparation.js';
+import { prepareCampaign, promotionQueue } from '../server/campaign-preparation.js';
+import { campaignEmailDeliveryHolds } from '../src/email-policy.js';
 import type { Application, Campaign, Contact, Conversation } from '../src/types.js';
 
 const now = new Date('2026-11-12T01:00:00Z');
@@ -160,4 +161,27 @@ test('reintenta un rebote definitivo una sola vez a la dirección corregida y co
   assert.equal(result.drafts[0]?.channel, 'email');
   assert.equal(result.replacements[0]?.original.id, message.id);
   assert.equal(prepareCampaign(emailCampaign, app, [corrected], [original, ...result.drafts], now).drafts.length, 0);
+});
+
+test('a pending draft held for delivery does not consume space for a sendable draft', () => {
+  const held = contact('held', {email: 'hola@held.test'});
+  const waiting = prepareCampaign(campaign, app, [held], [], now).drafts[0];
+  const failure = {
+    ...waiting,
+    campaignId: 'previous-campaign',
+    messages: [{
+      ...waiting.messages[0], status: 'fallido' as const, approvedRecipient: held.email,
+      emailDeliveryStatus: '4.4.1', emailFailureAt: now.toISOString(),
+    }],
+  };
+  const conversations = [failure, waiting];
+  const holds = campaignEmailDeliveryHolds(conversations, now.getTime());
+  assert.equal(promotionQueue('email', held, app.id, holds, waiting.messages[0]), undefined);
+  const capacity = {email: 1, 'email-review': 0, whatsapp: 0};
+  const sameDomain = contact('same-domain', {email: 'office@held.test'});
+  const ready = contact('ready', {email: 'info@ready.test'});
+  const result = prepareCampaign(campaign, app, [held, sameDomain, ready], conversations, now, capacity, false, holds);
+  assert.deepEqual(result.drafts.map(draft => draft.contactId), [ready.id]);
+  assert.equal(capacity.email, 0);
+  assert.equal(waiting.messages[0].status, 'preparado');
 });

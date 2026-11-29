@@ -43,7 +43,7 @@ export function validateActivity(value: RuntimeActivity): RuntimeActivity {
         throw new Error('Cobertura de contactos inválida.');
       }
       const deliveryCounts = Object.fromEntries(
-        (['emailPendingVerification', 'audiencePendingVerification', 'emailDeliveryDelayed', 'messagesBounced'] as const)
+        (['emailPendingVerification', 'emailPendingDeliveryHold', 'emailAccepted', 'whatsappAccepted', 'audiencePendingVerification', 'emailDeliveryDelayed', 'messagesBounced'] as const)
           .flatMap(key => item[key] === undefined ? [] : [[key, item[key]]])
       );
       if (!Object.values(deliveryCounts).every(isCount)) throw new Error('Detalle de cola inválido.');

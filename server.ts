@@ -133,7 +133,8 @@ app.get('/api/local-runtime/report',(req,res)=>{
     const activeCampaigns = allCampaigns.filter(c => c.status === 'activa' && (appId === 'all' || c.appId === appId)).length;
     const counts = Object.fromEntries(overviewCountKeys.map(key=>[key,key==='activeCampaigns'?activeCampaigns:metrics[key]])) as Pick<RuntimeOverview,typeof overviewCountKeys[number]>;
     return { ...counts, appId, contactsAccepted:metrics.contactsAccepted, contactsAttempted:metrics.contactsAttempted,
-      emailPendingVerification:metrics.emailPendingVerification, audiencePendingVerification:metrics.audiencePendingVerification,
+      emailPendingVerification:metrics.emailPendingVerification, emailPendingDeliveryHold:metrics.emailPendingDeliveryHold, audiencePendingVerification:metrics.audiencePendingVerification,
+      emailAccepted:metrics.emailAccepted, whatsappAccepted:metrics.whatsappAccepted,
       emailDeliveryDelayed:metrics.emailDeliveryDelayed, messagesBounced:metrics.messagesBounced, dailyMarketActivity:dailyMarketActivity(db.getRaw(),appId,now) };
   });
   res.json({
