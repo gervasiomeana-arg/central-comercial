@@ -1,10 +1,11 @@
-import { campaignEmailDeliveryHolds } from '../src/email-policy.js';
+import { campaignEmailAddress, campaignEmailDeliveryHolds } from '../src/email-policy.js';
+import { campaignWhatsAppPaused, whatsappCampaignEligible, whatsappPhone } from '../src/whatsapp-policy.js';
 import { campaignAudienceAllowed } from './campaign-audience.js';
-import { normalize } from './sales-director.js';
+import { campaignStrategyReady, normalize } from './sales-director.js';
 import { maintainCampaignContacts, researchGoalProspects } from './prospect-research.js';
 import { db } from './db.js';
 import { whatsappDispatchApp } from './commercial-whatsapp.js';
-import { promotionQueue, type PromotionCapacity } from './campaign-preparation.js';
+import { campaignEmailRecipients, priorMonthlyPromotions, promotionQueue, type PromotionCapacity } from './campaign-preparation.js';
 import {intelligenceCycle} from './intelligence-cycle.js';
 import {cloudBatchesEnabled,diagnosticMode} from './execution-role.js';
 import { batchWindow, type CommercialBatch } from './batch-window.js';
@@ -128,22 +129,53 @@ class CommercialScheduler {
       const conversations = db.getConversations();
       const deliveryHolds = campaignEmailDeliveryHolds(conversations, now.getTime());
       const pendingReview = new Set(db.getTasks().filter(task => task.status === 'pendiente').map(task => task.relatedId));
+      const alreadyPromoted = priorMonthlyPromotions(conversations, goal.goal.month);
       for (const thread of conversations) {
         const campaign = thread.campaignId && active.get(thread.campaignId);
         const capacity = capacities.get(thread.appId);
         const contact = contactById.get(thread.contactId);
         const app = db.getApplicationById(thread.appId);
-        if (!campaign || !capacity || !contact || !app || !campaignAudienceAllowed(app, contact) ||
+        if (!campaign || !capacity || !contact || !app || app.status !== 'lista' || !app.campaignsAllowed ||
+            !campaignAudienceAllowed(app, contact) ||
             ['cliente', 'descartado', 'baja_solicitada'].includes(contact.status) || contact.permission === 'revocado' ||
+            !contact.source?.trim() || !Number.isFinite(Date.parse(contact.sourceReviewDate)) ||
+            Date.parse(contact.sourceReviewDate) > now.getTime() ||
+            !campaignStrategyReady(campaign, app) ||
+            (campaign.goalMonth && (campaign.goalMonth !== goal.goal.month || !goal.goal.enabled || !goal.remaining || !goal.goal.countries.includes(campaign.country))) ||
             campaign.mode !== 'automatico' || (thread.requiresHumanIntervention && pendingReview.has(thread.id)) ||
             thread.messages.some(message => message.direction === 'inbound')) continue;
+        let campaignDay = '';
+        try { campaignDay = new Intl.DateTimeFormat('en-CA', { timeZone: campaign.timezone }).format(now); }
+        catch { continue; }
+        if (campaignDay < campaign.startDate || campaignDay > campaign.endDate) continue;
         for (const message of thread.messages) {
           if (message.direction !== 'outbound' || message.replyToProviderId || message.replacementMessageId ||
               message.reviewStatus === 'rejected' || message.attemptedAt || !['preparado','pendiente'].includes(message.status)) continue;
-          if ((message.channel === 'email' && campaign.autoSendEmail) ||
-              (message.channel === 'whatsapp' && campaign.autoSendWhatsApp)) {
-            const queue = promotionQueue(message.channel, contact, app.id, deliveryHolds, message);
-            if (queue) capacity[queue]--;
+          if (message.channel === 'email' && campaign.autoSendEmail && campaign.channels.includes('email')) {
+            if (contact.permission !== 'autorizado' &&
+                !(contact.permission === 'desconocido' && campaign.allowPublicEmail && contact.outreachBasis === 'public_business_contact')) continue;
+            if (contact.outreachBasis === 'public_business_contact' && message.campaignRecipient && thread.messages.some(other =>
+                other !== message && other.direction === 'outbound' && other.channel === 'email' &&
+                !other.replyToProviderId && other.replacementMessageId !== message.id &&
+                (other.attemptedAt || other.sentAt || other.serviceConfirmationId))) continue;
+            const queue = promotionQueue('email', contact, app.id, deliveryHolds, message);
+            if (queue === 'email') {
+              const recipient = campaignEmailRecipients(app.id, contact, deliveryHolds, message).recipients
+                .find(address => !campaign.goalMonth || !alreadyPromoted(app.id, contact.id, 'email', address));
+              if (!recipient || !campaignAudienceAllowed(app, contact, recipient) ||
+                  (message.approvedRecipient && campaignEmailAddress(message.approvedRecipient) !== recipient)) continue;
+              capacity.email--;
+            } else if (queue === 'email-review') {
+              const reviewAddress = message.approvedRecipient || message.campaignRecipient || contact.email || '';
+              if (campaign.goalMonth && alreadyPromoted(app.id, contact.id, 'email', reviewAddress)) continue;
+              capacity['email-review']--;
+            }
+          } else if (message.channel === 'whatsapp' && !campaignWhatsAppPaused && campaign.autoSendWhatsApp &&
+              campaign.channels.includes('whatsapp') && whatsappCampaignEligible(contact, now)) {
+            const recipient = whatsappPhone(contact.phone);
+            if ((message.approvedRecipient && message.approvedRecipient !== recipient) ||
+                (campaign.goalMonth && alreadyPromoted(app.id, contact.id, 'whatsapp', recipient))) continue;
+            capacity.whatsapp--;
           }
         }
       }

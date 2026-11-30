@@ -201,3 +201,15 @@ test('a new month does not repeat a prior promotion to the same contact or addre
   assert.deepEqual(prepareCampaign(newCampaign, app, leads, history, december).drafts.map(d => d.contactId),
     ['draft', 'fresh']);
 });
+
+test('falls back to WhatsApp when email is temporarily unusable due to delivery holds', () => {
+  const heldLead = contact('held-wa', { ...optIn, email: 'hola@held-wa.test' });
+  const prior = prepareCampaign(campaign, app, [heldLead], [], now).drafts[0];
+  prior.campaignId = 'previous-campaign';
+  prior.messages[0].status = 'fallido';
+  prior.messages[0].approvedRecipient = heldLead.email;
+  prior.messages[0].emailDeliveryStatus = '4.4.1';
+  prior.messages[0].emailFailureAt = now.toISOString();
+  const result = prepareCampaign(whatsappCampaign, app, [heldLead], [prior], now, undefined, false);
+  assert.deepEqual(result.drafts.map(d => d.channel), ['whatsapp']);
+});

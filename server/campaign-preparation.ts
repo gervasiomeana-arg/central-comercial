@@ -165,7 +165,7 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
     const emailUsable = emailAvailable && Boolean(promotionQueue('email', contact, app.id, deliveryHolds));
     const threads = threadsByContact.get(contact.id);
     if (!threads) {
-      if (whatsappAllowed && whatsappSlot && ((preferWhatsApp && campaign.autoSendWhatsApp !== false) || !emailAvailable)) prepare(contact, 'whatsapp', []);
+      if (whatsappAllowed && whatsappSlot && ((preferWhatsApp && campaign.autoSendWhatsApp !== false) || !emailUsable)) prepare(contact, 'whatsapp', []);
       else if (emailUsable) prepare(contact, 'email', []);
       else skip('Sin WhatsApp disponible ni correo utilizable');
       continue;
