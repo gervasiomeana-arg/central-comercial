@@ -1,11 +1,11 @@
 {
   "version": 1,
-  "updatedAt": "2026-11-27T17:13:04.748Z",
+  "updatedAt": "2026-11-30T17:06:49.628Z",
   "scheduler": {
     "isRunning": true,
     "automationsPaused": false,
-    "lastRunAt": "2026-11-27T17:13:03.424Z",
-    "nextRunAt": "2026-11-27T17:13:33.424Z",
+    "lastRunAt": "2026-11-30T17:06:45.942Z",
+    "nextRunAt": "2026-11-30T17:07:15.942Z",
     "activeJobsCount": 0,
     "environmentNote": "El motor programado del backend procesará tareas cuando el proceso Node.js esté activo. Mantener abierta la pestaña del navegador no es necesario si se ejecuta como servicio o tarea en segundo plano.",
     "windowsExecutionGuide": "Para ejecutar en Windows de forma autónoma sin depender del navegador:\n1. Instalar Node.js v20+ en Windows.\n2. Abrir PowerShell o CMD en la carpeta del proyecto y ejecutar \"npm run start\" o instalar PM2 con \"npm install -g pm2\" y \"pm2 start server.ts --name central-comercial\".\n3. Alternativamente, configurar el script scripts/run-scheduler-windows.bat en el Programador de Tareas de Windows (Task Scheduler) para que se ejecute al iniciar sesión."
@@ -635,14 +635,63 @@
   ],
   "researchState": {
     "month": "2026-11",
-    "day": "2026-11-27",
-    "requests": 13,
+    "day": "2026-11-30",
+    "requests": 8,
     "visited": [],
     "status": "waiting",
-    "detail": "1 página revisada; 0 contactos nuevos. Pendientes: 6.",
-    "lastSuccess": "2026-11-27T17:11:06.111Z"
+    "detail": "1 página revisada; 0 contactos nuevos. Pendientes: 7.",
+    "lastSuccess": "2026-11-27T17:11:06.111Z",
+    "pagesReviewed": 7,
+    "prospectsCreated": 1
   },
   "contacts": [
+    {
+      "id": "contact-5c45dc95-9871-4e04-adc1-62a896a4ce06",
+      "orgName": "Asociacion de Clubes Liga Argentina de Voleibol A. C. L. A. V. | 011 4115-8010 | Buenos Aires",
+      "contactPerson": "",
+      "role": "Contacto institucional público",
+      "orgType": "Técnicos y entrenadores de voleibol; también clubes, equipos, escuelas y asociaciones de vóley",
+      "country": "Argentina",
+      "language": "es",
+      "timezone": "America/Argentina/Buenos_Aires",
+      "website": "https://ar.todosnegocios.com",
+      "email": "info@aclav.com",
+      "phone": "",
+      "emailPublications": [
+        {
+          "url": "https://ar.todosnegocios.com/asociacion-de-clubes-liga-argentina-de-011-4115-8010",
+          "email": "info@aclav.com"
+        }
+      ],
+      "source": "https://ar.todosnegocios.com/asociacion-de-clubes-liga-argentina-de-011-4115-8010",
+      "sourceReviewDate": "2026-11-30T17:04:16.383Z",
+      "interestedAppIds": [
+        "app-open-voley"
+      ],
+      "assignedTo": "Central Comercial",
+      "notes": "Datos publicados por la organización y verificados en su sitio.",
+      "history": [
+        {
+          "id": "hist-1796058256388",
+          "timestamp": "2026-11-30T17:04:16.388Z",
+          "type": "creacion",
+          "description": "Contacto registrado desde fuente: https://ar.todosnegocios.com/asociacion-de-clubes-liga-argentina-de-011-4115-8010",
+          "author": "Administrador"
+        }
+      ],
+      "preferredChannel": "email",
+      "permission": "desconocido",
+      "outreachBasis": "public_business_contact",
+      "status": "prospecto",
+      "nextFollowUpDate": null,
+      "createdAt": "2026-11-30T17:04:16.388Z",
+      "updatedAt": "2026-11-30T17:04:16.388Z",
+      "volleyballSource": "https://ar.todosnegocios.com/asociacion-de-clubes-liga-argentina-de-011-4115-8010",
+      "audienceCheckedAt": {
+        "app-open-voley": "2026-11-30T17:04:45.947Z"
+      },
+      "emailPublicationCheckedAt": "2026-11-30T17:04:45.947Z"
+    },
     {
       "id": "contact-9f4859c8-ffb1-4af8-9062-6e070677db0e",
       "orgName": "Agencia de Marketing Digital, Argentina | Seonet Digital",
@@ -692,7 +741,13 @@
       "nextFollowUpDate": null,
       "createdAt": "2026-11-27T17:10:34.643Z",
       "updatedAt": "2026-11-27T17:10:34.643Z",
-      "emailPublicationCheckedAt": "2026-11-27T17:11:03.425Z"
+      "emailPublicationCheckedAt": "2026-11-27T17:11:03.425Z",
+      "audienceCheckedAt": {
+        "app-visibility-ai": "2026-11-30T17:03:18.957Z"
+      },
+      "audienceSources": {
+        "app-visibility-ai": "https://www.seonet.com.ar/"
+      }
     }
   ],
   "campaigns": [
@@ -784,8 +839,8 @@
       "autoSendEmail": true,
       "allowPublicEmail": true,
       "stats": {
-        "contactsCount": 0,
-        "messagesPending": 0,
+        "contactsCount": 1,
+        "messagesPending": 1,
         "messagesSent": 0,
         "messagesFailed": 0,
         "messagesUnknown": 0,
@@ -794,19 +849,17 @@
       "createdAt": "2026-11-27T17:08:36.423Z",
       "updatedAt": "2026-11-27T17:08:36.423Z",
       "lastPreparation": {
-        "at": "2026-11-27T17:13:03.426Z",
+        "at": "2026-11-30T17:06:45.944Z",
         "created": 0,
         "skipped": {
+          "Ya preparado en esta campaña": 1,
           "Fuera de aplicación, país o idioma": 1
         }
       },
-      "researchDay": "2026-11-27",
-      "researchCount": 5,
-      "researchQueriesToday": 1,
+      "researchDay": "2026-11-30",
+      "researchCount": 2,
+      "researchQueriesToday": 0,
       "researchQueue": [
-        {
-          "url": "https://ar.todosnegocios.com/asociacion-de-clubes-liga-argentina-de-011-4115-8010"
-        },
         {
           "url": "https://feva.org.ar/secretarias"
         },
@@ -826,18 +879,20 @@
       "researchSeenUrls": [
         "clubtelefonos.ar/voley",
         "clubtelefonos.ar/",
-        "clubtelefonos.ar/contacto"
+        "clubtelefonos.ar/contacto",
+        "ar.todosnegocios.com/asociacion-de-clubes-liga-argentina-de-011-4115-8010",
+        "ar.todosnegocios.com/"
       ],
       "researchQueryIndex": 1,
-      "lastResearchAt": "2026-11-27T17:13:03.429Z",
+      "lastResearchAt": "2026-11-30T17:05:45.945Z",
       "researchLastOutcome": {
-        "at": "2026-11-27T17:13:03.429Z",
+        "at": "2026-11-30T17:05:45.945Z",
         "query": "",
         "created": 0,
         "reused": 0,
         "checked": 1,
         "reasons": {
-          "País de la organización sin verificar": 1
+          "Medio, artículo o directorio fuera de las campañas comerciales": 1
         }
       }
     },
@@ -891,21 +946,28 @@
       "createdAt": "2026-11-27T17:08:36.423Z",
       "updatedAt": "2026-11-27T17:08:36.423Z",
       "lastPreparation": {
-        "at": "2026-11-27T17:13:03.426Z",
+        "at": "2026-11-30T17:06:45.944Z",
         "created": 0,
         "skipped": {
+          "Fuera de aplicación, país o idioma": 1,
           "Ya preparado en esta campaña": 1
         }
       },
-      "researchDay": "2026-11-27",
-      "researchCount": 4,
-      "researchQueriesToday": 1,
+      "researchDay": "2026-11-30",
+      "researchCount": 3,
+      "researchQueriesToday": 0,
       "researchQueue": [
         {
-          "url": "https://agenciadigital.com.ar/"
-        },
-        {
-          "url": "https://nichoseo.com/agencias-de-marketing-digital-argentina/"
+          "url": "https://nichoseo.com/",
+          "context": {
+            "url": "https://nichoseo.com/agencias-de-marketing-digital-argentina/",
+            "appId": "app-visibility-ai",
+            "country": "Argentina",
+            "title": "Mejores 14 Agencias de Marketing Digital en Argentina (2026)",
+            "countryVerified": false,
+            "topicVerified": false
+          },
+          "returnTo": "https://nichoseo.com/agencias-de-marketing-digital-argentina/"
         },
         {
           "url": "https://www.pcmdigital.com.ar/"
@@ -928,18 +990,21 @@
       ],
       "researchSeenUrls": [
         "seonet.com.ar/",
-        "seonet.com.ar/contacto-seonet.php"
+        "seonet.com.ar/contacto-seonet.php",
+        "agenciadigital.com.ar/",
+        "agenciadigital.com.ar/contactenos",
+        "nichoseo.com/agencias-de-marketing-digital-argentina"
       ],
       "researchQueryIndex": 1,
-      "lastResearchAt": "2026-11-27T17:12:03.425Z",
+      "lastResearchAt": "2026-11-30T17:06:15.946Z",
       "researchLastOutcome": {
-        "at": "2026-11-27T17:12:03.425Z",
+        "at": "2026-11-30T17:06:15.946Z",
         "query": "",
         "created": 0,
-        "reused": 1,
+        "reused": 0,
         "checked": 1,
         "reasons": {
-          "Email y WhatsApp públicos verificados": 1
+          "Medio, artículo o directorio fuera de las campañas comerciales": 1
         }
       }
     },
@@ -993,50 +1058,16 @@
       "createdAt": "2026-11-27T17:08:36.423Z",
       "updatedAt": "2026-11-27T17:08:36.423Z",
       "lastPreparation": {
-        "at": "2026-11-27T17:13:03.426Z",
+        "at": "2026-11-30T17:06:45.944Z",
         "created": 0,
         "skipped": {
-          "Fuera de aplicación, país o idioma": 1
+          "Fuera de aplicación, país o idioma": 2
         }
       },
-      "researchDay": "2026-11-27",
-      "researchCount": 4,
-      "researchQueriesToday": 1,
+      "researchDay": "2026-11-30",
+      "researchCount": 3,
+      "researchQueriesToday": 0,
       "researchQueue": [
-        {
-          "url": "https://centroeducativoirupe-crr.infd.edu.ar/",
-          "context": {
-            "url": "https://centroeducativoirupe-crr.infd.edu.ar/sitio/institucional/contacto/",
-            "appId": "app-neuroplaneta",
-            "country": "Argentina",
-            "title": "Datos de contacto – Centro Educativo Irupé (I.Prof. 14) – (I.T.3)",
-            "countryVerified": true,
-            "topicVerified": true
-          },
-          "returnTo": "https://centroeducativoirupe-crr.infd.edu.ar/sitio/institucional/contacto/"
-        },
-        {
-          "url": "https://centroeducativoirupe-crr.infd.edu.ar/sitio/wp-content/plugins/contact-form-7/includes/css/styles.css?ver=6.2.4.1",
-          "context": {
-            "url": "https://centroeducativoirupe-crr.infd.edu.ar/sitio/institucional/contacto/",
-            "appId": "app-neuroplaneta",
-            "country": "Argentina",
-            "title": "Datos de contacto – Centro Educativo Irupé (I.Prof. 14) – (I.T.3)",
-            "countryVerified": true,
-            "topicVerified": true
-          }
-        },
-        {
-          "url": "https://centroeducativoirupe-crr.infd.edu.ar/sitio/institucional/",
-          "context": {
-            "url": "https://centroeducativoirupe-crr.infd.edu.ar/sitio/institucional/contacto/",
-            "appId": "app-neuroplaneta",
-            "country": "Argentina",
-            "title": "Datos de contacto – Centro Educativo Irupé (I.Prof. 14) – (I.T.3)",
-            "countryVerified": true,
-            "topicVerified": true
-          }
-        },
         {
           "url": "https://consejo.mec.gob.ar/contacto"
         },
@@ -1056,15 +1087,30 @@
           "url": "https://ceao.com.ar/contacto.html",
           "attempts": 1,
           "retryAt": 1795821074229
+        },
+        {
+          "url": "https://centroeducativoirupe-crr.infd.edu.ar/sitio/wp-content/plugins/contact-form-7/includes/css/styles.css?ver=6.2.4.1",
+          "context": {
+            "url": "https://centroeducativoirupe-crr.infd.edu.ar/sitio/institucional/contacto/",
+            "appId": "app-neuroplaneta",
+            "country": "Argentina",
+            "title": "Datos de contacto – Centro Educativo Irupé (I.Prof. 14) – (I.T.3)",
+            "countryVerified": true,
+            "topicVerified": true
+          },
+          "attempts": 1,
+          "retryAt": 1796079916490
         }
       ],
       "researchSeenUrls": [
-        "centroeducativoirupe-crr.infd.edu.ar/sitio/institucional/contacto"
+        "centroeducativoirupe-crr.infd.edu.ar/sitio/institucional/contacto",
+        "centroeducativoirupe-crr.infd.edu.ar/",
+        "centroeducativoirupe-crr.infd.edu.ar/sitio/institucional"
       ],
       "researchQueryIndex": 1,
-      "lastResearchAt": "2026-11-27T17:12:33.434Z",
+      "lastResearchAt": "2026-11-30T17:06:45.947Z",
       "researchLastOutcome": {
-        "at": "2026-11-27T17:12:33.434Z",
+        "at": "2026-11-30T17:06:45.946Z",
         "query": "",
         "created": 0,
         "reused": 0,
@@ -1076,6 +1122,28 @@
     }
   ],
   "conversations": [
+    {
+      "id": "conv-18a4d4f4-ec1c-472e-b4b6-edc0846d93e7",
+      "contactId": "contact-5c45dc95-9871-4e04-adc1-62a896a4ce06",
+      "appId": "app-open-voley",
+      "campaignId": "goal-2026-11-app-open-voley-argentina",
+      "channel": "email",
+      "classification": "sin_clasificar",
+      "requiresHumanIntervention": false,
+      "createdAt": "2026-11-30T17:04:45.941Z",
+      "lastMessageAt": "2026-11-30T17:04:45.941Z",
+      "messages": [
+        {
+          "id": "msg-b98b28c7-94cf-4692-8f3e-fa2eb3ae26d7",
+          "conversationId": "conv-18a4d4f4-ec1c-472e-b4b6-edc0846d93e7",
+          "direction": "outbound",
+          "channel": "email",
+          "content": "Hola, equipo de Asociacion de Clubes Liga Argentina de Voleibol A. C. L. A. V. | 011 4115-8010 | Buenos Aires:\n\nDesde Open Voley queremos presentarles nuestros servicios. Plataforma integral de scouting táctico y análisis estadístico de voleibol para entrenadores, cuerpos técnicos, clubes y asociaciones.\n\nPueden conocer las funciones y condiciones en https://openvoley.com. ¿Les interesaría recibir una presentación para evaluar si puede ser útil para su organización?\n\nQuedamos a disposición para responder sus consultas.\nEquipo de Open Voley\nSi este contacto no corresponde o prefieren no recibir más mensajes, respondan BAJA y no volveremos a contactarlos.",
+          "status": "preparado",
+          "createdAt": "2026-11-30T17:04:45.941Z"
+        }
+      ]
+    },
     {
       "id": "conv-0d21a259-5795-4c72-baa8-3f86274d2f9d",
       "contactId": "contact-9f4859c8-ffb1-4af8-9062-6e070677db0e",
@@ -1238,6 +1306,270 @@
     }
   ],
   "logs": [
+    {
+      "id": "log-1796058409627-o4z41",
+      "timestamp": "2026-11-30T17:06:49.627Z",
+      "level": "info",
+      "module": "contactos",
+      "message": "Investigación NeuroPlaneta: 0 contactos nuevos, 1 páginas revisadas.",
+      "details": {
+        "campaignId": "goal-2026-11-app-neuroplaneta-argentina",
+        "at": "2026-11-30T17:06:45.946Z",
+        "query": "",
+        "created": 0,
+        "reused": 0,
+        "checked": 1,
+        "reasons": {
+          "Sin email ni enlace de WhatsApp publicados": 1
+        },
+        "pendingPages": 7,
+        "requestsToday": 8
+      }
+    },
+    {
+      "id": "log-1796058409626-wt989",
+      "timestamp": "2026-11-30T17:06:49.626Z",
+      "level": "info",
+      "module": "contactos",
+      "message": "Página pública revisada para NeuroPlaneta: Sin email ni enlace de WhatsApp publicados",
+      "details": {
+        "campaignId": "goal-2026-11-app-neuroplaneta-argentina",
+        "url": "https://centroeducativoirupe-crr.infd.edu.ar/sitio/institucional/"
+      }
+    },
+    {
+      "id": "log-1796058376061-e5jp8",
+      "timestamp": "2026-11-30T17:06:16.061Z",
+      "level": "info",
+      "module": "contactos",
+      "message": "Investigación Visibility AI: 0 contactos nuevos, 1 páginas revisadas.",
+      "details": {
+        "campaignId": "goal-2026-11-app-visibility-ai-argentina",
+        "at": "2026-11-30T17:06:15.946Z",
+        "query": "",
+        "created": 0,
+        "reused": 0,
+        "checked": 1,
+        "reasons": {
+          "Medio, artículo o directorio fuera de las campañas comerciales": 1
+        },
+        "pendingPages": 7,
+        "requestsToday": 7
+      }
+    },
+    {
+      "id": "log-1796058376061-frvjk",
+      "timestamp": "2026-11-30T17:06:16.061Z",
+      "level": "info",
+      "module": "contactos",
+      "message": "Página pública revisada para Visibility AI: Medio, artículo o directorio fuera de las campañas comerciales",
+      "details": {
+        "campaignId": "goal-2026-11-app-visibility-ai-argentina",
+        "url": "https://nichoseo.com/agencias-de-marketing-digital-argentina/"
+      }
+    },
+    {
+      "id": "log-1796058346107-1tg2a",
+      "timestamp": "2026-11-30T17:05:46.107Z",
+      "level": "info",
+      "module": "contactos",
+      "message": "Investigación Open Voley: 0 contactos nuevos, 1 páginas revisadas.",
+      "details": {
+        "campaignId": "goal-2026-11-app-open-voley-argentina",
+        "at": "2026-11-30T17:05:45.945Z",
+        "query": "",
+        "created": 0,
+        "reused": 0,
+        "checked": 1,
+        "reasons": {
+          "Medio, artículo o directorio fuera de las campañas comerciales": 1
+        },
+        "pendingPages": 5,
+        "requestsToday": 6
+      }
+    },
+    {
+      "id": "log-1796058346107-15mil",
+      "timestamp": "2026-11-30T17:05:46.107Z",
+      "level": "info",
+      "module": "contactos",
+      "message": "Página pública revisada para Open Voley: Medio, artículo o directorio fuera de las campañas comerciales",
+      "details": {
+        "campaignId": "goal-2026-11-app-open-voley-argentina",
+        "url": "https://ar.todosnegocios.com/"
+      }
+    },
+    {
+      "id": "log-1796058316490-5a292",
+      "timestamp": "2026-11-30T17:05:16.490Z",
+      "level": "info",
+      "module": "contactos",
+      "message": "Investigación NeuroPlaneta: 0 contactos nuevos, 1 páginas revisadas.",
+      "details": {
+        "campaignId": "goal-2026-11-app-neuroplaneta-argentina",
+        "at": "2026-11-30T17:05:15.946Z",
+        "query": "",
+        "created": 0,
+        "reused": 0,
+        "checked": 1,
+        "reasons": {
+          "Página no accesible: La página no contiene texto público.": 1
+        },
+        "pendingPages": 8,
+        "requestsToday": 5
+      }
+    },
+    {
+      "id": "log-1796058289174-xhpg8",
+      "timestamp": "2026-11-30T17:04:49.174Z",
+      "level": "info",
+      "module": "contactos",
+      "message": "Investigación Visibility AI: 0 contactos nuevos, 1 páginas revisadas.",
+      "details": {
+        "campaignId": "goal-2026-11-app-visibility-ai-argentina",
+        "at": "2026-11-30T17:04:45.946Z",
+        "query": "",
+        "created": 0,
+        "reused": 0,
+        "checked": 1,
+        "reasons": {
+          "Medio, artículo o directorio fuera de las campañas comerciales": 1
+        },
+        "pendingPages": 7,
+        "requestsToday": 4
+      }
+    },
+    {
+      "id": "log-1796058289173-igxr9",
+      "timestamp": "2026-11-30T17:04:49.173Z",
+      "level": "info",
+      "module": "contactos",
+      "message": "Página pública revisada para Visibility AI: Medio, artículo o directorio fuera de las campañas comerciales",
+      "details": {
+        "campaignId": "goal-2026-11-app-visibility-ai-argentina",
+        "url": "https://agenciadigital.com.ar/contactenos/"
+      }
+    },
+    {
+      "id": "log-1796058285942-9m7m1",
+      "timestamp": "2026-11-30T17:04:45.942Z",
+      "level": "info",
+      "module": "campañas",
+      "message": "1 borradores de promoción preparados para Open Voley · Objetivo 2026-11. Sin envíos.",
+      "details": {
+        "campaignId": "goal-2026-11-app-open-voley-argentina"
+      }
+    },
+    {
+      "id": "log-1796058256393-bha2t",
+      "timestamp": "2026-11-30T17:04:16.393Z",
+      "level": "info",
+      "module": "contactos",
+      "message": "Investigación Open Voley: 1 contactos nuevos, 1 páginas revisadas.",
+      "details": {
+        "campaignId": "goal-2026-11-app-open-voley-argentina",
+        "at": "2026-11-30T17:04:15.946Z",
+        "query": "",
+        "created": 1,
+        "reused": 0,
+        "checked": 1,
+        "reasons": {
+          "Email público verificado": 1
+        },
+        "pendingPages": 6,
+        "requestsToday": 3
+      }
+    },
+    {
+      "id": "log-1796058256388-rrpxl",
+      "timestamp": "2026-11-30T17:04:16.388Z",
+      "level": "info",
+      "module": "contactos",
+      "message": "Nuevo contacto registrado: Asociacion de Clubes Liga Argentina de Voleibol A. C. L. A. V. | 011 4115-8010 | Buenos Aires"
+    },
+    {
+      "id": "log-1796058256388-6zq95",
+      "timestamp": "2026-11-30T17:04:16.388Z",
+      "level": "info",
+      "module": "contactos",
+      "message": "Página pública revisada para Open Voley: Email público verificado",
+      "details": {
+        "campaignId": "goal-2026-11-app-open-voley-argentina",
+        "url": "https://ar.todosnegocios.com/asociacion-de-clubes-liga-argentina-de-011-4115-8010"
+      }
+    },
+    {
+      "id": "log-1796058234159-o3q03",
+      "timestamp": "2026-11-30T17:03:54.159Z",
+      "level": "info",
+      "module": "contactos",
+      "message": "Investigación NeuroPlaneta: 0 contactos nuevos, 1 páginas revisadas.",
+      "details": {
+        "campaignId": "goal-2026-11-app-neuroplaneta-argentina",
+        "at": "2026-11-30T17:03:45.949Z",
+        "query": "",
+        "created": 0,
+        "reused": 0,
+        "checked": 1,
+        "reasons": {
+          "Sin email ni enlace de WhatsApp publicados": 1
+        },
+        "pendingPages": 8,
+        "requestsToday": 2
+      }
+    },
+    {
+      "id": "log-1796058234157-g82cl",
+      "timestamp": "2026-11-30T17:03:54.157Z",
+      "level": "info",
+      "module": "contactos",
+      "message": "Página pública revisada para NeuroPlaneta: Sin email ni enlace de WhatsApp publicados",
+      "details": {
+        "campaignId": "goal-2026-11-app-neuroplaneta-argentina",
+        "url": "https://centroeducativoirupe-crr.infd.edu.ar/sitio/"
+      }
+    },
+    {
+      "id": "log-1796058201474-aclr9",
+      "timestamp": "2026-11-30T17:03:21.474Z",
+      "level": "info",
+      "module": "contactos",
+      "message": "Investigación Visibility AI: 0 contactos nuevos, 1 páginas revisadas.",
+      "details": {
+        "campaignId": "goal-2026-11-app-visibility-ai-argentina",
+        "at": "2026-11-30T17:03:18.953Z",
+        "query": "",
+        "created": 0,
+        "reused": 0,
+        "checked": 1,
+        "reasons": {
+          "País de la organización sin verificar": 1
+        },
+        "pendingPages": 8,
+        "requestsToday": 1
+      }
+    },
+    {
+      "id": "log-1796058201473-fuxpl",
+      "timestamp": "2026-11-30T17:03:21.473Z",
+      "level": "info",
+      "module": "contactos",
+      "message": "Página pública revisada para Visibility AI: País de la organización sin verificar",
+      "details": {
+        "campaignId": "goal-2026-11-app-visibility-ai-argentina",
+        "url": "https://agenciadigital.com.ar/"
+      }
+    },
+    {
+      "id": "log-1796058195938-5g0n5",
+      "timestamp": "2026-11-30T17:03:15.938Z",
+      "level": "info",
+      "module": "sistema",
+      "message": "Motor de tareas programadas del backend iniciado.",
+      "details": {
+        "intervalMs": 30000
+      }
+    },
     {
       "id": "log-1795799584747-7b8ns",
       "timestamp": "2026-11-27T17:13:04.747Z",
