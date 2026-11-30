@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { Readable } from 'node:stream';
+import { createInterface } from 'node:readline';
 import { atomicJSON } from './recovery.mjs';
 
 export const currentLocalModel = 'qwen3.5:2b';
@@ -43,15 +45,70 @@ export function evaluateDecisions(decisions) {
   };
 }
 
-async function request(endpoint, body, timeout, stop, fetcher) {
+async function request(endpoint, body, signal, fetcher) {
   const response = await fetcher(origin + '/api/' + endpoint, {
     method: 'POST', redirect: 'error',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-    signal: AbortSignal.any([stop, AbortSignal.timeout(timeout)]),
+    signal,
   });
-  if (!response.ok) throw new Error(`Ollama respondió HTTP ${response.status} en ${endpoint}.`);
-  return response.json();
+  if (!response.ok) {
+    const result = await response.json().catch(() => null);
+    const detail = typeof result?.error === 'string' ? ' ' + result.error.slice(0, 300) : '';
+    throw new Error(`Ollama respondió HTTP ${response.status} en ${endpoint}.${detail}`);
+  }
+  return response;
+}
+
+async function downloadModel(stop, log, fetcher) {
+  const inactivity = new AbortController();
+  const signal = AbortSignal.any([stop, inactivity.signal]);
+  let timeout;
+  const resetTimeout = () => {
+    clearTimeout(timeout);
+    timeout = setTimeout(() => inactivity.abort(), 180_000);
+  };
+  let lastDigest;
+  let lastPercent = -10;
+  let lastStatus;
+  let lines;
+  let input;
+  try {
+    resetTimeout();
+    const response = await request('pull', { model: candidateLocalModel, stream: true }, signal, fetcher);
+    if (!response.body) throw new Error('Ollama no abrió el flujo de descarga.');
+    input = Readable.fromWeb(response.body);
+    lines = createInterface({ input, crlfDelay: Infinity });
+    for await (const line of lines) {
+      if (!line.trim()) continue;
+      resetTimeout();
+      const update = JSON.parse(line);
+      if (update.error) throw new Error(`Ollama no pudo descargar el 4B. ${String(update.error).slice(0, 300)}`);
+      if (update.status === 'success') return;
+      if (typeof update.digest === 'string' && Number.isFinite(update.total) && update.total > 0 && Number.isFinite(update.completed)) {
+        const percent = Math.floor(100 * update.completed / update.total);
+        if (update.digest !== lastDigest) lastPercent = -10;
+        if ((percent === 100 && lastPercent !== 100) || (percent < 100 && percent >= lastPercent + 10)) {
+          log(`Descarga del archivo de modelo: ${percent}% (${update.digest.slice(-8)}).`);
+          lastPercent = percent;
+        }
+        lastDigest = update.digest;
+      } else if (update.status !== lastStatus && typeof update.status === 'string') {
+        log(`Ollama: ${update.status.slice(0, 120)}.`);
+        lastStatus = update.status;
+      }
+    }
+    throw new Error('Ollama cerró la conexión antes de confirmar la descarga.');
+  } catch (error) {
+    if (inactivity.signal.aborted) throw new Error('Ollama no informó progreso durante 3 minutos.');
+    const code = error.cause?.code;
+    if (code) throw new Error(`Se interrumpió la descarga del 4B desde Ollama (${code}).`, { cause: error });
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+    lines?.close();
+    input?.destroy();
+  }
 }
 
 async function runModel(model, stop, fetcher) {
@@ -67,7 +124,7 @@ async function runModel(model, stop, fetcher) {
   const result = await request('generate', {
     model, prompt, stream: false, think: false, format: 'json', keep_alive: 0,
     options: { temperature: 0, num_ctx: 2048, num_predict: 256 },
-  }, 180_000, stop, fetcher);
+  }, AbortSignal.any([stop, AbortSignal.timeout(180_000)]), fetcher).then(response => response.json());
   if (result.done !== true || result.done_reason === 'length') throw new Error('La evaluación local no terminó.');
   return { ...evaluateDecisions(JSON.parse(result.response).decisions), elapsedMs: Date.now() - started };
 }
@@ -78,8 +135,7 @@ export async function evaluateLocalModels(directory, models, stop, log, fetcher 
   }
   if (!models.some(entry => entry.name === candidateLocalModel || entry.model === candidateLocalModel)) {
     log(`Descargando ${candidateLocalModel} desde Ollama. El correo y WhatsApp pueden seguir trabajando.`);
-    const result = await request('pull', { model: candidateLocalModel, stream: false }, 20 * 60_000, stop, fetcher);
-    if (result.status !== 'success') throw new Error('Ollama no confirmó la descarga del modelo.');
+    await downloadModel(stop, log, fetcher);
   }
   log('Comparando los dos modelos con casos comerciales simulados.');
   const baseline = await runModel(currentLocalModel, stop, fetcher);
