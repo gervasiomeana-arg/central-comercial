@@ -61,7 +61,7 @@ interface DirectorOverviewProps {
     unlimitedOutreach?: boolean;
     campaigns: DirectorCampaign[];
   };
-  research?: {requests: number; limit: number; detail?: string; blocked?: boolean; nextAttemptAt?: number; status?: string};
+  research?: {requests: number; limit: number; detail?: string; blocked?: boolean; nextAttemptAt?: number; status?: string; pagesReviewed?: number; prospectsCreated?: number};
   lastCycleAt?: string | null;
   blockers: string[];
   paused: boolean;
@@ -115,7 +115,8 @@ function DirectorOverview({director, research, blockers, paused, lastCycleAt}: D
     })}
 
     {research && <details className="cc-director-extra">
-      <summary>Búsqueda · {research.requests} consultas hoy{research.blocked ? ' · Detenida' : research.status === 'running' && !paused ? ' · Consultando' : research.nextAttemptAt ? ' · Hay reintentos pendientes' : ''}</summary>
+      <summary>Búsqueda · {research.prospectsCreated ?? 0} contactos nuevos hoy{research.blocked ? ' · Buscador detenido' : research.status === 'running' && !paused ? ' · Consultando' : research.nextAttemptAt ? ' · Hay reintentos pendientes' : ''}</summary>
+      <p>{research.pagesReviewed ?? 0} páginas de prospectos revisadas · {research.requests} solicitudes de investigación hoy</p>
       <p>{research.detail || 'Aún no hay una revisión de página registrada.'}</p>
       {research.limit > 0 && <p>Cupo diario de búsqueda · {research.limit}</p>}
       {research.nextAttemptAt && <p>Próximo reintento programado · {new Date(research.nextAttemptAt).toLocaleString('es-AR', {hour12: false, timeZone: 'America/Argentina/Buenos_Aires'})}</p>}
