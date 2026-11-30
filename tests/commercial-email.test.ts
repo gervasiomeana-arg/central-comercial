@@ -98,7 +98,16 @@ test('commercial email lifecycle persists attempts, stops repeats, routes verifi
       const emailJob = claimCommercialEmail('test-worker',early);
       assert.equal(emailJob?.recipient,'alternate@club.test');
       assert.ok(emailJob?.content.includes('WHATSAPP OK'));
-      assert.equal(claimCommercialEmail('test-worker',early)?.recipient,'consultas@club.test');
+      assert.ok(emailJob);
+      const promotion = db.getConversationById(emailJob.conversationId)!;
+      assert.equal(promotion.messages.length, 1, 'two published addresses do not create two promotions');
+      promotion.messages.push({
+        ...promotion.messages[0], id:'legacy-duplicate', status:'preparado', campaignRecipient:'consultas@club.test',
+        attemptedAt:undefined, approvedRecipient:undefined, serviceConfirmationId:undefined,
+      });
+      assert.equal(claimCommercialEmail('test-worker',early),null);
+      assert.equal(promotion.messages[1].reviewStatus,'rejected');
+      assert.equal(promotion.messages[1].attemptedAt,undefined);
       const fallback = db.getConversations().find((c: import('../src/types.js').Conversation) => c.contactId === 'fallback-contact' && c.channel === 'whatsapp');
       assert.ok(fallback);
       const history = db.getConversations();

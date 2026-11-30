@@ -15,6 +15,7 @@ import { normalize, researchQueriesFor } from './sales-director.js';
 import type { Application, Contact, ResearchCandidate, ResearchOutcome } from '../src/types.js';
 
 let running=false;
+let consecutiveQueueReviews = 0;
 let maintenanceRunning = false;
 let nextMaintenanceAt = 0;
 class ResearchQuota extends Error {}
@@ -258,16 +259,26 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
     for(const c of campaigns){
       if(c.lastResearchAt && c.lastResearchAt>(lastAppResearch.get(c.appId)||''))lastAppResearch.set(c.appId,c.lastResearchAt);
     }
+    const readyForReview = new Set<string>();
     const eligible=campaigns.filter(c=>{
       if(!campaignStrategyReady(c,db.getApplicationById(c.appId)))return false;
       if(c.researchDay!==day){c.researchDay=day;c.researchCount=0;c.researchQueriesToday=0;}
       if((c.researchNextAttemptAt||0)>Date.now())return false;
-      if(c.researchQueue?.some(item=>(item.retryAt||0)<=Date.now()))return true;
+      if(c.researchQueue?.some(item=>(item.retryAt||0)<=Date.now())) {
+        readyForReview.add(c.id);
+        return true;
+      }
       if (state.blocked || (state.searchRetryAt || 0) > Date.now()) return false;
       return ((c.researchSearchFallbackQuery?state.fallbackRetryAt:state.primaryRetryAt)||0)<=Date.now();
     }).sort((a,b)=>(lastAppResearch.get(a.appId)||'').localeCompare(lastAppResearch.get(b.appId)||'')
       || (a.lastResearchAt||'').localeCompare(b.lastResearchAt||''));
-    const campaign=eligible[0];
+    // Finish known leads promptly and keep a turn for fresh discovery.
+    const queuedCampaign = eligible.find(c => readyForReview.has(c.id));
+    const searchCampaign = eligible.find(c => !readyForReview.has(c.id));
+    const campaign = consecutiveQueueReviews < 2
+      ? queuedCampaign || searchCampaign
+      : searchCampaign || queuedCampaign;
+    if (campaign) consecutiveQueueReviews = readyForReview.has(campaign.id) ? consecutiveQueueReviews + 1 : 0;
     if(!campaign){
       const detail = state.blocked
         ? 'Buscador detenido. No quedan páginas oficiales listas para revisar en este ciclo.'

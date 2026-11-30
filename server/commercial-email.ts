@@ -65,6 +65,17 @@ export function claimCommercialEmail(id: string, now = new Date()) {
       if (msg.channel !== 'email' || msg.direction !== 'outbound' || (msg.status !== 'preparado' && !(msg.status === 'pendiente' && campaign?.mode === 'automatico' && !msg.replyToProviderId)) || msg.replacementMessageId || msg.reviewStatus === 'rejected' || msg.attemptedAt) continue;
       const replying = Boolean(msg.replyToProviderId);
       const discoveredPromotion = !replying && contact.outreachBasis === 'public_business_contact';
+      if (discoveredPromotion && msg.campaignRecipient && conv.messages.some(other =>
+          other !== msg && other.direction === 'outbound' && other.channel === 'email' &&
+          !other.replyToProviderId && other.replacementMessageId !== msg.id &&
+          (other.attemptedAt || other.sentAt || other.serviceConfirmationId))) {
+        // Retire unsent second copies created by earlier releases. The explicit
+        // replacement linked to a confirmed bounce stays eligible.
+        msg.reviewStatus = 'rejected';
+        msg.serviceError = 'Se omitió una copia de la promoción ya intentada en esta conversación.';
+        db.save();
+        continue;
+      }
       const approvedRecipient = msg.approvedRecipient && (replying ? normalizeContactEmail : campaignEmailAddress)(msg.approvedRecipient);
       const verified = replying ? [] : campaignEmailRecipients(app.id, contact, holds, msg).recipients
         .filter(address => !campaign?.goalMonth || !alreadyPromoted(app.id, contact.id, 'email', address));
@@ -84,16 +95,6 @@ export function claimCommercialEmail(id: string, now = new Date()) {
       }
       if (!replying && conv.requiresHumanIntervention && db.getTasks().some(t => t.relatedId === conv.id && t.status === 'pendiente')) continue;
       if (approvedRecipient && approvedRecipient !== recipient) continue;
-      if (discoveredPromotion && !msg.campaignRecipient && verified.length === 2 &&
-          !conv.messages.some(m => normalizeContactEmail(m.campaignRecipient || '') === verified[1] ||
-            normalizeContactEmail(m.approvedRecipient || '') === verified[1])) {
-        const nextMessage: Message = {
-          id: randomUUID(), conversationId: conv.id, direction: 'outbound', channel: 'email',
-          content: msg.content, status: 'preparado', campaignRecipient: verified[1], createdAt: now.toISOString(),
-          reviewStatus: msg.reviewStatus,
-        };
-        conv.messages.push(nextMessage);
-      }
       if (discoveredPromotion) msg.campaignRecipient = recipient;
       const lease = randomUUID(); msg.sendLease = hash(lease); msg.sendWorker = id; msg.sendDeadline = now.getTime() + 120000;
       msg.status = 'envio_intentado'; msg.attemptedAt = now.toISOString(); msg.approvedRecipient = recipient;

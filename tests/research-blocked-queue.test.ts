@@ -91,4 +91,20 @@ test('a blocked search provider still allows queued prospect pages to be verifie
   await researchGoalProspects(provider);
   assert.equal(searches, 2);
   assert.equal(raw.researchState.searchRetryAt, undefined);
+
+  const untouched = raw.campaigns.find(entry => entry.appId !== campaign.appId && !entry.researchSearchFallbackQuery)!;
+  assert.ok(untouched);
+  for (const entry of raw.campaigns) entry.researchQueue = [];
+  campaign.lastResearchAt = new Date().toISOString();
+  delete untouched.lastResearchAt;
+  campaign.researchQueue = ['uno', 'dos', 'tres'].map(label => ({url: `https://${label}.test/`}));
+  const requested: string[] = [];
+  const observe = async (url: string) => {
+    requested.push(url);
+    return {url, text: '<rss><channel></channel></rss>'};
+  };
+  for (let cycle = 0; cycle < 3; cycle++) await researchGoalProspects(observe);
+  assert.deepEqual(requested.slice(0, 2), ['https://uno.test/', 'https://dos.test/']);
+  assert.match(requested[2], /^https:\/\/www\.bing\.com\/search/);
+  assert.equal(campaign.researchQueue.length, 1);
 });
