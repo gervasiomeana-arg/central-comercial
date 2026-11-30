@@ -2,7 +2,7 @@ import { campaignAudienceAllowed, governmentCampaignContact, mediaCampaignContac
 import {repairDiscoveryPlan} from './discovery-plan.js';
 import {nonInterestOnlyContacts,campaignEmailAddress,funerariaMaganaEmail,normalizeContactEmail,ownerEmailCorrection,campaignEmailDeliveryHolds,type CampaignEmailDeliveryHolds,exampleContactEmail,isAutomaticNotice,isReferralAcknowledgement,usableContactEmail} from '../src/email-policy.js';
 import {campaignWhatsAppPaused, whatsappCampaignEligible} from '../src/whatsapp-policy.js';
-import { createFuneralShiftPilot, funeralShiftQueries,  campaignStrategyReady, defaultGoal, goalProgress, goalCampaigns, unlimitedDirectorOutreach, validateGoal, playbook, operationalSummary, researchQueriesFor, normalize } from './sales-director.js';
+import { createFuneralShiftPilot, funeralShiftQueries,  campaignStrategyReady, configureDecemberGoal, defaultGoal, goalProgress, goalCampaigns, unlimitedDirectorOutreach, validateGoal, playbook, operationalSummary, researchQueriesFor, normalize } from './sales-director.js';
 import { accountingDay, generateCharges, validateLedgerSubscription, clientLedger, cents, validDay } from '../src/ledger.js';
 import { commercialCatalog, mergeCommercialCatalog } from './commercial-catalog.js';
 import { DATA_DIR } from './data-directory.js';
@@ -248,7 +248,7 @@ class DatabaseManager {
   }
 
   private migrateData(schema: DatabaseSchema): boolean {
-    let changed = false;
+    let changed = configureDecemberGoal(schema.monthlySalesGoals);
 
     if (campaignWhatsAppPaused) {
       for (const goal of schema.monthlySalesGoals) {
@@ -485,6 +485,7 @@ class DatabaseManager {
       ]
     };
 
+    configureDecemberGoal(initial.monthlySalesGoals);
     this.saveDirect(initial);
     return initial;
   }
@@ -871,6 +872,20 @@ class DatabaseManager {
     const created = goalCampaigns(report.goal, this.data.applications, this.data.campaigns);
     const pilot = !campaignWhatsAppPaused && createFuneralShiftPilot(report.goal, this.data.applications, this.data.campaigns);
     if (pilot) this.data.campaigns.unshift(pilot);
+    if (localOperationsEnabled() && report.goal.month === '2026-12') {
+      for (const campaign of created) {
+        const previous = this.getCampaignById(campaign.id.replace('goal-2026-12-', 'goal-2026-11-'));
+        if (!previous || ['pausada', 'finalizada'].includes(previous.status) || previous.researchDiscoveryVersion !== 4) continue;
+        campaign.researchDiscoveryVersion = previous.researchDiscoveryVersion;
+        campaign.catalogStrategy = {version: 1, appId: campaign.appId, country: campaign.country};
+        campaign.researchQueue = previous.researchQueue?.map(item => ({ ...item }));
+        campaign.researchSeenUrls = previous.researchSeenUrls?.slice();
+        if (previous.researchQueries?.join('\n') === campaign.researchQueries?.join('\n')) {
+          campaign.researchQueryIndex = previous.researchQueryIndex;
+          campaign.researchSearchFallbackQuery = previous.researchSearchFallbackQuery;
+        }
+      }
+    }
     this.data.campaigns.push(...created);
     let changed = Boolean(pilot || created.length);
     if (report.goal.directorEnabled) {

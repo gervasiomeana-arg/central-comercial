@@ -7,6 +7,7 @@ import type {Express} from 'express';
 import {db} from './db.js';
 import {workerAuthorized,TEST_RECIPIENTS} from './channelTests.js';
 import {campaignWhatsAppPaused,whatsappCampaignEligible,whatsappPhone} from '../src/whatsapp-policy.js';
+import { priorMonthlyPromotions } from './campaign-preparation.js';
 import {replyDecision,currentReplyText,dailyCommercialDigest} from './commercial-email.js';
 const hash=(s:string)=>createHash('sha256').update(s).digest('hex');
 const canonical=(s:string)=>whatsappPhone(s).replace(/^549/,'54');
@@ -52,6 +53,7 @@ export function claimWhatsApp(id:string,now=new Date()){
    ['preparado','pendiente'].includes(m.status) && !m.replacementMessageId && m.reviewStatus !== 'rejected' && !m.attemptedAt));
  if (!candidates.length) return null;
  const history = db.getConversations();
+ const alreadyPromoted = priorMonthlyPromotions(history, report.goal.month);
  const scheduledApp = whatsappDispatchApp(now);
  if (!scheduledApp) return null;
  const directorUnlimited=unlimitedDirectorOutreach(report.goal);
@@ -91,6 +93,7 @@ export function claimWhatsApp(id:string,now=new Date()){
    }
    if(!reply&&db.getTasks().some(t=>t.relatedId===conv.id&&t.status==='pendiente'))continue;
    const recipient=whatsappPhone(contact.phone);if(msg.approvedRecipient&&msg.approvedRecipient!==recipient)continue;
+   if (!reply && campaign?.goalMonth && alreadyPromoted(app.id, contact.id, 'whatsapp', recipient)) continue;
    const lease=randomUUID();Object.assign(msg,{sendLease:hash(lease),sendWorker:id,sendDeadline:now.getTime()+120000,status:'envio_intentado',attemptedAt:now.toISOString(),approvedRecipient:recipient});
    if(msg.attemptedAt!>conv.lastMessageAt)conv.lastMessageAt=msg.attemptedAt!;
    db.save();

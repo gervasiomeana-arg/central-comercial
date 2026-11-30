@@ -185,3 +185,19 @@ test('a pending draft held for delivery does not consume space for a sendable dr
   assert.equal(capacity.email, 0);
   assert.equal(waiting.messages[0].status, 'preparado');
 });
+
+
+test('a new month does not repeat a prior promotion to the same contact or address', () => {
+  const priorCampaign = {...campaign, id: 'goal-2026-11-voley-argentina', goalMonth: '2026-11'};
+  const newCampaign = {...campaign, id: 'goal-2026-12-voley-argentina', goalMonth: '2026-12',
+    startDate: '2026-12-01', endDate: '2026-12-31'};
+  const december = new Date('2026-12-01T15:00:00Z');
+  const history = prepareCampaign(priorCampaign, app, [contact('old'), contact('draft')], [], now).drafts;
+  Object.assign(history[0].messages[0], {
+    status: 'envio_intentado', attemptedAt: now.toISOString(), approvedRecipient: 'old@club.test',
+  });
+  const leads = [contact('old', {email: 'changed@club.test'}), contact('copy', {email: 'old@club.test'}),
+    contact('draft'), contact('fresh')];
+  assert.deepEqual(prepareCampaign(newCampaign, app, leads, history, december).drafts.map(d => d.contactId),
+    ['draft', 'fresh']);
+});

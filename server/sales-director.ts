@@ -33,6 +33,19 @@ export function unlimitedCampaignOutreach(campaign: Campaign) {
 export function defaultGoal(month: string): MonthlySalesGoal {
   return { month, targetClients: month === '2026-11' ? 5 : 0, enabled: month === '2026-11', discoverContacts: true, sendEmail: true, answerEmail: true, countries: ['Argentina'], dailyEmailLimit: 10, dailyResearchLimit: localOperationsEnabled() ? 0 : 40, updatedAt: new Date().toISOString() };
 }
+export function configureDecemberGoal(goals: MonthlySalesGoal[]) {
+  if (!localOperationsEnabled() || goals.some(goal => goal.month === '2026-12')) return false;
+  const november = goals.find(goal => goal.month === '2026-11');
+  goals.push({
+    ...defaultGoal('2026-12'),
+    targetClients: 10,
+    enabled: true,
+    directorEnabled: true,
+    directorChannels: november?.directorChannels || ['email', 'whatsapp'],
+    countries: [...americanMarkets],
+  });
+  return true;
+}
 export function validateGoal(input: MonthlySalesGoal) {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(input.month)) throw new Error('Mes no válido.');
   if (!Number.isInteger(input.targetClients) || input.targetClients < 0 || input.targetClients > 10000) throw new Error('La meta debe ser un entero entre 0 y 10.000 clientes.');

@@ -5,7 +5,7 @@ import {campaignEmailAddress, campaignEmailDeliveryHolds, emailPromotionHold, in
 import {campaignStrategyReady, orderCommercialConversations, unlimitedCampaignOutreach, unlimitedDirectorOutreach} from './sales-director.js';
 import { randomUUID, createHash } from 'node:crypto';
 import type { Express } from 'express';
-import { campaignEmailRecipients } from './campaign-preparation.js';
+import { campaignEmailRecipients, priorMonthlyPromotions } from './campaign-preparation.js';
 import { db } from './db.js';
 import { workerAuthorized } from './channelTests.js';
 import { accountingDay } from '../src/ledger.js';
@@ -56,6 +56,7 @@ export function claimCommercialEmail(id: string, now = new Date()) {
   const holds = campaignEmailDeliveryHolds(db.getConversations(), now.getTime());
 
   const directorUnlimited = unlimitedDirectorOutreach(goal);
+  const alreadyPromoted = priorMonthlyPromotions(db.getConversations(), goal.month);
   for (const conv of goal.directorEnabled ? orderCommercialConversations(db.getConversations(), now, undefined, 'email', c => Number(Boolean(db.getContactById(c.contactId)?.volleyballCoach))) : db.getConversations()) {
     const app = db.getApplicationById(conv.appId), contact = db.getContactById(conv.contactId), campaign = conv.campaignId ? db.getCampaignById(conv.campaignId) : undefined;
     if (!app || app.status !== 'lista' || !app.campaignsAllowed || !contact || contact.status === 'baja_solicitada' || contact.status === 'descartado' || contact.permission === 'revocado') continue;
@@ -65,7 +66,8 @@ export function claimCommercialEmail(id: string, now = new Date()) {
       const replying = Boolean(msg.replyToProviderId);
       const discoveredPromotion = !replying && contact.outreachBasis === 'public_business_contact';
       const approvedRecipient = msg.approvedRecipient && (replying ? normalizeContactEmail : campaignEmailAddress)(msg.approvedRecipient);
-      const verified = replying ? [] : campaignEmailRecipients(app.id, contact, holds, msg).recipients;
+      const verified = replying ? [] : campaignEmailRecipients(app.id, contact, holds, msg).recipients
+        .filter(address => !campaign?.goalMonth || !alreadyPromoted(app.id, contact.id, 'email', address));
       const recipient = replying ? approvedRecipient || normalizeContactEmail(contact.email || '') : verified[0];
       if (!recipient || (replying && (!usableContactEmail(recipient) || holds.invalid.has(recipient) ||
           contact.undeliverableEmail === recipient))) continue;

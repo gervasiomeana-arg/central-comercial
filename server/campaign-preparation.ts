@@ -11,6 +11,32 @@ const normalized = (value: string) => value.trim().normalize('NFD').replace(/[\u
 type PromotionChannel = 'email' | 'whatsapp';
 type PromotionQueue = PromotionChannel | 'email-review';
 
+export function priorMonthlyPromotions(conversations: Conversation[], month: string | undefined) {
+  const contacts = new Map<string, Set<string>>();
+  const recipients = new Map<string, Set<string>>();
+  if (month) for (const thread of conversations) {
+    const previousMonth = thread.campaignId?.match(/^goal-(\d{4}-\d{2})-/)?.[1];
+    if (!previousMonth || previousMonth >= month) continue;
+    for (const message of thread.messages) {
+      if (message.direction !== 'outbound' || message.replyToProviderId ||
+          !(message.attemptedAt || message.sentAt || ['aceptado_proveedor', 'entrega_confirmada', 'enviado', 'resultado_desconocido'].includes(message.status))) continue;
+      const contacted = contacts.get(thread.appId) || new Set<string>();
+      contacted.add(thread.contactId);
+      contacts.set(thread.appId, contacted);
+      const address = message.approvedRecipient || message.campaignRecipient;
+      if (!address || (message.channel !== 'email' && message.channel !== 'whatsapp')) continue;
+      const key = message.channel === 'email' ? campaignEmailAddress(address) : whatsappPhone(address);
+      const addressed = recipients.get(thread.appId) || new Set<string>();
+      if (key) addressed.add(`${message.channel}:${key}`);
+      recipients.set(thread.appId, addressed);
+    }
+  }
+  return (appId: string, contactId: string, channel: PromotionChannel, address: string) => {
+    const key = channel === 'email' ? campaignEmailAddress(address) : whatsappPhone(address);
+    return Boolean(contacts.get(appId)?.has(contactId) || (key && recipients.get(appId)?.has(`${channel}:${key}`)));
+  };
+}
+
 export function campaignEmailRecipients(appId: string, contact: Contact, holds: CampaignEmailDeliveryHolds,
     message?: Pick<Message, 'campaignRecipient' | 'approvedRecipient'>) {
   const isPublishedContact = contact.outreachBasis === 'public_business_contact';
@@ -70,6 +96,7 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
   } catch { return result('La zona horaria de la campaña no es válida.'); }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(campaign.startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(campaign.endDate) || campaign.endDate < campaign.startDate) return result('Revisá las fechas de la campaña.');
   if (day < campaign.startDate || day > campaign.endDate) return result('La campaña está fuera de su período de preparación.');
+  const alreadyPromoted = priorMonthlyPromotions(conversations, campaign.goalMonth);
   const previous = conversations.filter(c => c.campaignId === campaign.id);
   const threadsByContact = new Map<string, Conversation[]>();
   const contactMap = new Map(contacts.map(c => [c.id, c]));
@@ -121,9 +148,11 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
       continue;
     }
     if (campaign.segment?.trim() && normalized(contact.orgType || '') !== normalized(campaign.segment)) { skip('Otro segmento'); continue; }
-    const whatsappAllowed = campaign.channels.includes('whatsapp') && whatsappCampaignEligible(contact, now);
+    const whatsappAllowed = campaign.channels.includes('whatsapp') && whatsappCampaignEligible(contact, now) &&
+      !alreadyPromoted(app.id, contact.id, 'whatsapp', contact.phone || '');
     const whatsappSlot = !capacity || capacity.whatsapp > 0;
     const emailAllowed = campaign.channels.includes('email') &&
+      !alreadyPromoted(app.id, contact.id, 'email', contact.email || '') &&
       (contact.permission === 'autorizado' || (contact.permission === 'desconocido' &&
         campaign.allowPublicEmail === true && contact.outreachBasis === 'public_business_contact'));
     if ((!emailAllowed && !whatsappAllowed) || ['cliente', 'descartado', 'baja_solicitada'].includes(contact.status)) { skip('Sin autorización o fuera de prospección'); continue; }
