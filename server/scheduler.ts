@@ -1,7 +1,7 @@
 import { campaignEmailDeliveryHolds } from '../src/email-policy.js';
 import { campaignAudienceAllowed } from './campaign-audience.js';
 import { normalize } from './sales-director.js';
-import { researchGoalProspects } from './prospect-research.js';
+import { maintainCampaignContacts, researchGoalProspects } from './prospect-research.js';
 import { db } from './db.js';
 import { whatsappDispatchApp } from './commercial-whatsapp.js';
 import { promotionQueue, type PromotionCapacity } from './campaign-preparation.js';
@@ -175,8 +175,11 @@ class CommercialScheduler {
         if (!phase) {
           void researchGoalProspects().catch(error =>
             db.addLog('error', 'contactos', 'Falló la búsqueda de prospectos.', {error: String(error)}));
-        } else if (batchWindowActive(phase)) {
-          await researchGoalProspects();
+          void maintainCampaignContacts().catch(error =>
+            db.addLog('error', 'contactos', 'Falló la revisión de contactos y rebotes.', {error: String(error)}));
+        } else {
+          if (batchWindowActive(phase)) await researchGoalProspects();
+          if (batchWindowActive(phase)) await maintainCampaignContacts();
         }
       }
       return true;

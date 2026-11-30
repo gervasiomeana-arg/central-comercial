@@ -29,7 +29,7 @@ export async function verifyLocalOllamaModel(model) {
   const response = await fetch(origin + '/api/generate', {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(60000),
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model, prompt: '', stream: false }),
+    body: JSON.stringify({ model, prompt: '', stream: false, options: {num_ctx: 2048} }),
   });
   const result = await response.json();
   if (response.ok && result.done === true && result.done_reason !== 'unload') return;

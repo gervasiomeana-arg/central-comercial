@@ -316,7 +316,7 @@ async function startIntelligence() {
         available = await ollamaModels();
       } catch (error) {
         if (stopping) return;
-        log('intelligence', `Evaluación pendiente: ${error.message}.`);
+        log('intelligence', `Evaluación pendiente: ${error.message}`);
       }
     }
     const availableModel = name => available.some(entry => entry.name === name || entry.model === name);

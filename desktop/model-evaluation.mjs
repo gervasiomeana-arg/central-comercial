@@ -111,22 +111,61 @@ async function downloadModel(stop, log, fetcher) {
   }
 }
 
-async function runModel(model, stop, fetcher) {
+const labels = ['apto', 'excluir', 'verificar'];
+
+async function classifyCases(model, batch, stop, fetcher) {
   const prompt = [
     'Clasificá cada caso comercial en el orden presentado.',
     'Open Voley busca técnicos o entrenadores de voleibol en América. Funeraria Control busca empresas funerarias privadas de México.',
     'NeuroPlaneta busca centros educativos, fundaciones privadas y asociaciones de padres/familiares de niños con autismo o TDAH. Visibility AI busca pymes de América con sitio web o redes.',
-    'Excluí medios, organismos públicos y contactos personales de familias. Usá "verificar" cuando el público aún no está demostrado o la única dirección disponible es defectuosa. Usá "apto" cuando el caso cumple y el contacto profesional o institucional está publicado.',
-    'Respondé con un objeto JSON con la clave decisions y un arreglo de decisiones "apto", "excluir" o "verificar".',
-    ...cases.map(([app, evidence], index) => `${index + 1}. ${app} | ${evidence}`),
+    '0 = apto: cumple y tiene contacto profesional o institucional publicado.',
+    '1 = excluir: fuera del público, medio, organismo público o contacto personal de una familia.',
+    '2 = verificar: faltan pruebas del público o la única dirección es defectuosa.',
+    'Devolvé solo un objeto JSON con decisions, un arreglo de números 0, 1 o 2.',
+    ...batch.map(([app, evidence], index) => `${index + 1}. ${app} | ${evidence}`),
   ].join('\n');
-  const started = Date.now();
+  const format = {
+    type: 'object', required: ['decisions'], additionalProperties: false,
+    properties: {decisions: {type: 'array', minItems: batch.length, maxItems: batch.length,
+      items: {type: 'integer', enum: [0, 1, 2]}}},
+  };
   const result = await request('generate', {
-    model, prompt, stream: false, think: false, format: 'json', keep_alive: 0,
-    options: { temperature: 0, num_ctx: 2048, num_predict: 256 },
-  }, AbortSignal.any([stop, AbortSignal.timeout(180_000)]), fetcher).then(response => response.json());
-  if (result.done !== true || result.done_reason === 'length') throw new Error('La evaluación local no terminó.');
-  return { ...evaluateDecisions(JSON.parse(result.response).decisions), elapsedMs: Date.now() - started };
+    model, prompt, stream: false, think: false, format, keep_alive: 0,
+    options: { temperature: 0, num_ctx: 2048, num_predict: 384, num_thread: 1 },
+  }, stop, fetcher).then(response => response.json());
+  if (result.done_reason === 'length') return undefined;
+  if (result.done !== true) throw new Error('Ollama no confirmó que completó la respuesta.');
+  const {decisions} = JSON.parse(result.response);
+  if (!Array.isArray(decisions) || decisions.length !== batch.length ||
+      decisions.some(code => !Number.isInteger(code) || !labels[code])) {
+    throw new Error('Ollama no devolvió una decisión válida para cada caso.');
+  }
+  return decisions.map(code => labels[code]);
+}
+
+async function runModel(model, stop, log, fetcher) {
+  const started = Date.now();
+  const timeout = AbortSignal.timeout(300_000);
+  const signal = AbortSignal.any([stop, timeout]);
+  log(`Evaluando ${model} con ${cases.length} casos.`);
+  try {
+    let decisions = await classifyCases(model, cases, signal, fetcher);
+    if (!decisions) {
+      log(`${model} agotó el límite de respuesta. Se repite en grupos de cuatro casos.`);
+      decisions = [];
+      for (let index = 0; index < cases.length; index += 4) {
+        const group = await classifyCases(model, cases.slice(index, index + 4), signal, fetcher);
+        if (!group) throw new Error(`respuesta truncada en el grupo ${index / 4 + 1}.`);
+        decisions.push(...group);
+      }
+    }
+    const score = evaluateDecisions(decisions);
+    log(`${model}: ${score.correct}/${cases.length} correctos, ${score.incorrectApprovals} aprobaciones incorrectas.`);
+    return { ...score, elapsedMs: Date.now() - started };
+  } catch (error) {
+    const detail = timeout.aborted ? 'se agotaron los 5 minutos de evaluación.' : error.message;
+    throw new Error(`${model}: ${detail}`, {cause: error});
+  }
 }
 
 export async function evaluateLocalModels(directory, models, stop, log, fetcher = fetch) {
@@ -138,8 +177,8 @@ export async function evaluateLocalModels(directory, models, stop, log, fetcher 
     await downloadModel(stop, log, fetcher);
   }
   log('Comparando los dos modelos con casos comerciales simulados.');
-  const baseline = await runModel(currentLocalModel, stop, fetcher);
-  const candidate = await runModel(candidateLocalModel, stop, fetcher);
+  const baseline = await runModel(currentLocalModel, stop, log, fetcher);
+  const candidate = await runModel(candidateLocalModel, stop, log, fetcher);
   const preferredModel = candidate.incorrectApprovals === 0 && candidate.correct >= 10 && candidate.correct > baseline.correct
     ? candidateLocalModel : currentLocalModel;
   const result = { version: evaluationVersion, at: new Date().toISOString(), total: cases.length, baseline, candidate, preferredModel };

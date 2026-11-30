@@ -15,6 +15,8 @@ import { normalize, researchQueriesFor } from './sales-director.js';
 import type { Application, Contact, ResearchCandidate, ResearchOutcome } from '../src/types.js';
 
 let running=false;
+let maintenanceRunning = false;
+let nextMaintenanceAt = 0;
 class ResearchQuota extends Error {}
 const host = (url: string) => organizationSourceKey(new URL(url));
 const candidateKey=(candidate:ResearchCandidate)=>{const u=new URL(candidate.url);return `${u.hostname.toLowerCase().replace(/^www\./,'')}${u.pathname.replace(/\/$/,'')||'/'}${u.search}`;};
@@ -200,17 +202,30 @@ async function recheckCampaignContact(contact: Contact, app: Application, now: n
   } catch { /* A missing or unavailable source stays in review. */ }
 }
 
+export async function maintainCampaignContacts(fetcher: typeof fetchPublicText = fetchPublicText) {
+  if (maintenanceRunning || Date.now() < nextMaintenanceAt) return;
+  const report = db.getSalesGoalProgress();
+  if (!report.goal.enabled || !report.remaining || report.paused) return;
+  maintenanceRunning = true;
+  try {
+    await recheckCampaignContacts(fetcher, report.goal.sendEmail);
+    const current = db.getSalesGoalProgress();
+    if (current.goal.enabled && current.remaining && current.goal.sendEmail && !current.paused) {
+      await recoverBouncedContacts(fetcher);
+    }
+  } finally {
+    maintenanceRunning = false;
+    nextMaintenanceAt = Date.now() + 60_000;
+  }
+}
+
 export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetchPublicText) {
   if(running)return;
   running=true;
   try {
     const report=db.getSalesGoalProgress(), goal=report.goal, state=db.getResearchState(), day=accountingDay();
     if (!goal.enabled || report.paused) return;
-    if (report.remaining && fetcher === fetchPublicText) {
-      await recheckCampaignContacts(fetcher, goal.sendEmail);
-      if (goal.sendEmail) await recoverBouncedContacts(fetcher);
-    }
-    if (!goal.discoverContacts || db.getSchedulerState().automationsPaused) return;
+    if (!report.remaining || !goal.discoverContacts) return;
     if(state.month!==goal.month)Object.assign(state,{month:goal.month,day,requests:0,pagesReviewed:0,prospectsCreated:0,visited:[],status:'pending',detail:undefined,lastError:state.blocked?state.lastError:undefined});
     if(state.day!==day)Object.assign(state,{day,requests:0,pagesReviewed:0,prospectsCreated:0,status:'pending',detail:undefined});
     // A spent quota is a scheduling condition, never a network failure.

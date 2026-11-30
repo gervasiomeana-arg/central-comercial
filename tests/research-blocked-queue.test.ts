@@ -14,13 +14,23 @@ test('a blocked search provider still allows queued prospect pages to be verifie
     await fs.rm(directory, {recursive: true, force: true});
   });
   const {db} = await import('../server/db.js');
-  const {researchGoalProspects} = await import('../server/prospect-research.js');
+  const {maintainCampaignContacts, researchGoalProspects} = await import('../server/prospect-research.js');
   const raw = db.getRaw();
   const day = accountingDay(), month = day.slice(0, 7);
   const goal = {...defaultGoal(month), enabled: true, directorEnabled: true, targetClients: 5, countries: ['Argentina']};
   raw.monthlySalesGoals = [goal];
   raw.campaigns = goalCampaigns(goal, db.getApplications(), []);
-  raw.contacts = [];
+  const timestamp = new Date().toISOString();
+  raw.contacts = [{
+    id: 'legacy-review', orgName: 'Club anterior', contactPerson: '', role: '',
+    email: 'info@club-anterior.test', phone: '', website: 'https://club-anterior.test/',
+    source: 'https://club-anterior.test/contacto', country: 'Argentina',
+    interestedAppIds: ['app-open-voley'], status: 'prospecto', permission: 'desconocido',
+    outreachBasis: 'public_business_contact', orgType: 'club', language: 'es',
+    timezone: 'America/Argentina/Buenos_Aires', sourceReviewDate: timestamp,
+    assignedTo: '', notes: '', history: [], preferredChannel: 'email',
+    nextFollowUpDate: null, createdAt: timestamp, updatedAt: timestamp,
+  }];
   raw.scheduler.automationsPaused = false;
   db.processSalesDirector();
   raw.researchState = {month, day, requests: 1, visited: [], blocked: true, lastError: 'El buscador requiere verificación humana.'};
@@ -32,9 +42,23 @@ test('a blocked search provider still allows queued prospect pages to be verifie
     visited.push(url);
     return {url, text: '<title>Club de Voleibol Argentina</title><h1>Club de Voleibol Argentina</h1><p>Contacto institucional en Argentina</p><a href="mailto:info@club-simulado.test">Contacto</a>'};
   };
-  await researchGoalProspects(fetcher);
-  await researchGoalProspects(fetcher);
-  await researchGoalProspects(fetcher);
+  let checked = false;
+  let release: () => void;
+  const waitForPage = new Promise<void>(resolve => { release = resolve; });
+  const maintenance = maintainCampaignContacts(async url => {
+    checked = true;
+    await waitForPage;
+    return {url, text: ''};
+  });
+  try {
+    assert.equal(checked, true);
+    await researchGoalProspects(fetcher);
+    await researchGoalProspects(fetcher);
+    await researchGoalProspects(fetcher);
+  } finally {
+    release!();
+    await maintenance;
+  }
   assert.deepEqual(visited, [page, 'https://club-simulado.test/']);
   assert.equal(raw.researchState.blocked, true);
   assert.equal(raw.researchState.requests, 3);

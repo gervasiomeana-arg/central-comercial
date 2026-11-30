@@ -27,7 +27,10 @@ test('promotes only a better model without incorrect approvals and preserves the
       return new Response(updates.map(update => JSON.stringify(update)).join('\n'));
     }
     const decisions = body.model === candidateLocalModel ? candidateDecisions : expected.map((value, i) => i === 9 ? 'apto' : value);
-    return Response.json({done: true, response: JSON.stringify({decisions})});
+    assert.equal(body.options.num_thread, 1);
+    assert.equal(body.format.properties.decisions.minItems, 12);
+    assert.equal(body.think, false);
+    return scoredResponse(decisions);
   };
   const signal = new AbortController().signal;
   const baselineOnly = [{name: currentLocalModel}];
@@ -58,4 +61,38 @@ test('reports an Ollama download error and leaves evaluation eligible to retry',
     /connection reset/,
   );
   assert.equal(preferredEvaluatedModel(directory), undefined);
+});
+
+
+function scoredResponse(decisions) {
+  return Response.json({done: true, response: JSON.stringify({
+    decisions: decisions.map(value => ['apto', 'excluir', 'verificar'].indexOf(value)),
+  })});
+}
+
+test('scores every case after truncation and identifies a model that still fails', async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'central-model-truncation-'));
+  t.after(() => fs.rm(directory, {recursive: true, force: true}));
+  let offset = 0;
+  let truncateGroups = false;
+  const logs = [];
+  const fetcher = async (_url, options) => {
+    const {model, format} = JSON.parse(options.body);
+    const size = format.properties.decisions.maxItems;
+    if (model === currentLocalModel) return scoredResponse(expected.map((value, index) => index === 0 ? 'verificar' : value));
+    if (size === 12 || truncateGroups) return Response.json({done: true, done_reason: 'length'});
+    const decisions = expected.slice(offset, offset + size);
+    offset += size;
+    return scoredResponse(decisions);
+  };
+  const models = [currentLocalModel, candidateLocalModel].map(name => ({name}));
+  const signal = new AbortController().signal;
+  const report = await evaluateLocalModels(directory, models, signal, line => logs.push(line), fetcher);
+  assert.equal(offset, 12);
+  assert.equal(report.preferredModel, candidateLocalModel);
+  assert.ok(logs.some(line => line.includes(candidateLocalModel) && line.includes('grupos de cuatro')));
+  truncateGroups = true;
+  await assert.rejects(evaluateLocalModels(directory, models, signal, () => {}, fetcher),
+    /qwen3\.5:4b-q4_K_M: respuesta truncada en el grupo 1/);
+  assert.equal(preferredEvaluatedModel(directory), candidateLocalModel);
 });
