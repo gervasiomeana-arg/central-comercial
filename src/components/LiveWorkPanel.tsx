@@ -1,0 +1,83 @@
+import { useEffect, useState } from 'react';
+import { Activity, ChevronDown, Inbox, Mail, MessageCircle, Search } from 'lucide-react';
+import { api } from '../api.js';
+import type { LocalRuntimeState } from '../runtime-types.js';
+import './LiveWorkPanel.css';
+
+const lanes = {
+  research: { label:'Búsqueda', icon:Search },
+  email: { label:'Correo', icon:Mail },
+  whatsapp: { label:'WhatsApp', icon:MessageCircle },
+  inbox: { label:'Respuestas y rebotes', icon:Inbox },
+};
+const labels = { working:'En curso', waiting:'En espera', paused:'Pausado', blocked:'Requiere atención', complete:'Completado', stalled:'Sin avances' };
+const time = new Intl.DateTimeFormat('es-AR', {timeStyle:'medium', timeZone:'America/Argentina/Buenos_Aires', hourCycle:'h23'});
+const stamp = new Intl.DateTimeFormat('es-AR', {dateStyle:'short', timeStyle:'medium', timeZone:'America/Argentina/Buenos_Aires', hourCycle:'h23'});
+
+export function LocalLiveWorkPanel() {
+  const [runtime, setRuntime] = useState<LocalRuntimeState | null | undefined>(undefined);
+  useEffect(() => {
+    let stopped = false;
+    let refreshing = false;
+    const refresh = async () => {
+      if (refreshing) return;
+      refreshing = true;
+      try {
+        const result = await api.getLocalRuntime();
+        if (!stopped) setRuntime(result);
+      } catch {
+        if (!stopped) setRuntime(null);
+      } finally {
+        refreshing = false;
+      }
+    };
+    void refresh();
+    const timer = setInterval(() => void refresh(), 20000);
+    return () => { stopped = true; clearInterval(timer); };
+  }, []);
+  return <LiveWorkPanel runtime={runtime}/>;
+}
+
+export function LiveWorkPanel({runtime}: {runtime?: LocalRuntimeState | null}) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 15000);
+    return () => clearInterval(timer);
+  }, []);
+  const reportAt = runtime?.reportAt ?? runtime?.lastSeenAt;
+  const stale = !runtime?.online || !runtime.reportAt || runtime.reportUnavailable || now - runtime.reportAt >= 90000;
+  const work = runtime?.activity?.work;
+  const source = runtime === undefined ? 'Consultando la PC' : stale ? 'Sin datos recientes de la PC' :
+    !work ? 'Esperando actividad de esta versión' : 'Reporte reciente de la PC';
+  return <section className="cc-live-work" aria-labelledby="cc-live-work-title">
+    <header className="cc-live-head">
+      <div className="cc-live-heading">
+        <span className="cc-live-signal"><Activity size={19} aria-hidden="true"/></span>
+        <div><h2 id="cc-live-work-title">Qué está haciendo Central</h2>
+          <p>{source}{reportAt ? ` · ${time.format(reportAt)}` : ''}</p></div>
+      </div>
+    </header>
+    {work && !stale ? <div className="cc-live-grid">
+      {work.tasks.map(task => {
+        const { label, icon: Icon } = lanes[task.lane];
+        const stalled = task.phase === 'working' && task.startedAt && now - Date.parse(task.startedAt) >= 120000;
+        const phase = stalled ? 'stalled' : task.phase;
+        const since = task.startedAt && time.format(Date.parse(task.startedAt));
+        return <article key={task.lane} data-phase={phase} className="cc-live-task">
+          <div className="cc-live-task-head"><Icon size={15} aria-hidden="true"/><h3>{label}</h3></div>
+          <p className="cc-live-status"><span aria-hidden="true"/>{labels[phase]}{since ? ` · desde ${since}` : ''}</p>
+          <p className="cc-live-detail">{stalled ? `Última tarea iniciada: ${task.detail}` : task.detail}</p>
+          {task.last && <p className="cc-live-last"><time dateTime={task.last.at} title={stamp.format(Date.parse(task.last.at))}>{time.format(Date.parse(task.last.at))}</time> · {task.last.detail}</p>}
+        </article>;
+      })}
+    </div> : <p className="cc-live-empty" role="status">{runtime === undefined ? 'Buscando acciones registradas…' :
+      stale ? 'El estado de las tareas se mostrará al recibir un reporte vigente.' :
+      'El reporte de la PC todavía no incluye el detalle de tareas.'}</p>}
+    {work && work.events.length > 0 && <details className="cc-live-history">
+      <summary>{stale ? 'Últimas acciones del reporte anterior' : 'Ver últimas 10 acciones'}<ChevronDown size={14} aria-hidden="true"/></summary>
+      <ol>{work.events.map((event, index) =>
+        <li key={`${event.lane}-${event.at}-${index}`}><time dateTime={event.at}>{stamp.format(Date.parse(event.at))}</time>
+          <strong>{lanes[event.lane].label}</strong><span>{event.detail}</span></li>)}</ol>
+    </details>}
+  </section>;
+}

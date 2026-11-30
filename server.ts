@@ -1,3 +1,4 @@
+import { liveWork } from './server/live-work.js';
 import { operationsProxy } from './server/operations-proxy.js';
 import { batchWindow } from './server/batch-window.js';
 import { registerCommercialBatches } from './server/commercial-batches.js';
@@ -142,6 +143,7 @@ app.get('/api/local-runtime/report',(req,res)=>{
     connections: { email: worker.online && worker.send && worker.read, whatsapp: whatsappStatus().ready, intelligence: jarvisState.ready },
     diagnosticMode: diagnosticMode(), release,
     activity: {
+      work: liveWork(now),
       paused: schedulerState.automationsPaused,
       lastCycleAt: schedulerState.lastRunAt || null,
       pendingPromotions,
@@ -315,7 +317,7 @@ adminRouter.get('/local-runtime', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const status = localRuntime.status();
   if (cloudMonitorMode() && passwordlessTestingEnabled()) {
-    const { overview, ...activity } = status.activity || {};
+    const { overview, work, ...activity } = status.activity || {};
     return res.json({ ...status, activity: status.activity ? activity : undefined, overviewRequiresAuth: true });
   }
   res.json(status);

@@ -18,7 +18,7 @@ const stateFile=path.join(stateDir,'email-state.json');
 const state=fs.existsSync(stateFile)?JSON.parse(fs.readFileSync(stateFile,'utf8')):{workerId:randomUUID(),outcomes:{},uid:0,validity:''};
 initializeJournal(state);
 const save=()=>{const temporary=stateFile + '.tmp';const fd=fs.openSync(temporary,'w',0o600);try{fs.writeFileSync(fd,JSON.stringify(state));fs.fsyncSync(fd);}finally{fs.closeSync(fd);}fs.renameSync(temporary,stateFile);};save();
-const api=async(action,data={})=>{const response=await fetch(new URL(`/api/commercial-email/worker/${action}`,base),{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:`Bearer ${env.CHANNEL_TEST_WORKER_KEY}`},body:JSON.stringify({workerId:state.workerId,...data}),signal:AbortSignal.timeout(15000)});if(!response.ok){const error=new Error(`Central Comercial rechazó ${action}: ${response.status}`);error.status=response.status;throw error;}return response.json();};
+const api=async(action,data={},timeoutMs=15000)=>{const response=await fetch(new URL(`/api/commercial-email/worker/${action}`,base),{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:`Bearer ${env.CHANNEL_TEST_WORKER_KEY}`},body:JSON.stringify({workerId:state.workerId,...data}),signal:AbortSignal.timeout(timeoutMs)});if(!response.ok){const error=new Error(`Central Comercial rechazó ${action}: ${response.status}`);error.status=response.status;throw error;}return response.json();};
 const smtp=nodemailer.createTransport({host:env.SMTP_HOST||'smtp.gmail.com',port:Number(env.SMTP_PORT||465),secure:env.SMTP_SECURE!=='false',requireTLS:true,auth:{user:env.SMTP_USER||env.EMAIL_ADDRESS,pass:env.SMTP_PASSWORD},connectionTimeout:15000,socketTimeout:30000,logger:false,debug:false,disableFileAccess:true,disableUrlAccess:true});
 let smtpResumeAt = 0;
 let imap, smtpReady=false, smtpAuthBlocked=false, imapAuthBlocked=false, stopping=false;
@@ -103,7 +103,9 @@ async function send(){
   finishMessage(state,job,result);save();await flush();return true;
 }
 async function read(){
-  const {threads}=await api('routing');if(!threads.length)return;await imap.noop();
+  const {threads}=await api('routing');
+  await imap.noop();
+  if(!threads.length)return;
   if (state.deliveryReviewVersion !== 2) {
     state.deliveryReviewVersion = 2;
     delete state.bounceReviewValidity;
@@ -247,6 +249,18 @@ async function sendCycle(){
  }catch(error){console.error('Envío comercial pendiente:',error.message);}
  finally{sending=false;}
 }
+async function scanInbox() {
+ const report = phase => api('inbox-review', {phase}, 1500).catch(() => undefined);
+ await report('started');
+ try {
+  const threads = await read();
+  await report('completed');
+  if (threads) await reviewArchivedBounces(threads);
+ } catch(error) {
+  await report('failed');
+  throw error;
+ }
+}
 async function readCycle(){
  if(reading||stopping)return;
  reading=true;
@@ -254,8 +268,7 @@ async function readCycle(){
   const connected=await connectMailbox();
   await heartbeat();
   if(!connected)return;
-  const threads=await read();
-  if(threads)await reviewArchivedBounces(threads);
+  await scanInbox();
  }catch(error){
   if(!imap?.usable)imapReady=false;
   console.error('Lectura de respuestas y rebotes pendiente:',error.message);
@@ -272,8 +285,7 @@ if(batch==='enviar'||batch==='revisar'){
   await flush();
   if(!connected)throw new Error('El canal requerido para este lote no está disponible.');
   if(batch==='revisar'){
-   const threads=await read();
-   if(threads)await reviewArchivedBounces(threads);
+   await scanInbox();
   }else{
    await drainEmailQueue();
    if(smtpAuthBlocked){await heartbeat();throw new Error('La autorización de envío requiere revisión.');}

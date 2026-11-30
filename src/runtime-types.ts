@@ -1,6 +1,20 @@
 import type { DailyStatistics } from './types.js';
 
+export const workLanes = ['research', 'email', 'whatsapp', 'inbox'] as const;
+export type WorkLane = typeof workLanes[number];
+export const workPhases = ['working', 'waiting', 'paused', 'blocked', 'complete', 'stalled'] as const;
+export interface WorkEvent {
+  lane: WorkLane;
+  at: string;
+  detail: string;
+}
+export interface WorkActivity {
+  tasks: Array<{ lane: WorkLane; phase: typeof workPhases[number]; detail: string; startedAt?: string; last?: WorkEvent }>;
+  events: WorkEvent[];
+}
+
 export interface RuntimeActivity {
+  work?: WorkActivity;
   paused: boolean;
   lastCycleAt: string | null;
   pendingPromotions: number;

@@ -276,6 +276,9 @@ export function dailyCommercialDigest(day: string, sender: string) {
   lines.push('Este informe se genera con datos guardados en Central Comercial. No incluye envíos sin confirmación.');
   return {recipient:sender,subject:'Central Comercial | Resumen diario ' + day,content:lines.join('\n'),day};
 }
+let inboxReview: { startedAt?: string; completedAt?: string; failedAt?: string } = {};
+export const getInboxReview = () => inboxReview;
+
 export function registerCommercialEmailRoutes(app: Express) {
   app.post('/api/commercial-email/worker/:action', (req,res) => {
     if (!workerAuthorized(req.headers.authorization)) return res.status(401).json({ error:'Ejecutor no autorizado.' });
@@ -298,6 +301,14 @@ export function registerCommercialEmailRoutes(app: Express) {
             throw error;
           }
         case 'routing': worker(data.workerId); return res.json({threads:db.getConversations().flatMap(c => c.messages.filter(m => m.direction === 'outbound' && m.channel === 'email' && m.providerMessageId && (m.status === 'aceptado_proveedor' || m.status === 'entrega_confirmada' || legacyBounce(m))).map(m => ({id:m.providerMessageId, from: m.approvedRecipient || db.getContactById(c.contactId)?.email.trim().toLowerCase()})))});
+        case 'inbox-review': {
+          const status = worker(data.workerId);
+          const now = new Date().toISOString();
+          if (data.phase === 'started' && status.read) inboxReview = {...inboxReview, startedAt:now, failedAt:undefined};
+          if (data.phase === 'completed' && inboxReview.startedAt) inboxReview = {completedAt:now};
+          if (data.phase === 'failed' && inboxReview.startedAt) inboxReview = {...inboxReview, startedAt:undefined, failedAt:now};
+          return res.json({success:true});
+        }
         case 'bounce': worker(data.workerId); return res.json(recordCommercialBounce(data));
         case 'bounces': {
           worker(data.workerId);

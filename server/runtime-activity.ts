@@ -1,8 +1,26 @@
 import { validDay } from '../src/ledger.js';
-import { deliveryCountKeys, overviewCountKeys, type RuntimeActivity, type RuntimeDelivery, type RuntimeOverview } from '../src/runtime-types.js';
+import { deliveryCountKeys, overviewCountKeys, workLanes, workPhases, type WorkActivity, type WorkEvent, type RuntimeActivity, type RuntimeDelivery, type RuntimeOverview } from '../src/runtime-types.js';
 
 const isCount = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+
+function validateWork(work: WorkActivity): WorkActivity | undefined {
+  const date = (value: unknown): value is string => typeof value === 'string' && value.length <= 35 && Number.isFinite(Date.parse(value));
+  const detail = (value: unknown): value is string => typeof value === 'string' && value.length <= 200;
+  const event = (item: WorkEvent) => item && workLanes.includes(item.lane) && date(item.at) && detail(item.detail);
+  if (!work || !Array.isArray(work.tasks) || work.tasks.length !== workLanes.length ||
+      !Array.isArray(work.events) || work.events.length > 10 || !work.events.every(event) ||
+      new Set(work.tasks.map(task => task?.lane)).size !== workLanes.length || !work.tasks.every(task => task &&
+        workLanes.includes(task.lane) && workPhases.includes(task.phase) && detail(task.detail) &&
+        (task.startedAt === undefined || date(task.startedAt)) &&
+        (task.phase !== 'working' || task.startedAt) &&
+        (task.last === undefined || (event(task.last) && task.last.lane === task.lane)))) return;
+  const pick = ({lane, at, detail}: WorkEvent) => ({lane, at, detail});
+  return {
+    tasks: work.tasks.map(({lane,phase,detail,startedAt,last}) => ({lane,phase,detail,startedAt,last:last && pick(last)})),
+    events: work.events.map(pick),
+  };
+}
 
 export function validateActivity(value: RuntimeActivity): RuntimeActivity {
   if (!value || typeof value.paused !== 'boolean' ||
@@ -54,7 +72,9 @@ export function validateActivity(value: RuntimeActivity): RuntimeActivity {
   if (delivery !== undefined && (!delivery || !deliveryCountKeys.every(key => isCount(delivery[key])))) {
     throw new Error('Resumen de entrega inválido.');
   }
+  const work = value.work && validateWork(value.work);
   return {
+    ...(work ? { work } : {}),
     paused: value.paused, lastCycleAt: value.lastCycleAt, pendingPromotions: value.pendingPromotions,
     completedPlans: value.completedPlans, campaignsUsingOpenJarvis: value.campaignsUsingOpenJarvis,
     statistics: { dates: [...dates], series: cleanSeries },

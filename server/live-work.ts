@@ -1,0 +1,148 @@
+import { db } from './db.js';
+import { getPublicConsultation } from './prospect-research.js';
+import { getInboxReview } from './commercial-email.js';
+import { whatsappAppForDay, whatsappDailyLimit, whatsappStatus } from './commercial-whatsapp.js';
+import { campaignWhatsAppPaused } from '../src/whatsapp-policy.js';
+import { emailPromotionHold } from '../src/email-policy.js';
+import { accountingDay } from '../src/ledger.js';
+import { workLanes, type WorkActivity, type WorkEvent, type WorkLane } from '../src/runtime-types.js';
+import { diagnosticMode } from './execution-role.js';
+
+const localTime = new Intl.DateTimeFormat('es-AR', {timeStyle:'short', timeZone:'America/Argentina/Buenos_Aires'});
+const newest = (a: WorkEvent, b: WorkEvent) => Date.parse(b.at) - Date.parse(a.at);
+type WorkTask = Omit<WorkActivity['tasks'][number], 'last'>;
+
+export function liveWork(now: Date): WorkActivity {
+  const events: WorkEvent[] = [];
+  const event = (lane: WorkLane, at: string | undefined, detail: string) => {
+    if (at && Date.parse(at) <= now.getTime()) events.push({lane, at, detail:detail.slice(0, 200)});
+  };
+  const report = db.getSalesGoalProgress();
+  const {goal} = report;
+  const raw = db.getRaw();
+  const apps = new Map(raw.applications.map(app => [app.id, app]));
+  const campaigns = new Map(raw.campaigns.map(campaign => [campaign.id, campaign]));
+  const activeCampaigns = new Set(raw.campaigns.filter(campaign =>
+    !['pausada', 'finalizada'].includes(campaign.status) && db.campaignInActiveRun(campaign.id)).map(campaign => campaign.id));
+  const probe = getPublicConsultation();
+  const research = db.getResearchState();
+  const inbox = getInboxReview();
+  const mail = db.getCommercialEmailStatus();
+  const wa = whatsappStatus();
+  const waSlug = whatsappAppForDay(now);
+  const waApp = raw.applications.find(app => app.slug === waSlug)?.name;
+  const day = accountingDay(now);
+  const waAppsToday = new Set<string>();
+  let waAttempts = 0;
+  const queued = {email:0, whatsapp:0};
+  const inFlight: Partial<Record<'email' | 'whatsapp', WorkEvent>> = {};
+
+  for (const thread of raw.conversations) {
+    const label = apps.get(thread.appId)?.name || 'Campaña comercial';
+    const campaign = campaigns.get(thread.campaignId || '');
+    for (const message of thread.messages) {
+      if (message.channel !== 'email' && message.channel !== 'whatsapp') continue;
+      if (message.direction === 'inbound') {
+        if (message.providerMessageId) event('inbox', message.createdAt, 'Mensaje entrante registrado · ' + label);
+        continue;
+      }
+      const lane = message.channel;
+      const attemptedAt = message.attemptedAt;
+      if (lane === 'whatsapp' && attemptedAt && Number.isFinite(Date.parse(attemptedAt)) &&
+          accountingDay(new Date(attemptedAt)) === day) {
+        waAttempts++;
+        waAppsToday.add(thread.appId);
+      }
+      if (campaign && activeCampaigns.has(campaign.id) &&
+          (lane === 'email' || apps.get(thread.appId)?.slug === waSlug) &&
+          ['preparado', 'pendiente'].includes(message.status) && !message.attemptedAt &&
+          !message.replacementMessageId && message.reviewStatus !== 'rejected') queued[lane]++;
+      if (attemptedAt && message.status === 'envio_intentado' &&
+          (!inFlight[lane] || Date.parse(attemptedAt) > Date.parse(inFlight[lane]!.at))) {
+        inFlight[lane] = {lane, at:attemptedAt, detail:label};
+      }
+      if (message.serviceConfirmationId) event(lane, message.acceptedAt, 'Aceptado por el proveedor · ' + label);
+      else if (['fallido', 'resultado_desconocido'].includes(message.status)) {
+        event(lane, attemptedAt, (message.status === 'fallido' ? 'Intento con fallo · ' : 'Intento sin confirmación · ') + label);
+      } else event(lane, attemptedAt, 'Intento iniciado · ' + label);
+      if (lane === 'email') {
+        event('inbox', message.emailFailureAt, 'Rebote definitivo registrado · ' + label);
+        event('inbox', message.emailDelayAt, 'Aviso de demora registrado · ' + label);
+      }
+    }
+  }
+  for (const log of raw.logs) {
+    if (log.module !== 'contactos') continue;
+    const campaign = campaigns.get(log.details?.campaignId);
+    const app = campaign && apps.get(campaign.appId);
+    if (!app) continue;
+    const label = app.name + ' · ' + campaign.country;
+    if (log.message.startsWith('Investigación ') && Number.isSafeInteger(log.details?.created) &&
+        Number.isSafeInteger(log.details?.checked)) {
+      event('research', log.timestamp, `${label} · ${log.details?.checked} páginas procesadas, ${log.details?.created} contactos nuevos.`);
+    } else if (log.message.startsWith('Consulta pública para ')) {
+      event('research', log.timestamp, 'Consulta finalizada · ' + label);
+    } else if (log.level === 'warning' && (log.message.startsWith('La consulta pública') || log.message.includes('HTTP 429'))) {
+      event('research', log.timestamp, 'Consulta interrumpida · ' + label);
+    }
+  }
+  event('inbox', inbox.completedAt, 'Revisión del buzón de correo completada.');
+  event('inbox', inbox.failedAt, 'La revisión del buzón quedó incompleta.');
+  const recent = events.sort(newest);
+  const tasks = new Map<WorkLane, WorkTask>();
+  const set = (lane: WorkLane, phase: WorkTask['phase'], detail: string, startedAt?: string) =>
+    tasks.set(lane, {lane, phase, detail:detail.slice(0,200), startedAt});
+
+  const probeCampaign = probe && campaigns.get(probe.campaignId);
+  const probeApp = probeCampaign && apps.get(probeCampaign.appId);
+  const retry = research.searchRetryAt || Math.min(...[research.primaryRetryAt, research.fallbackRetryAt]
+    .filter((at): at is number => typeof at === 'number' && at > now.getTime()));
+  if (probe && probeCampaign && probeApp) {
+    set('research', 'working', (probe.kind === 'search' ? 'Consultando fuentes públicas' : 'Revisando una página oficial') +
+      ` · ${probeApp.name}, ${probeCampaign.country}`, probe.startedAt);
+  } else if (!goal.discoverContacts) set('research', 'paused', 'Búsqueda desactivada.');
+  else if (research.blocked) set('research', 'blocked', 'Buscador detenido. Las páginas oficiales en cola pueden seguir revisándose.');
+  else if (research.status === 'quota') set('research', 'waiting', 'Se alcanzó el cupo de búsqueda.');
+  else if (Number.isFinite(retry) && retry > now.getTime()) set('research', 'waiting', 'Hay consultas en espera. Próximo reintento desde las ' + localTime.format(retry) + '.');
+  else {
+    const lastResearch = recent.find(item => item.lane === 'research');
+    const idle = lastResearch && now.getTime() - Date.parse(lastResearch.at) >= 180000;
+    set('research', idle ? 'stalled' : 'waiting', idle ? 'La búsqueda no registra avances en los últimos tres minutos.' :
+      lastResearch ? 'Entre consultas. La última acción figura abajo.' : 'Todavía no se registraron consultas en esta PC.');
+  }
+
+  const hold = emailPromotionHold(raw.conversations.flatMap(thread => thread.messages), now.getTime());
+  if (inFlight.email) set('email', 'working', 'Intento iniciado · ' + inFlight.email.detail, inFlight.email.at);
+  else if (!goal.sendEmail) set('email', 'paused', 'Promociones por correo desactivadas.');
+  else if (!mail.send) set('email', 'blocked', 'El ejecutor de correo no confirma conexión de envío.');
+  else if (hold) set('email', 'waiting', 'Pausa temporal por fallos de envío hasta las ' + localTime.format(hold) + '.');
+  else set('email', 'waiting', queued.email ? `${queued.email} en cola, incluidos los que todavía requieren revisión.` : 'Sin promociones de correo en cola.');
+
+  const countText = `${waAttempts} de ${whatsappDailyLimit} intentos hoy` + (waApp ? ' · ' + waApp : '');
+  if (inFlight.whatsapp) set('whatsapp', 'working', 'Intento iniciado · ' + inFlight.whatsapp.detail, inFlight.whatsapp.at);
+  else if (campaignWhatsAppPaused) set('whatsapp', 'paused', 'Promociones por WhatsApp pausadas.');
+  else if (waAttempts >= whatsappDailyLimit) set('whatsapp', 'complete', 'Cupo diario alcanzado · ' + countText);
+  else if (!wa.ready) set('whatsapp', 'blocked', 'WhatsApp no confirma conexión. ' + countText);
+  else if (waAppsToday.size && [...waAppsToday].some(id => apps.get(id)?.slug !== waSlug)) {
+    set('whatsapp', 'waiting', 'La rotación de hoy ya tiene intentos de otra aplicación. ' + countText);
+  } else set('whatsapp', 'waiting', `${countText} · ${queued.whatsapp} en cola para la app del día.`);
+
+  if (inbox.startedAt) set('inbox', 'working', 'Revisando el buzón de correo.', inbox.startedAt);
+  else if (!mail.read) set('inbox', 'blocked', 'El ejecutor de correo no confirma conexión de lectura.');
+  else if (inbox.failedAt) set('inbox', 'waiting', 'La última revisión quedó incompleta.');
+  else if (inbox.completedAt && now.getTime() - Date.parse(inbox.completedAt) >= 180000) {
+    set('inbox', 'stalled', 'El buzón no registra revisiones completas en los últimos tres minutos.');
+  } else if (inbox.completedAt) set('inbox', 'complete', 'Última revisión del buzón completada.');
+  else set('inbox', 'waiting', 'Esperando la primera revisión registrada del buzón.');
+
+  return {
+    tasks:workLanes.map(lane => {
+      const task = tasks.get(lane)!;
+      const reason = diagnosticMode() ? 'Modo diagnóstico.' : report.paused ? 'Automatizaciones pausadas.' :
+        !goal.enabled ? 'Objetivo comercial desactivado.' : !report.remaining ? 'Objetivo comercial alcanzado.' : undefined;
+      return {...(lane !== 'inbox' && task.phase !== 'working' && reason ? {...task, phase:'paused' as const, detail:reason} : task),
+        last:recent.find(item => item.lane === lane)};
+    }),
+    events:recent.slice(0,10),
+  };
+}

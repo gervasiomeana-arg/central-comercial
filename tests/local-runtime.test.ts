@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { dailyStatistics } from '../server/daily-statistics.js';
 import { readOwnerReport, selectWhatsAppBrowser } from '../desktop/recovery.mjs';
+import { workLanes } from '../src/runtime-types.js';
 import { LocalRuntime } from '../server/local-runtime.js';
 import { findConfig, findJarvis, selectedModel, jarvisEnvironment } from '../desktop/config.mjs';
 
@@ -70,14 +71,23 @@ test('la publicación recibe totales de actividad y descarta campos privados del
       completedPlans: 1, campaignsUsingOpenJarvis: 1, statistics: { ...statistics, messages: ['contenido privado'] },
       overview: [{ ...overview[0], contactNames: ['contenido privado'] }] },
   };
+  const event = {lane:'research', at:new Date(now).toISOString(), detail:'Página procesada.'};
+  const work = {tasks:workLanes.map(lane => ({lane, phase:'waiting', detail:'En espera.'})), events:[event]};
   const delivery = { emailBounces: 3, pendingRetries: 1, acceptedEmailRetries: 0, acceptedWhatsAppRetries: 1, failedRetries: 0 };
   const update = { status: 'ready_for_restart', at: new Date(now).toISOString(), targetCommit: 'a'.repeat(40) };
   runtime.heartbeat({
     ...heartbeat,
     update: { ...update, detail: 'contenido privado' },
-    activity: { ...heartbeat.activity, delivery: { ...delivery, recipient: 'contenido privado' } },
+    activity: { ...heartbeat.activity, delivery: { ...delivery, recipient: 'contenido privado' },
+      work: {...work, events:[{...event, address:'contenido privado'}]} },
   });
   assert.deepEqual(runtime.status().activity?.delivery, delivery);
+  assert.deepEqual(runtime.status().activity?.work?.events, [event]);
+  assert.equal(runtime.status().activity?.work?.tasks.length, 4);
+  const invalidWork = {...work, tasks:[...work.tasks.slice(1), {...work.tasks[0], phase:'working'}]};
+  runtime.heartbeat({...heartbeat, activity:{...heartbeat.activity, work:invalidWork}});
+  assert.equal(runtime.status().activity?.work, undefined);
+  runtime.heartbeat({...heartbeat, update, activity:{...heartbeat.activity, delivery, work}});
   assert.equal(runtime.status().update?.targetCommit, update.targetCommit);
   assert.throws(() => runtime.heartbeat({ ...heartbeat, update: { ...update, targetCommit: 'invalid' } }), /actualización inválido/);
   assert.deepEqual(runtime.status().activity?.statistics, statistics);

@@ -18,7 +18,7 @@ export function whatsappHeartbeat(id:string,ready:boolean,account:string){
  if(typeof id!=='string'||!id||id.length>100||ready&&canonical(account)!==canonical(TEST_RECIPIENTS.whatsapp))throw new Error('La cuenta de WhatsApp no coincide con la del propietario.');
  if(active&&Date.now()-active.at<90000&&active.id!==id)throw new Error('Ya hay otro ejecutor WhatsApp activo.');active={id,at:Date.now(),ready};
 }
-const whatsappDailyLimit = 10;
+export const whatsappDailyLimit = 10;
 const whatsappRotation = ['open-voley', 'neuroplaneta', 'visibility-ai', 'funeraria'];
 const whatsappStart = Date.parse('2026-11-26');
 export function whatsappAppForDay(now: Date) {

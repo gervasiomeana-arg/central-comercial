@@ -1,3 +1,4 @@
+import { LiveWorkPanel, LocalLiveWorkPanel } from './LiveWorkPanel.js';
 import { ActivationControl } from './ActivationControl.js';
 import { SalesGoalPanel } from './SalesGoalPanel.js';
 import React, { useEffect, useState } from 'react';
@@ -61,8 +62,8 @@ export function DashboardView(props: DashboardViewProps) {
     { label: 'Recepción de respuestas', ready: pipelineStatus?.inboundResponseListening.status === 'conectado', action: 'Pendiente de conexión' }
   ];
   return <div className="cc-dashboard">
-    <div className="cc-page-hero">
-      <div><p className="cc-eyebrow">CENTRAL DE OPERACIONES</p><h1>Tu operación,<br className="cc-hero-break"/> en perspectiva<span className="cc-heading-dot">.</span></h1><p className="cc-hero-description">El pulso de tus aplicaciones, tus conversaciones y tus próximos clientes.</p></div>
+    <div className="cc-page-hero cc-hero-with-work">
+      <div><p className="cc-eyebrow">CENTRAL DE OPERACIONES</p><h1>Tu operación,<br className="cc-hero-break"/> en perspectiva<span className="cc-heading-dot">.</span></h1><p className="cc-hero-description">El pulso de tus aplicaciones, tus conversaciones y tus próximos clientes.</p><LocalLiveWorkPanel/></div>
       <ActivationControl applications={applications} paused={metrics.automationsPaused} onChanged={props.onRefresh}
         report={props.automationReport} reportError={props.automationReportError}
         onReportChanged={props.applyAutomationReport} refreshReport={props.refreshAutomationReport}/>
@@ -176,6 +177,7 @@ export function PcMonitorOverview({ appId, onStatistics, onConnections }: {
         runtime.online ? 'Tu PC está conectada, pero todavía no llegó un resumen para esta selección.' :
         'Publish todavía no recibió un reporte reciente de tu PC.'}</p>
     </div>}
+    <LiveWorkPanel runtime={runtime}/>
     <div className="cc-summary-toolbar">
       <button className="cc-text-button" onClick={onStatistics}>Ver estadísticas por día <ArrowRight size={16} /></button>
       <button className="cc-text-button" onClick={onConnections}>Ver conexiones <ArrowRight size={16} /></button>
