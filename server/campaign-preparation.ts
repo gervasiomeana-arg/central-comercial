@@ -41,7 +41,7 @@ export function campaignEmailRecipients(appId: string, contact: Contact, holds: 
     message?: Pick<Message, 'campaignRecipient' | 'approvedRecipient'>) {
   const isPublishedContact = contact.outreachBasis === 'public_business_contact';
   const defaultAddress = campaignEmailAddress(contact.email || '');
-  const published = isPublishedContact ? publishedCampaignRecipients(contact) : [];
+  const published = isPublishedContact ? publishedCampaignRecipients(contact, true) : [];
   const target = message?.campaignRecipient && campaignEmailAddress(message.campaignRecipient);
   const approved = message?.approvedRecipient && campaignEmailAddress(message.approvedRecipient);
   const usable = (email: string) => usableContactEmail(email, contact.website) &&

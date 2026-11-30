@@ -100,3 +100,12 @@ export async function hasInvalidMailDomain(address, {requireMx = false, resolver
   domainCache.set(key, { invalid, expiresAt: Date.now() + 3600000 });
   return invalid;
 }
+
+// Enhanced address and mailbox status codes apply to the recipient of RCPT TO.
+export function smtpNeedsQueuePause(error, response) {
+  if (error.responseCode === 421 || /\b5\.4\.5\b/.test(response)) return true;
+  if (error.responseCode < 400 || error.responseCode >= 500 || !Number.isInteger(error.responseCode)) return false;
+  const recipientOnly = /^RCPT(?: TO)?$/i.test(String(error.command || '')) &&
+    /\b4\.(?:1\.[1-3]|2\.[1-2])\b/.test(response);
+  return !recipientOnly;
+}

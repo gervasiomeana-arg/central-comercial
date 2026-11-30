@@ -153,6 +153,9 @@ test('pone en pausa nuevas promociones tras fallos confirmados a cinco destinata
   assert.equal(emailPromotionHold([...failed.slice(0,4),failed[0]],now),undefined);
   assert.equal(emailPromotionHold(failed.map((m,i)=>i===0?{...m,replyToProviderId:'reply'}:m),now),undefined);
   assert.equal(emailPromotionHold(failed,now+55*60000),undefined);
+  assert.equal(emailPromotionHold(failed.map(m=>({...m,emailDeliveryStatus:'5.2.2'})),now),undefined);
+  assert.equal(emailPromotionHold(failed.map(m=>({...m,serviceError:'552 5.2.2 Mailbox full'})),now),undefined);
+  assert.equal(emailPromotionHold(failed.map(m=>({...m,emailDeliveryStatus:'5.7.1'})),now),now+55*60000);
 });
 
 test('separa saludos automáticos y derivaciones de las consultas comerciales', async () => {

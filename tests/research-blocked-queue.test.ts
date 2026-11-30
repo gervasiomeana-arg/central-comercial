@@ -65,4 +65,30 @@ test('a blocked search provider still allows queued prospect pages to be verifie
   assert.equal(raw.researchState.pagesReviewed, 2);
   assert.equal(raw.researchState.prospectsCreated, 1);
   assert.equal(db.getAutonomousRunReport().research?.prospectsCreated, 1);
+
+  const { PublicRateLimit } = await import('../server/public-web.js');
+  delete raw.researchState.blocked;
+  for (const entry of raw.campaigns) entry.researchQueue = [];
+  const before = Date.now();
+  t.mock.timers.enable({apis: ['Date'], now: before});
+  const limit = new PublicRateLimit('7200', before);
+  let searches = 0;
+  const provider = async (url: string) => {
+    assert.match(url, /^https:\/\/www\.bing\.com\/search/);
+    searches++;
+    if (searches === 1) throw limit;
+    return {url, text: '<rss><channel></channel></rss>'};
+  };
+  await researchGoalProspects(provider);
+  assert.equal(raw.researchState.blocked, undefined);
+  assert.equal(raw.researchState.searchRetryAt, before + 2 * 3600000);
+  await researchGoalProspects(provider);
+  assert.equal(searches, 1);
+  campaign.researchQueue = [{ url: 'https://otro-club-simulado.test/' }];
+  await researchGoalProspects(fetcher);
+  assert.equal(visited.at(-1), 'https://otro-club-simulado.test/');
+  t.mock.timers.tick(2 * 3600000);
+  await researchGoalProspects(provider);
+  assert.equal(searches, 2);
+  assert.equal(raw.researchState.searchRetryAt, undefined);
 });

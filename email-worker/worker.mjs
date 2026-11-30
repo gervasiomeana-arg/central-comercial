@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { initializeJournal, reserveMessage, finishMessage, collectBounces, hasInvalidMailDomain, smtpRecipient } from './journal.mjs';
+import { initializeJournal, reserveMessage, finishMessage, collectBounces, hasInvalidMailDomain, smtpNeedsQueuePause, smtpRecipient } from './journal.mjs';
 import nodemailer from 'nodemailer';
 import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
@@ -92,7 +92,7 @@ async function send(){
   }catch(error){
     result.outcome=error.responseCode>=500?'rejected':'unknown';
     result.response=String(error.response||error.code||'Resultado SMTP desconocido');
-    if ((error.responseCode >= 400 && error.responseCode < 500) || /5\.4\.5/.test(result.response)) {
+    if (smtpNeedsQueuePause(error, result.response)) {
       smtpResumeAt = Date.now() + 60000;
     }
     if(smtpAuthError(error)){

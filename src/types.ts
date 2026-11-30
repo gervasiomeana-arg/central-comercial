@@ -148,7 +148,7 @@ export interface ResearchOutcome { at: string; query: string; created: number; r
 export interface ResearchState {
   month: string; day: string; requests: number; visited: string[];
   blocked?: boolean; lastError?: string; lastSuccess?: string;
-  primaryRetryAt?: number; fallbackRetryAt?: number;
+  primaryRetryAt?: number; fallbackRetryAt?: number; searchRetryAt?: number;
   pagesReviewed?: number; prospectsCreated?: number;
   status?: 'pending'|'running'|'ready'|'quota'|'waiting'|'error'; detail?: string;
 }

@@ -9,6 +9,10 @@ const ownerEmailCorrections: ReadonlyMap<string, string> = new Map([
   ['caring@jennyjennyfoundation.com', 'jennyjennyfoundation@gmail.com'],
 ]);
 const ownerConfirmedAddresses = new Set(ownerEmailCorrections.values());
+const sharedMailboxDomains = new Set([
+  'gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com',
+  'yahoo.com', 'yahoo.com.ar', 'icloud.com', 'aol.com', 'proton.me', 'protonmail.com',
+]);
 
 export function normalizeContactEmail(value: string): string {
   const email = value.trim().toLowerCase();
@@ -66,8 +70,11 @@ export function emailPromotionHold(messages: Message[], now = Date.now()) {
   const windowMs = 60 * 60 * 1000;
   const failureTimes = new Map<string, number>();
   for (const message of messages) {
-    if (message.emailDeliveryStatus?.startsWith('4.') ||
-        recoverableEmailFailure(message.serviceError || '', message.emailDeliveryStatus)) continue;
+    const status = message.emailDeliveryStatus;
+    const diagnostic = message.serviceError || '';
+    const mailboxFailure = /^(?:5\.2\.[1-2])$/.test(status || '') ||
+      /^(?:Rebote permanente confirmado: |5\d{2}[- ])5\.2\.[1-2]\b/.test(diagnostic);
+    if (status?.startsWith('4.') || mailboxFailure || recoverableEmailFailure(diagnostic, status)) continue;
     if (message.channel !== 'email' || message.direction !== 'outbound' || message.replyToProviderId ||
         message.status !== 'fallido' || !message.emailFailureAt || !message.approvedRecipient) continue;
     const at = Date.parse(message.emailFailureAt);
@@ -90,7 +97,8 @@ export function promotionalAddressOnHold(message: Message, now: number) {
   const code = message.emailDeliveryStatus || '';
   if (message.status === 'fallido') return code === '4.1.1' || /^4\.4\.[1-7]$/.test(code);
   const at = Date.parse(message.emailDelayAt || '');
-  return message.status === 'aceptado_proveedor' && code === '4.1.1' && at <= now && at > now - 48 * 3600000;
+  return message.status === 'aceptado_proveedor' && /^(?:4\.1\.1|4\.4\.[1-7])$/.test(code) &&
+    at <= now && at > now - 48 * 3600000;
 }
 
 export function emailDomainsWithDeliveryProblems(messages: Message[], now: number) {
@@ -100,7 +108,7 @@ export function emailDomainsWithDeliveryProblems(messages: Message[], now: numbe
         !/^4\.4\.[1-7]$/.test(message.emailDeliveryStatus || '')) continue;
     const at = Date.parse((message.status === 'fallido' ? message.emailFailureAt : message.emailDelayAt) || '');
     const domain = normalizeContactEmail(message.approvedRecipient || '').split('@')[1];
-    if (domain && at <= now && at > now - 48 * 3600000) domains.add(domain);
+    if (domain && !sharedMailboxDomains.has(domain) && at <= now && at > now - 48 * 3600000) domains.add(domain);
   }
   return domains;
 }
@@ -114,12 +122,16 @@ export function invalidEmailDestination(diagnostic: string, status?: string) {
 export function campaignEmailDeliveryHolds(conversations: Conversation[], now = Date.now()) {
   const invalid = new Set<string>();
   const heldAddresses = new Map<string, Set<string>>();
+  const delayedSharedAddresses = new Set<string>();
   const messages = conversations.flatMap(conversation => {
     for (const message of conversation.messages) {
       if (message.channel !== 'email' || !message.approvedRecipient) continue;
       const address = normalizeContactEmail(message.approvedRecipient);
       if (message.status === 'fallido' && invalidEmailDestination(message.serviceError || '')) invalid.add(address);
       if (!promotionalAddressOnHold(message, now)) continue;
+      if (sharedMailboxDomains.has(address.split('@')[1]) && /^4\.4\.[1-7]$/.test(message.emailDeliveryStatus || '')) {
+        delayedSharedAddresses.add(address);
+      }
       const addresses = heldAddresses.get(conversation.appId) ?? new Set<string>();
       addresses.add(address);
       heldAddresses.set(conversation.appId, addresses);
@@ -130,7 +142,7 @@ export function campaignEmailDeliveryHolds(conversations: Conversation[], now = 
   return {
     invalid,
     blocks(appId: string, email: string) {
-      return invalid.has(email) || heldAddresses.get(appId)?.has(email) || delayedDomains.has(email.split('@')[1]);
+      return invalid.has(email) || delayedSharedAddresses.has(email) || heldAddresses.get(appId)?.has(email) || delayedDomains.has(email.split('@')[1]);
     },
   };
 }
@@ -166,7 +178,7 @@ export function nonInterestOnlyContacts(conversations: Conversation[]): Set<stri
   return nonInterest;
 }
 
-export function publishedCampaignRecipients(contact: Contact): string[] {
+export function publishedCampaignRecipients(contact: Contact, allowOfficialFirstContact = false): string[] {
   const email = campaignEmailAddress(contact.email || '');
   if (ownerConfirmedAddresses.has(email)) return [email];
   const pages = new Map<string, string>();
@@ -182,6 +194,19 @@ export function publishedCampaignRecipients(contact: Contact): string[] {
       pages.set(page.pathname.replace(/\/+$/, '') || '/', email);
     }
   } catch { return []; }
+  if (pages.size === 1 && allowOfficialFirstContact && !contact.undeliverableEmail) {
+    try {
+      const website = new URL(contact.website);
+      const source = new URL(contact.source);
+      const domain = email.split('@')[1];
+      const hostname = website.hostname.replace(/^www\./, '');
+      const path = source.pathname.replace(/\/+$/, '') || '/';
+      // A verified publication on the organization's own domain is enough for first contact.
+      if (domain === hostname && !sharedMailboxDomains.has(domain) && website.protocol === 'https:' &&
+          source.protocol === 'https:' && organizationSourceKey(source) === organizationSourceKey(website) &&
+          pages.get(path) === email && normalizeContactEmail(contact.email) === email) return [email];
+    } catch { /* No verified institutional source. */ }
+  }
   if (pages.size < 2) return [];
   const emails = [...pages.values()];
   const counts = new Map<string, number>();

@@ -10,7 +10,7 @@ import {searchRequest} from './discovery-plan.js';
 import {campaignStrategyReady} from './sales-director.js';
 import { db } from './db.js';
 import { accountingDay } from '../src/ledger.js';
-import { fetchPublicText, relevantSearchLinks, contactLinks, reviewContactPage, publicUrl } from './public-web.js';
+import { fetchPublicText, relevantSearchLinks, contactLinks, reviewContactPage, publicUrl, PublicRateLimit } from './public-web.js';
 import { normalize, researchQueriesFor } from './sales-director.js';
 import type { Application, Contact, ResearchCandidate, ResearchOutcome } from '../src/types.js';
 
@@ -139,7 +139,7 @@ async function recheckCampaignContacts(fetcher: typeof fetchPublicText, verifyEm
       const queued = pending.get(contact.id)?.has(appId) === true;
       const audiencePending = !campaignAudienceAllowed(app, contact);
       const emailPending = verifyEmail && contact.outreachBasis === 'public_business_contact' && Boolean(contact.email) &&
-        !publishedCampaignRecipients(contact).some(email => email !== contact.undeliverableEmail);
+        !publishedCampaignRecipients(contact, true).some(email => email !== contact.undeliverableEmail);
       const checkedAt = audiencePending ? contact.audienceCheckedAt?.[appId] : contact.emailPublicationCheckedAt;
       if ((!audiencePending && !emailPending) || (checkedAt && Date.parse(checkedAt) > now - 86400000)) return [];
       return [{contact, app, queued, emailPending, checkedAt}];
@@ -197,7 +197,7 @@ async function recheckCampaignContact(contact: Contact, app: Application, now: n
       }
       db.save();
       if (campaignAudienceAllowed(app, latest) &&
-          (!emailPending || publishedCampaignRecipients(latest).some(email => email !== latest.undeliverableEmail))) return;
+          (!emailPending || publishedCampaignRecipients(latest, true).some(email => email !== latest.undeliverableEmail))) return;
     }
   } catch { /* A missing or unavailable source stays in review. */ }
 }
@@ -230,6 +230,13 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
     if(state.day!==day)Object.assign(state,{day,requests:0,pagesReviewed:0,prospectsCreated:0,status:'pending',detail:undefined});
     // A spent quota is a scheduling condition, never a network failure.
     if(state.lastError==='Cupo diario de investigación alcanzado.')delete state.lastError;
+    if (state.blocked && state.lastError === 'Acceso bloqueado por el sitio (429). No se intentará evadirlo.') {
+      const limit = new PublicRateLimit();
+      delete state.blocked;
+      state.lastError = limit.message;
+      state.searchRetryAt = limit.retryAt;
+      db.save();
+    }
     if(state.blocked&&state.lastError==='El buscador no devolvió un listado público compatible. Requiere revisión.'){
       delete state.blocked;delete state.lastError;
     }
@@ -256,7 +263,7 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
       if(c.researchDay!==day){c.researchDay=day;c.researchCount=0;c.researchQueriesToday=0;}
       if((c.researchNextAttemptAt||0)>Date.now())return false;
       if(c.researchQueue?.some(item=>(item.retryAt||0)<=Date.now()))return true;
-      if (state.blocked) return false;
+      if (state.blocked || (state.searchRetryAt || 0) > Date.now()) return false;
       return ((c.researchSearchFallbackQuery?state.fallbackRetryAt:state.primaryRetryAt)||0)<=Date.now();
     }).sort((a,b)=>(lastAppResearch.get(a.appId)||'').localeCompare(lastAppResearch.get(b.appId)||'')
       || (a.lastResearchAt||'').localeCompare(b.lastResearchAt||''));
@@ -264,7 +271,9 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
     if(!campaign){
       const detail = state.blocked
         ? 'Buscador detenido. No quedan páginas oficiales listas para revisar en este ciclo.'
-        : 'Sin consultas disponibles en este ciclo. Las páginas pendientes se conservan.';
+        : (state.searchRetryAt || 0) > Date.now()
+          ? 'El buscador pidió una pausa temporal. Las páginas oficiales de la cola siguen disponibles.'
+          : 'Sin consultas disponibles en este ciclo. Las páginas pendientes se conservan.';
       const status = state.blocked ? 'error' : 'waiting';
       if (state.status !== status || state.detail !== detail) {
         state.status = status;
@@ -328,10 +337,18 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
         // A search that returns only previously seen URLs is also exhausted.
         if(!added && !fallback && links.length){campaign.researchSearchFallbackQuery=query;}
         db.addLog('info','contactos',`Consulta pública para ${app.name}: ${links.length} resultados, ${added} enlaces nuevos para revisar; ${links.length-added} repetidos.`,{campaignId:campaign.id,query,provider:fallback?'DuckDuckGo HTML':'Bing RSS'}, false);
-        state.lastSuccess=new Date().toISOString();delete state.lastError;
+        state.lastSuccess=new Date().toISOString();delete state.lastError;delete state.searchRetryAt;
         reason(outcome,added?'Enlaces nuevos pendientes de verificación':links.length?'Resultados repetidos, sin enlaces nuevos':'Consulta sin páginas nuevas de organizaciones');
       }catch(error:any){
         state.lastError=String(error.message);
+        if (error instanceof PublicRateLimit) {
+          state.searchRetryAt = error.retryAt;
+          state.status = 'waiting';
+          state.detail = error.message;
+          if (!fallback) campaign.researchQueryIndex = searchIndex;
+          db.addLog('warning', 'contactos', error.message, {campaignId:campaign.id, retryAt:error.retryAt});
+          return;
+        }
         if(/bloqueado|verificación humana/i.test(state.lastError))state.blocked=true;
         state.status=state.blocked?'error':remaining()<=0?'quota':'waiting';
         state.detail=state.blocked?state.lastError:remaining()<=0?'Cupo diario alcanzado. La cola se conserva para mañana.':'Una fuente no respondió. Se conservan las páginas pendientes.';
@@ -429,7 +446,9 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
         if(error instanceof ResearchQuota){state.status='quota';state.detail='Cupo alcanzado. La página pendiente no se descarta.';}
         else{
           outcome.checked++;reason(outcome,`Página no accesible: ${String(error.message).slice(0,180)}`);queue.splice(index,1);
-          if(!/bloqueado/i.test(error.message)&&(candidate.attempts||0)<1)queue.push({...candidate,attempts:1,retryAt:Date.now()+6*60*60*1000});
+          if (error instanceof PublicRateLimit && (candidate.attempts || 0) < 1) {
+            queue.push({...candidate, attempts:1, retryAt:error.retryAt});
+          } else if(!/bloqueado/i.test(error.message)&&(candidate.attempts||0)<1)queue.push({...candidate,attempts:1,retryAt:Date.now()+6*60*60*1000});
           else{seenCanonical.add(candidateKey(candidate));campaign.researchSeenUrls=[...seenCanonical].slice(-5000);}
           state.status='waiting';state.detail='Una página no pudo verificarse; se continúa con las demás sin inventar contactos.';
         }

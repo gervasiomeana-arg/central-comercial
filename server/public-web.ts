@@ -20,8 +20,24 @@ export function publicUrl(value: string) {
   if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443') || net.isIP(url.hostname) || !url.hostname.includes('.') || /\.(local|internal|localhost)$/i.test(url.hostname)) throw new Error('Solo se investigan sitios públicos HTTPS.');
   url.hash = ''; return url;
 }
+export class PublicRateLimit extends Error {
+  readonly retryAt: number;
+
+  constructor(retryAfter?: string, now = Date.now()) {
+    super('La fuente pública pidió esperar antes de volver a consultar (HTTP 429).');
+    const requested = retryAfter && /^\d+$/.test(retryAfter)
+      ? now + Number(retryAfter) * 1000 : Date.parse(retryAfter || '');
+    this.retryAt = Math.max(now + 30 * 60_000, Number.isFinite(requested) ? requested : 0);
+  }
+}
+
+const publicRateLimits = new Map<string, PublicRateLimit>();
+
 export async function fetchPublicText(value: string, redirects = 0): Promise<{ url: string; text: string }> {
   const url = publicUrl(value);
+  const previousLimit = publicRateLimits.get(url.hostname);
+  if (previousLimit && previousLimit.retryAt > Date.now()) throw previousLimit;
+  publicRateLimits.delete(url.hostname);
   const addresses = await dns.lookup(url.hostname, { all: true, family: 4 });
   if (!addresses.length || addresses.some(a => !publicAddress(a.address))) throw new Error('Dirección de red no pública.');
   const address = addresses[0].address;
@@ -33,7 +49,17 @@ export async function fetchPublicText(value: string, redirects = 0): Promise<{ u
         if (redirects >= 3 || !response.headers.location) { reject(new Error('Demasiadas redirecciones.')); return; }
         fetchPublicText(new URL(response.headers.location, url).href, redirects + 1).then(resolve, reject); return;
       }
-      if ([401, 403, 429].includes(status)) { response.resume(); reject(new Error(`Acceso bloqueado por el sitio (${status}). No se intentará evadirlo.`)); return; }
+      if (status === 429) {
+        const limit = new PublicRateLimit(response.headers['retry-after']);
+        for (const [host, previous] of publicRateLimits) {
+          if (previous.retryAt <= Date.now()) publicRateLimits.delete(host);
+        }
+        publicRateLimits.set(url.hostname, limit);
+        response.resume();
+        reject(limit);
+        return;
+      }
+      if ([401, 403].includes(status)) { response.resume(); reject(new Error(`Acceso bloqueado por el sitio (${status}). No se intentará evadirlo.`)); return; }
       if (status !== 200) { response.resume(); reject(new Error(`Sitio no disponible (${status}).`)); return; }
       if (!/text\/html|xml|rss|text\/plain/i.test(String(response.headers['content-type'] || ''))) { response.resume(); reject(new Error('La página no contiene texto público.')); return; }
       let size = 0; const chunks: Buffer[] = [];

@@ -8,18 +8,18 @@ test('no confunde ejemplos de formulario con correos institucionales ni bloquea 
  for(const email of ['hola@seonet.com.ar','tomas@email.com','ventas+argentina@agencia.com.ar'])assert.equal(usableContactEmail(email),true,email);
 });
 test('regresión en sitio real: input/textarea/atributos no son fuente de email; texto, mailto y esquema sí',()=>{
- const prefix='<title>Agencia digital Argentina</title><h1>Agencia de marketing Argentina</h1>';
+ const prefix='<title>Agencia digital Argentina</title><h1>Agencia de marketing Argentina</h1><p>Nuestros servicios.</p>';
  const form='<form><input type="email" placeholder="tu@email.com" value="help@otra-agencia.com.ar"><textarea>ejemplo@correo.com</textarea></form><div data-email="oculto@otra-agencia.com.ar"></div>';
  assert.equal(reviewContactPage(prefix+form,'https://agencia.test/contacto',app,'Argentina').contact,null);
  assert.equal(reviewContactPage(prefix+'<a href="mailto:tu@email.com">Email</a>','https://agencia.test',app,'Argentina').contact,null);
  assert.equal(reviewContactPage(prefix+form+'<a href="mailto:hola@agencia.com.ar">Contacto</a>','https://agencia.test/contacto',app,'Argentina').contact?.email,'hola@agencia.com.ar');
- assert.equal(reviewContactPage(prefix+'<p>Escribinos: contacto@agencia.com.ar</p>','https://agencia.test',app,'Argentina').contact?.email,'contacto@agencia.com.ar');
+ assert.equal(reviewContactPage(prefix+'<p>Escribinos: contacto@agencia.com.ar</p>','https://agencia.com.ar',app,'Argentina').contact?.email,'contacto@agencia.com.ar');
  assert.equal(reviewContactPage(prefix+'<script type="application/ld+json">{"@type":"Organization","email":"info@agencia.com.ar"}</script>','https://agencia.test',app,'Argentina').contact?.email,'info@agencia.com.ar');
 });
 
 test('el resumen no ofrece correos de ejemplo ni cuenta notas de contactos descartados como pendientes',async()=>{
  const {operationalSummary}=await import('../server/sales-director.js');
- const base={interestedAppIds:[app.id],source:'https://agencia.test',sourceReviewDate:'2026-11-01',permission:'autorizado',status:'prospecto'};
+ const base={interestedAppIds:[app.id],source:'https://agencia.test',sourceReviewDate:'2026-11-01',website:'https://agencia.test',country:'Argentina',audienceSources:{[app.id]:'https://agencia.test'},permission:'autorizado',status:'prospecto'};
  const contacts=[{...base,id:'valid',email:'hola@institucion.test'},{...base,id:'example',email:'tu@email.com'},{...base,id:'discarded',email:'archivo@institucion.test',status:'descartado'},{...base,id:'stop',email:'baja@institucion.test',permission:'revocado'}] as any;
  const conversations=contacts.map((c:any)=>({contactId:c.id,appId:app.id,messages:[{channel:'email',direction:'outbound',status:'preparado',content:'Invitación',createdAt:'2026-11-14T12:00:00Z'}]}));
  const report=operationalSummary(app,'2026-11',contacts,[],conversations,[],[]);
@@ -97,4 +97,45 @@ test('distingue demora 4.1.1 de fallo final y limita la espera al buzón afectad
  assert.equal(promotionalAddressOnHold(failed, now + 49 * 3600000), true);
  assert.equal(recoverableEmailFailure('Recipient address rejected: unverified address', '4.1.1'), true);
  assert.equal(emailDomainsWithDeliveryProblems([failed], now).size, 0);
+});
+
+
+test('permite el primer contacto en el dominio institucional, y conserva la verificación reforzada para alternativas', async () => {
+ const {publishedCampaignRecipients, campaignEmailDeliveryHolds} = await import('../src/email-policy.js');
+ const {campaignEmailRecipients} = await import('../server/campaign-preparation.js');
+ const url = 'https://agencia-demo.com.ar/contacto';
+ const email = 'hola@agencia-demo.com.ar';
+ const contact = reviewContactPage(
+  '<title>Agencia digital Argentina</title><p>Nuestros servicios de marketing en Argentina.</p><a href="mailto:hola@agencia-demo.com.ar">Contacto</a>',
+  url, app, 'Argentina',
+ ).contact!;
+ const holds = campaignEmailDeliveryHolds([]);
+ assert.deepEqual(campaignEmailRecipients(app.id, contact, holds).recipients, [email]);
+ assert.deepEqual(publishedCampaignRecipients(contact), []);
+ assert.deepEqual(campaignEmailRecipients(app.id, {...contact, source:'https://ajena.net/contacto'}, holds).recipients, []);
+ assert.deepEqual(campaignEmailRecipients(app.id, {...contact, undeliverableEmail:'anterior@agencia-demo.com.ar'}, holds).recipients, []);
+ const shared = {...contact, email:'agencia@gmail.com', emailPublications:[{url, email:'agencia@gmail.com'}]};
+ assert.deepEqual(campaignEmailRecipients(app.id, shared, holds).recipients, []);
+});
+
+test('una demora SMTP de un buzón de Gmail no retiene otros destinatarios de Gmail', async () => {
+ const {campaignEmailDeliveryHolds} = await import('../src/email-policy.js');
+ const now = Date.parse('2026-11-30T15:00:00Z');
+ const subject = {appId:app.id, messages:[{channel:'email',direction:'outbound',status:'aceptado_proveedor',
+  approvedRecipient:'demorado@gmail.com', emailDeliveryStatus:'4.4.1', emailDelayAt:'2026-11-30T14:00:00Z',
+ }]} as import('../src/types.js').Conversation;
+ const holds = campaignEmailDeliveryHolds([subject], now);
+ assert.equal(holds.blocks(app.id, 'demorado@gmail.com'), true);
+ assert.equal(holds.blocks('other-app', 'demorado@gmail.com'), true);
+ assert.equal(holds.blocks(app.id, 'otro@gmail.com'), false);
+ assert.equal(campaignEmailDeliveryHolds([subject], now + 48 * 3600000).blocks(app.id, 'demorado@gmail.com'), false);
+});
+
+test('el ejecutor conserva pausas del proveedor y continúa después de un rechazo temporal de buzón', async () => {
+ const {smtpNeedsQueuePause} = await import('../email-worker/journal.mjs');
+ assert.equal(smtpNeedsQueuePause({responseCode:450, command:'RCPT TO'}, '450 4.2.2 Mailbox full'), false);
+ assert.equal(smtpNeedsQueuePause({responseCode:450, command:'RCPT TO'}, '450 4.1.1 Address temporarily rejected'), false);
+ assert.equal(smtpNeedsQueuePause({responseCode:421, command:'RCPT TO'}, '421 4.7.0 Try again later'), true);
+ assert.equal(smtpNeedsQueuePause({responseCode:452, command:'DATA'}, '452 4.2.2 Try again later'), true);
+ assert.equal(smtpNeedsQueuePause({responseCode:550, command:'DATA'}, '550 5.4.5 Daily sending quota exceeded'), true);
 });
