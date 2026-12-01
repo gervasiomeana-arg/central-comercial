@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { Express } from 'express';
+import express, { type Express } from 'express';
 import { requireAdminAuth } from './auth.js';
 import { workerAuthorized } from './channelTests.js';
 import { db } from './db.js';
@@ -51,6 +51,17 @@ export class PcRecordsRelay {
     this.pending = undefined;
     return true;
   }
+}
+
+export function registerPcRecordsUploadParser(app: Express) {
+  const parseSnapshot = express.json({ limit: '24mb' });
+  app.post('/api/pc-records', (req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!cloudMonitorMode() || !googleAdminConfig() || !workerAuthorized(req.headers.authorization)) {
+      return res.sendStatus(401);
+    }
+    return parseSnapshot(req, res, next);
+  });
 }
 
 export function registerPcRecordsRoutes(app: Express, runtime: LocalRuntime, relay: PcRecordsRelay) {

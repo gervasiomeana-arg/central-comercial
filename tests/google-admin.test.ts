@@ -1,3 +1,4 @@
+import { gzipSync } from 'node:zlib';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import test from 'node:test';
@@ -5,7 +6,7 @@ import express from 'express';
 import { requireAdminAuth } from '../server/auth.js';
 import { googleAdminStart, registerGoogleAdminRoutes } from '../server/google-admin.js';
 import { LocalRuntime, registerLocalRuntimeRoutes } from '../server/local-runtime.js';
-import { PcRecordsRelay, registerPcRecordsRoutes } from '../server/pc-records.js';
+import { PcRecordsRelay, registerPcRecordsRoutes, registerPcRecordsUploadParser } from '../server/pc-records.js';
 
 test('Publish exige una cuenta de Google verificada y autorizada antes de abrir el resumen', async t => {
   const settings = {
@@ -22,7 +23,8 @@ test('Publish exige una cuenta de Google verificada y autorizada antes de abrir 
     });
   }
   const app = express();
-  app.use(express.json());
+  registerPcRecordsUploadParser(app);
+  app.use(express.json({ limit: '10mb' }));
   let now = Date.now();
   const runtime = new LocalRuntime(() => now);
   const relay = new PcRecordsRelay(() => now);
@@ -102,6 +104,21 @@ test('Publish exige una cuenta de Google verificada y autorizada antes de abrir 
   assert.deepEqual((await readRecords()).records, records);
   now += 45000;
   assert.deepEqual(await readRecords(), { online: true });
+  const fresh = await pcPost('/api/local-runtime/heartbeat', heartbeat).then(res => res.json());
+  const largeSnapshot = {...records, conversations:[{id:'large', fixture:'x'.repeat(11 * 1024 * 1024)}]};
+  const payload = { requestId:fresh.recordsRequest, workerId, records:largeSnapshot };
+  const compressed = Uint8Array.from(gzipSync(JSON.stringify(payload)));
+  assert.ok(compressed.length < 100000);
+  const compressedPost = (authorized: boolean) => fetch(url + '/api/pc-records', {
+    method:'POST',
+    headers:{'Content-Type':'application/json','Content-Encoding':'gzip',
+      ...(authorized ? {Authorization:'Bearer ' + settings.CHANNEL_TEST_WORKER_KEY} : {})},
+    body:compressed,
+  });
+  assert.equal((await compressedPost(false)).status, 401);
+  assert.equal((await compressedPost(true)).status, 200);
+  assert.equal((await readRecords()).records.conversations[0].fixture.length, 11 * 1024 * 1024);
+
 });
 
 

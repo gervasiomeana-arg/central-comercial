@@ -12,7 +12,7 @@ import { JarvisQueue, registerJarvisWorkerRoutes, enqueueJarvisPlan } from './se
 import { attachCampaignScope } from './server/assistant-campaigns.js';
 import { AssistantQueue, currentAssistantReport, dailyMarketActivity, registerAssistantWorkerRoutes } from './server/assistant.js';
 import { overviewCountKeys, type RuntimeOverview } from './src/runtime-types.js';
-import { PcRecordsRelay, registerPcRecordsRoutes } from './server/pc-records.js';
+import { PcRecordsRelay, registerPcRecordsRoutes, registerPcRecordsUploadParser } from './server/pc-records.js';
 import { LocalRuntime, registerLocalRuntimeRoutes } from './server/local-runtime.js';
 import { DATA_DIR } from './server/data-directory.js';
 import { registerJobProfileRoutes } from './server/job-profile.js';
@@ -54,6 +54,7 @@ if (publishedProxy) {
   if (!cloudMonitorMode()) throw new Error('La interfaz publicada y el servidor de operación deben ser procesos separados.');
   app.use(publishedProxy);
 }
+registerPcRecordsUploadParser(app);
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 app.use((req,res,next)=>{

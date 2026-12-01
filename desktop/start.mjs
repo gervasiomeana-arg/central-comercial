@@ -5,6 +5,8 @@ import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
+import { gzip } from 'node:zlib';
+import { promisify } from 'node:util';
 import { findConfig, findJarvis, jarvisEnvironment, selectedModel } from './config.mjs';
 import { retryDelay, upgradeWorker, atomicJSON, readOwnerReport, waitForChildExit, selectWhatsAppBrowser } from './recovery.mjs';
 import { saveCheckpoint } from './checkpoint.mjs';
@@ -365,19 +367,31 @@ async function startIntelligence() {
 void startIntelligence();
 async function backup(){if(backingUp||stopping)return;backingUp=true;try{backupAt=await saveCheckpoint(config,runtimeDir);issues.delete('backup_failed');}catch{issues.add('backup_failed');console.log('Copia local pendiente de actualizar. Se conserva la última copia válida.');}finally{backingUp=false;}}
 await backup();backupTimer=setInterval(()=>void backup(),60000);
+const compressRecords = promisify(gzip);
+let sharingRecords = false;
 async function shareRequestedRecords(requestId) {
   if (stopping || publicationUrl.origin !== 'https://central-comercial.ai.studio' || typeof requestId !== 'string' || !/^[a-f0-9-]{36}$/.test(requestId)) return;
-  const authorization = { Authorization: `Bearer ${config.key}` };
-  const local = await fetch(new URL('/api/local-runtime/records',config.url), {
-    headers: authorization, redirect: 'error', signal: AbortSignal.timeout(5000),
-  });
-  if (!local.ok) return;
-  const records = await local.json();
-  const remote = await fetch(new URL('/api/pc-records',publicationUrl), {
-    method: 'POST', headers: { ...authorization, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ workerId, requestId, records }), redirect: 'error', signal: AbortSignal.timeout(10000),
-  });
-  if (!remote.ok) log('central', `Consulta remota de registros pendiente (HTTP ${remote.status}).`);
+  if (sharingRecords) return;
+  sharingRecords = true;
+  try {
+    const authorization = { Authorization: `Bearer ${config.key}` };
+    const local = await fetch(new URL('/api/local-runtime/records',config.url), {
+      headers: authorization, redirect: 'error', signal: AbortSignal.timeout(5000),
+    });
+    if (!local.ok || stopping) return;
+    const records = await local.json();
+    const body = await compressRecords(JSON.stringify({workerId, requestId, records}));
+    if (stopping) return;
+    const remote = await fetch(new URL('/api/pc-records',publicationUrl), {
+      method: 'POST', headers: { ...authorization, 'Content-Type': 'application/json', 'Content-Encoding': 'gzip' },
+      body, redirect: 'error', signal: AbortSignal.timeout(10000),
+    });
+    if (!remote.ok) log('central', `Consulta remota de registros pendiente (HTTP ${remote.status}).`);
+  } catch {
+    if (!stopping) log('central', 'Consulta remota de registros pendiente. Se reintentará con el próximo reporte.');
+  } finally {
+    sharingRecords = false;
+  }
 }
 function readUpdateStatus() {
   try {
@@ -424,7 +438,7 @@ async function heartbeat() {
       try {
         const remote=await fetch(new URL('/api/local-runtime/heartbeat',publicationUrl),{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:`Bearer ${config.key}`},body:JSON.stringify(payload),signal:AbortSignal.timeout(5000)});
         if(!remote.ok)log('central',`Supervisión web pendiente (HTTP ${remote.status}). La operación y los datos siguen en esta PC.`);
-        else await shareRequestedRecords((await remote.json()).recordsRequest);
+        else void shareRequestedRecords((await remote.json()).recordsRequest);
       }catch{log('central','Supervisión web sin conexión. La operación y los datos siguen en esta PC.');}
     }
   } catch { log('central', 'Conexión pendiente; no se puede confirmar el estado desde la app.'); }
