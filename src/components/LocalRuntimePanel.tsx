@@ -5,6 +5,7 @@ import type { LocalRuntimeState, WhatsAppStage } from '../runtime-types.js';
 
 const issueLabels: Record<string, string> = {
   email_auth: 'Gmail requiere revisar su autorización antes de reconectar.',
+  email_send_stalled: 'El correo comercial sigue bloqueado después de los reintentos. Revisá la conexión y la cola de correo.',
   whatsapp_auth: 'Central no pudo restaurar su sesión guardada de WhatsApp.',
   backup_failed: 'No se pudo actualizar la copia local de los registros.',
   email_missing: 'Falta localizar el ejecutor de correo ya configurado.',

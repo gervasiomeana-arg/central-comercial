@@ -64,6 +64,7 @@ function launch(name, command, args, options = {}) {
     }
     if (message?.type === 'healthy') {
       restartCounts.set(name, 0);
+      if (name === 'email') issues.delete('email_send_stalled');
       if(name==='whatsapp'&&!stopping){
         confirmWhatsAppBrowser?.();
         pairingActive=false;
@@ -72,6 +73,7 @@ function launch(name, command, args, options = {}) {
       if(!Object.values(components).includes('stopped'))issues.delete('component_stopped');
     }
     if (message?.type === 'attention' && ['email_auth', 'whatsapp_auth'].includes(message.code)) issues.add(message.code);
+    if (name === 'email' && message?.type === 'attention' && message.code === 'email_send_stalled') issues.add(message.code);
   });
   const retry = (wait, nextOptions) => {
     const scheduled = setTimeout(() => {

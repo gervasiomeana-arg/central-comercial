@@ -98,6 +98,10 @@ async function send(){
     if(smtpAuthError(error)){
       smtpReady=false;smtpAuthBlocked=true;
       process.send?.({type:'attention',code:'email_auth'});
+    } else if (['ECONNECTION', 'ETIMEDOUT', 'ESOCKET', 'EDNS'].includes(error.code)) {
+      // Keep the original result in the journal. Reconnect for later jobs only.
+      smtpReady = false;
+      nextSmtp = Date.now() + retryDelay(++smtpAttempts);
     }
   }
   finishMessage(state,job,result);save();await flush();return true;
@@ -235,6 +239,13 @@ async function drainEmailQueue() {
   }
 }
 let sending=false, reading=false;
+let sendBlockedSince, sendEscalated = false;
+function recordSendBlock() {
+  sendBlockedSince ??= Date.now();
+  if (sendEscalated || Date.now() - sendBlockedSince < 120000) return;
+  sendEscalated = true;
+  process.send?.({type:'attention', code:'email_send_stalled'});
+}
 async function sendCycle(){
  if(sending||stopping)return;
  sending=true;
@@ -242,11 +253,17 @@ async function sendCycle(){
   const connected=await connectSmtp();
   await heartbeat();
   await flush();
-  if(!connected)return;
+  if(!connected){recordSendBlock();return;}
   await drainEmailQueue();
   if(!smtpReady)await heartbeat();
-  else process.send?.({type:'healthy'});
- }catch(error){console.error('Envío comercial pendiente:',error.message);}
+  if (!smtpReady || Date.now() < smtpResumeAt) {
+    recordSendBlock();
+  } else {
+    sendBlockedSince = undefined;
+    sendEscalated = false;
+    process.send?.({type:'healthy'});
+  }
+ }catch(error){recordSendBlock();console.error('Envío comercial pendiente:',error.message);}
  finally{sending=false;}
 }
 async function scanInbox() {
