@@ -1,5 +1,5 @@
 import { db } from './db.js';
-import { getPublicConsultation } from './prospect-research.js';
+import { emailPublicationRetryAt, getPublicConsultation, isEmailPublicationReviewRunning } from './prospect-research.js';
 import { getCommercialEmailDispatch, getInboxReview, hasEligibleCommercialEmail } from './commercial-email.js';
 import { whatsappAppForDay, whatsappDailyLimit, whatsappStatus } from './commercial-whatsapp.js';
 import { campaignWhatsAppPaused } from '../src/whatsapp-policy.js';
@@ -13,6 +13,15 @@ import { diagnosticMode } from './execution-role.js';
 
 const localTime = new Intl.DateTimeFormat('es-AR', {timeStyle:'short', timeZone:'America/Argentina/Buenos_Aires'});
 const diagnosticTime = new Intl.DateTimeFormat('es-AR', {timeStyle:'medium', timeZone:'America/Argentina/Buenos_Aires', hourCycle:'h23'});
+const verificationTime = new Intl.DateTimeFormat('es-AR', {dateStyle:'short', timeStyle:'short', timeZone:'America/Argentina/Buenos_Aires', hourCycle:'h23'});
+const verificationResults = {
+  verified: 'Dirección verificada',
+  insufficient: 'Sitio revisado, evidencia insuficiente',
+  unavailable: 'Sin respuesta utilizable del sitio',
+  invalid_source: 'Fuente inválida o ajena al sitio',
+  interrupted: 'Revisión interrumpida',
+  error: 'Error durante la revisión',
+};
 const newest = (a: WorkEvent, b: WorkEvent) => Date.parse(b.at) - Date.parse(a.at);
 type WorkTask = Omit<WorkActivity['tasks'][number], 'last'>;
 
@@ -48,6 +57,7 @@ export function liveWork(now: Date): WorkActivity {
   let waUnconfirmed = 0;
   const queued = {email:0, whatsapp:0};
   const emailWaitReasons = { verifyEmail: 0, audience: 0, hold: 0, manual: 0, paused: 0, other: 0 };
+  const pendingVerification = new Set<string>();
   const inFlight: Partial<Record<'email' | 'whatsapp', WorkEvent>> = {};
 
   for (const thread of raw.conversations) {
@@ -85,7 +95,10 @@ export function liveWork(now: Date): WorkActivity {
             emailWaitReasons.paused++;
           } else {
             const recipientInfo = campaignEmailRecipients(thread.appId, contact, deliveryHolds, message);
-            if (recipientInfo.needsVerification) emailWaitReasons.verifyEmail++;
+            if (recipientInfo.needsVerification) {
+              emailWaitReasons.verifyEmail++;
+              pendingVerification.add(contact.id);
+            }
             else if (!recipientInfo.recipients.length) emailWaitReasons.hold++;
             else if (!campaignAudienceAllowed(app, contact, recipientInfo.recipients[0])) emailWaitReasons.audience++;
             else if (campaign.mode !== 'automatico' && message.reviewStatus !== 'approved') emailWaitReasons.manual++;
@@ -175,6 +188,24 @@ export function liveWork(now: Date): WorkActivity {
     dispatch ? 'Última consulta ' + diagnosticTime.format(Date.parse(dispatch.at)) + ' · ' + dispatchResult : 'Sin consultas de envío registradas desde el inicio',
   ].join(' · ');
 
+  const waitingForSite = Array.from(pendingVerification, id => contacts.get(id)!);
+  const runningVerification = waitingForSite.filter(contact => isEmailPublicationReviewRunning(contact.id)).length;
+  const withoutSource = waitingForSite.filter(contact => !contact.website || !contact.source).length;
+  const lastReview = waitingForSite.map(contact => contact.emailPublicationReview)
+    .filter(review => review && Number.isFinite(Date.parse(review.at)) && verificationResults[review.result])
+    .sort((a, b) => Date.parse(b!.at) - Date.parse(a!.at))[0];
+  const nextReview = Math.min(...waitingForSite
+    .filter(contact => contact.website && contact.source && !isEmailPublicationReviewRunning(contact.id))
+    .map(contact => emailPublicationRetryAt(contact.emailPublicationCheckedAt) || 0));
+  const emailVerification = waitingForSite.length ? [
+    runningVerification ? `${runningVerification} en revisión ahora` : undefined,
+    withoutSource ? `${withoutSource} sin sitio o fuente guardada` : undefined,
+    lastReview ? `${verificationTime.format(Date.parse(lastReview.at))} · ${verificationResults[lastReview.result]}` : 'Sin resultado de verificación registrado',
+    Number.isFinite(nextReview) ? nextReview > now.getTime()
+      ? `Reintento habilitado desde ${verificationTime.format(nextReview)}`
+      : 'Hay contactos pendientes sin espera programada' : undefined,
+  ].filter(Boolean).join(' · ') : undefined;
+
   const hold = emailPromotionHold(raw.conversations.flatMap(thread => thread.messages), now.getTime());
   if (inFlight.email) set('email', 'working', 'Intento iniciado · ' + inFlight.email.detail, inFlight.email.at);
   else if (!goal.sendEmail) set('email', 'paused', 'Promociones por correo desactivadas.');
@@ -220,6 +251,7 @@ export function liveWork(now: Date): WorkActivity {
         !goal.enabled ? 'Objetivo comercial desactivado.' : !report.remaining ? 'Objetivo comercial alcanzado.' : undefined;
       return {...(lane !== 'inbox' && task.phase !== 'working' && reason ? {...task, phase:'paused' as const, detail:reason} : task),
         diagnostic:lane === 'research' ? researchDiagnostic : lane === 'email' ? emailDiagnostic : undefined,
+        emailVerification:lane === 'email' ? emailVerification : undefined,
         last:recent.find(item => item.lane === lane)};
     }),
     events:recent.slice(0,10),

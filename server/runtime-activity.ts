@@ -17,7 +17,12 @@ function validateWork(work: WorkActivity): WorkActivity | undefined {
         (task.last === undefined || (event(task.last) && task.last.lane === task.lane)))) return;
   const pick = ({lane, at, detail}: WorkEvent) => ({lane, at, detail});
   return {
-    tasks: work.tasks.map(({lane,phase,detail,diagnostic,startedAt,last}) => ({lane,phase,detail,diagnostic: typeof diagnostic === 'string' && diagnostic.length <= 260 ? diagnostic : undefined,startedAt,last:last && pick(last)})),
+    tasks: work.tasks.map(({lane,phase,detail,diagnostic,emailVerification,startedAt,last}) => ({
+      lane,phase,detail,startedAt,last:last && pick(last),
+      diagnostic: typeof diagnostic === 'string' && diagnostic.length <= 260 ? diagnostic : undefined,
+      emailVerification: lane === 'email' && typeof emailVerification === 'string' && emailVerification.length <= 260
+        ? emailVerification : undefined,
+    })),
     events: work.events.map(pick),
   };
 }

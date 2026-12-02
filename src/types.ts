@@ -94,6 +94,10 @@ export interface Contact {
   volleyballCoach?: boolean;
   funeralShiftEvidence?: string;
   emailPublicationCheckedAt?: string;
+  emailPublicationReview?: {
+    at: string;
+    result: 'verified' | 'insufficient' | 'unavailable' | 'invalid_source' | 'interrupted' | 'error';
+  };
   emailPublications?: { url: string; email: string }[];
   publishedWhatsApp?: { number: string; source: string };
   whatsappConsent?:{granted:boolean;at:string;evidence:string};

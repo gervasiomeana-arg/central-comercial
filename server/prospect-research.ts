@@ -20,6 +20,9 @@ export const getPublicConsultation = () => publicConsultation;
 let consecutiveQueueReviews = 0;
 let maintenanceRunning = false;
 let nextMaintenanceAt = 0;
+const emailReviewsInProgress = new Set<string>();
+export const isEmailPublicationReviewRunning = (contactId: string) => emailReviewsInProgress.has(contactId);
+export const emailPublicationRetryAt = (checkedAt?: string) => Date.parse(checkedAt || '') + 86_400_000;
 class ResearchQuota extends Error {}
 const host = (url: string) => organizationSourceKey(new URL(url));
 const candidateKey=(candidate:ResearchCandidate)=>{const u=new URL(candidate.url);return `${u.hostname.toLowerCase().replace(/^www\./,'')}${u.pathname.replace(/\/$/,'')||'/'}${u.search}`;};
@@ -186,7 +189,8 @@ async function recheckCampaignContacts(fetcher: typeof fetchPublicText, verifyEm
       const emailPending = verifyEmail && contact.outreachBasis === 'public_business_contact' && Boolean(contact.email) &&
         !publishedCampaignRecipients(contact, true).some(email => email !== contact.undeliverableEmail);
       const checkedAt = emailPending ? contact.emailPublicationCheckedAt : contact.audienceCheckedAt?.[appId];
-      if ((!audiencePending && !emailPending) || (checkedAt && Date.parse(checkedAt) > now - 86400000)) return [];
+      const retryAt = emailPending ? emailPublicationRetryAt(checkedAt) : Date.parse(checkedAt || '') + 86_400_000;
+      if ((!audiencePending && !emailPending) || retryAt > now) return [];
       return [{contact, app, queued, emailPending, checkedAt}];
     });
   }).sort((a, b) => Number(b.queued) - Number(a.queued) ||
@@ -207,9 +211,12 @@ async function recheckCampaignContact(contact: Contact, app: Application, now: n
   db.save();
   let updated = false;
   let anyFetched = false;
+  let reviewResult: NonNullable<Contact['emailPublicationReview']>['result'] = 'invalid_source';
+  if (emailPending) emailReviewsInProgress.add(contact.id);
   try {
     const site = publicUrl(contact.website), source = publicUrl(contact.source);
     if (!host(site.href) || host(site.href) !== host(source.href)) return false;
+    reviewResult = 'interrupted';
     const pages = [...new Set([source.href, organizationSourceHome(site)])];
     let context: ResearchCandidate['context'];
     for (let i = 0; i < Math.min(pages.length, 5); i++) {
@@ -271,7 +278,20 @@ async function recheckCampaignContact(contact: Contact, app: Application, now: n
       if (emailPending) contact.emailPublicationCheckedAt = retryInOneHour;
       db.save();
     }
-  } catch { /* A missing or unavailable source stays in review. */ }
+    reviewResult = anyFetched ? 'insufficient' : 'unavailable';
+  } catch {
+    if (reviewResult !== 'invalid_source') reviewResult = 'error';
+  } finally {
+    if (emailPending) {
+      emailReviewsInProgress.delete(contact.id);
+      const latest = db.getContactById(contact.id);
+      if (latest && latest.website === contact.website && latest.source === contact.source) {
+        const verified = publishedCampaignRecipients(latest, true).some(email => email !== latest.undeliverableEmail);
+        latest.emailPublicationReview = { at: checkedAt, result: verified ? 'verified' : reviewResult };
+        db.save();
+      }
+    }
+  }
   return updated;
 }
 
