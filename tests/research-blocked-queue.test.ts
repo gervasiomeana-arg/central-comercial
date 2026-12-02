@@ -187,4 +187,26 @@ test('a blocked search provider still allows queued prospect pages to be verifie
   assert.ok(checkedPages.includes('https://club-anterior.test/contacto-tecnico'),
     'An already identified coach still needs their official contact pages checked');
 
+  delete coach.emailPublicationReview;
+  coach.emailPublicationCheckedAt = new Date(Date.now() - 5 * 60 * 60_000).toISOString();
+  db.getRaw().conversations.push({
+    id: 'legacy-pending', appId: campaign.appId, campaignId: campaign.id, contactId: coach.id,
+    channel: 'email', classification: 'sin_clasificar', requiresHumanIntervention: false,
+    createdAt: timestamp, lastMessageAt: timestamp,
+    messages: [{id: 'legacy-draft', conversationId: 'legacy-pending', direction: 'outbound',
+      channel: 'email', content: 'Propuesta', status: 'preparado', createdAt: timestamp}],
+  });
+  t.mock.timers.tick(31_000);
+  const fetched = (url: string) => {
+    if (url.includes('club-anterior.test')) checkedPages.push(url);
+    return Promise.resolve({url, text: '<title>Club de Voleibol Argentina</title><h1>Club de Voleibol Argentina</h1>'});
+  };
+  checkedPages.length = 0;
+  await maintainCampaignContacts(fetched);
+  assert.ok(checkedPages.length, 'A queued email with an old timestamp and no result is reviewed again');
+  assert.equal(db.getContactById(coach.id)?.emailPublicationReview?.result, 'insufficient');
+  checkedPages.length = 0;
+  t.mock.timers.tick(31_000);
+  await maintainCampaignContacts(fetched);
+  assert.deepEqual(checkedPages, [], 'A completed review still keeps its existing retry interval');
 });

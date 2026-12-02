@@ -23,7 +23,11 @@ let nextMaintenanceAt = 0;
 const emailReviewsInProgress = new Set<string>();
 export const isEmailPublicationReviewRunning = (contactId: string) => emailReviewsInProgress.has(contactId);
 const verificationInterval = 24 * 60 * 60_000;
-export const emailPublicationRetryAt = (checkedAt?: string) => Date.parse(checkedAt || '') + verificationInterval;
+export function emailPublicationRetryAt(contact: Pick<Contact, 'emailPublicationCheckedAt' | 'emailPublicationReview'>, queued: boolean) {
+  // Older data and interrupted runs can have a start time without any result.
+  const interval = queued && !contact.emailPublicationReview ? 60 * 60_000 : verificationInterval;
+  return Date.parse(contact.emailPublicationCheckedAt || '') + interval;
+}
 class ResearchQuota extends Error {}
 const host = (url: string) => organizationSourceKey(new URL(url));
 const candidateKey=(candidate:ResearchCandidate)=>{const u=new URL(candidate.url);return `${u.hostname.toLowerCase().replace(/^www\./,'')}${u.pathname.replace(/\/$/,'')||'/'}${u.search}`;};
@@ -192,7 +196,7 @@ async function recheckCampaignContacts(fetcher: typeof fetchPublicText, verifyEm
       const emailPending = verifyEmail && contact.outreachBasis === 'public_business_contact' && Boolean(contact.email) &&
         !publishedCampaignRecipients(contact, true).some(email => email !== contact.undeliverableEmail);
       const checkedAt = emailPending ? contact.emailPublicationCheckedAt : contact.audienceCheckedAt?.[appId];
-      const retryAt = Date.parse(checkedAt || '') + verificationInterval;
+      const retryAt = emailPending ? emailPublicationRetryAt(contact, queued) : Date.parse(checkedAt || '') + verificationInterval;
       if ((!audiencePending && !emailPending) || retryAt > now) return [];
       return [{contact, app, queued, emailPending, checkedAt}];
     });

@@ -196,7 +196,7 @@ export function liveWork(now: Date): WorkActivity {
     .sort((a, b) => Date.parse(b!.at) - Date.parse(a!.at))[0];
   const nextReview = Math.min(...waitingForSite
     .filter(contact => contact.website && contact.source && !isEmailPublicationReviewRunning(contact.id))
-    .map(contact => emailPublicationRetryAt(contact.emailPublicationCheckedAt) || 0));
+    .map(contact => emailPublicationRetryAt(contact, true) || 0));
   const emailVerification = waitingForSite.length ? [
     runningVerification ? `${runningVerification} en revisión ahora` : undefined,
     withoutSource ? `${withoutSource} sin sitio o fuente guardada` : undefined,
