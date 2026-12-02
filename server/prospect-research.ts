@@ -22,7 +22,8 @@ let maintenanceRunning = false;
 let nextMaintenanceAt = 0;
 const emailReviewsInProgress = new Set<string>();
 export const isEmailPublicationReviewRunning = (contactId: string) => emailReviewsInProgress.has(contactId);
-export const emailPublicationRetryAt = (checkedAt?: string) => Date.parse(checkedAt || '') + 86_400_000;
+const verificationInterval = 24 * 60 * 60_000;
+export const emailPublicationRetryAt = (checkedAt?: string) => Date.parse(checkedAt || '') + verificationInterval;
 class ResearchQuota extends Error {}
 const host = (url: string) => organizationSourceKey(new URL(url));
 const candidateKey=(candidate:ResearchCandidate)=>{const u=new URL(candidate.url);return `${u.hostname.toLowerCase().replace(/^www\./,'')}${u.pathname.replace(/\/$/,'')||'/'}${u.search}`;};
@@ -181,19 +182,22 @@ async function recheckCampaignContacts(fetcher: typeof fetchPublicText, verifyEm
   const work = db.getContacts().flatMap(contact => {
     if (!contact.website || !contact.source || contact.permission === 'revocado' ||
         ['cliente', 'baja_solicitada', 'descartado'].includes(contact.status) || governmentCampaignContact(contact)) return [];
-    return contact.interestedAppIds.flatMap(appId => {
+    const queuedApps = pending.get(contact.id);
+    const appIds = new Set([...(queuedApps || []), ...contact.interestedAppIds]);
+    return Array.from(appIds).flatMap(appId => {
       const app = apps.get(appId);
       if (!app || !active.has(JSON.stringify([appId, normalize(contact.country)]))) return [];
-      const queued = pending.get(contact.id)?.has(appId) === true;
+      const queued = queuedApps?.has(appId) === true;
       const audiencePending = !campaignAudienceAllowed(app, contact);
       const emailPending = verifyEmail && contact.outreachBasis === 'public_business_contact' && Boolean(contact.email) &&
         !publishedCampaignRecipients(contact, true).some(email => email !== contact.undeliverableEmail);
       const checkedAt = emailPending ? contact.emailPublicationCheckedAt : contact.audienceCheckedAt?.[appId];
-      const retryAt = emailPending ? emailPublicationRetryAt(checkedAt) : Date.parse(checkedAt || '') + 86_400_000;
+      const retryAt = Date.parse(checkedAt || '') + verificationInterval;
       if ((!audiencePending && !emailPending) || retryAt > now) return [];
       return [{contact, app, queued, emailPending, checkedAt}];
     });
-  }).sort((a, b) => Number(b.queued) - Number(a.queued) ||
+  }).sort((a, b) => Number(b.queued && b.emailPending) - Number(a.queued && a.emailPending) ||
+    Number(b.queued) - Number(a.queued) ||
     (a.checkedAt || '').localeCompare(b.checkedAt || '') || a.contact.createdAt.localeCompare(b.contact.createdAt));
   const reviewed = new Set<string>();
   const results = await Promise.allSettled(work.filter(({contact}) => {
@@ -211,17 +215,23 @@ async function recheckCampaignContact(contact: Contact, app: Application, now: n
   db.save();
   let updated = false;
   let anyFetched = false;
+  let sourceRetryAt = 0;
   let reviewResult: NonNullable<Contact['emailPublicationReview']>['result'] = 'invalid_source';
   if (emailPending) emailReviewsInProgress.add(contact.id);
   try {
     const site = publicUrl(contact.website), source = publicUrl(contact.source);
     if (!host(site.href) || host(site.href) !== host(source.href)) return false;
     reviewResult = 'interrupted';
-    const pages = [...new Set([source.href, organizationSourceHome(site)])];
+    const home = organizationSourceHome(site);
+    // Establish the organization's activity and country before reviewing its contact page.
+    const pages = [...new Set(emailPending ? [home, source.href] : [source.href, home])];
     let context: ResearchCandidate['context'];
     for (let i = 0; i < Math.min(pages.length, 5); i++) {
       if (db.getSchedulerState().automationsPaused) return updated;
-      const page = await fetcher(pages[i]).catch(() => undefined);
+      const page = await fetcher(pages[i]).catch(error => {
+        if (error instanceof PublicRateLimit) sourceRetryAt = Math.max(sourceRetryAt, error.retryAt);
+        return undefined;
+      });
       if (db.getSchedulerState().automationsPaused) return updated;
       if (!page || host(page.url) !== host(site.href)) continue;
       anyFetched = true;
@@ -273,9 +283,10 @@ async function recheckCampaignContact(contact: Contact, app: Application, now: n
           (!emailPending || publishedCampaignRecipients(latest, true).some(email => email !== latest.undeliverableEmail))) return updated;
     }
     if (!anyFetched) {
-      const retryInOneHour = new Date(now - 23 * 3600000).toISOString();
-      contact.audienceCheckedAt = { ...contact.audienceCheckedAt, [app.id]: retryInOneHour };
-      if (emailPending) contact.emailPublicationCheckedAt = retryInOneHour;
+      const retryAt = Math.max(sourceRetryAt, Date.now() + (emailPending ? 10 : 60) * 60_000);
+      const adjustedCheck = new Date(retryAt - verificationInterval).toISOString();
+      contact.audienceCheckedAt = { ...contact.audienceCheckedAt, [app.id]: adjustedCheck };
+      if (emailPending) contact.emailPublicationCheckedAt = adjustedCheck;
       db.save();
     }
     reviewResult = anyFetched ? 'insufficient' : 'unavailable';
@@ -369,16 +380,16 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
     const primaryAvailable = !state.blocked && (state.searchRetryAt || 0) <= Date.now() &&
       (state.primaryRetryAt || 0) <= Date.now();
     const fallbackAvailable = !state.fallbackBlocked && (state.fallbackRetryAt || 0) <= Date.now();
+    const now = Date.now();
     const readyForReview = new Set<string>();
     const eligible=campaigns.filter(c=>{
       if(!campaignStrategyReady(c,db.getApplicationById(c.appId)))return false;
       if(c.researchDay!==day){c.researchDay=day;c.researchCount=0;c.researchQueriesToday=0;}
-      if((c.researchNextAttemptAt||0)>Date.now())return false;
-      if(c.researchQueue?.some(item=>(item.retryAt||0)<=Date.now())) {
+      if(c.researchQueue?.some(item=>(item.retryAt||0)<=now)) {
         readyForReview.add(c.id);
         return true;
       }
-      return primaryAvailable || fallbackAvailable;
+      return (c.researchNextAttemptAt||0)<=now && (primaryAvailable || fallbackAvailable);
     }).sort((a,b)=>(lastAppResearch.get(a.appId)||'').localeCompare(lastAppResearch.get(b.appId)||'')
       || (a.lastResearchAt||'').localeCompare(b.lastResearchAt||''));
     // Finish known leads promptly and keep a turn for fresh discovery.
@@ -407,7 +418,6 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
     // Only generated goal campaigns are migrated. Custom campaign queries stay intact.
     if(campaign.researchQueryVersion!==2){campaign.researchQueries=researchQueriesFor(app,country);campaign.researchQueryVersion=2;campaign.researchQueryIndex=0;}
     const queries=campaign.researchQueries||[];
-    if(!queries.length){state.status='error';state.lastError='No hay consultas comerciales definidas para esta aplicación.';db.save();return;}
     campaign.researchQueue ||= [];
     campaign.researchSeenUrls ||= [];
     const queue=campaign.researchQueue, seen=campaign.researchSeenUrls;
@@ -434,6 +444,11 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
     };
     let index=queue.findIndex(item=>(item.retryAt||0)<=Date.now());
     if(index<0){
+      if ((campaign.researchNextAttemptAt || 0) > Date.now() || (!primaryAvailable && !fallbackAvailable)) {
+        db.save();
+        return;
+      }
+      if(!queries.length){state.status='error';state.lastError='No hay consultas comerciales definidas para esta aplicación.';db.save();return;}
       const fallbackQuery = fallbackAvailable ? campaign.researchSearchFallbackQuery : undefined;
       const useAlternate = fallbackAvailable && (Boolean(fallbackQuery) || !primaryAvailable);
       const searchIndex=campaign.researchQueryIndex||0;

@@ -157,7 +157,7 @@ class CommercialScheduler {
       let createdOrReused = 0;
       for (let stepIndex = 0; stepIndex < 6; stepIndex++) {
         if (Date.now() >= deadline || db.getSchedulerState().automationsPaused) break;
-        if (db.getResearchState().status === 'quota') break;
+        // Let the research worker roll the accounting day forward before it checks the quota.
         const step = await researchGoalProspects().catch(error => {
           db.addLog('error', 'contactos', 'Falló la búsqueda de prospectos.', {error: String(error)});
           return undefined;
