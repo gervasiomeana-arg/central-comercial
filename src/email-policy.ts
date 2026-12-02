@@ -72,9 +72,9 @@ export function emailPromotionHold(messages: Message[], now = Date.now()) {
   for (const message of messages) {
     const status = message.emailDeliveryStatus;
     const diagnostic = message.serviceError || '';
-    const mailboxFailure = /^(?:5\.2\.[1-2])$/.test(status || '') ||
-      /^(?:Rebote permanente confirmado: |5\d{2}[- ])5\.2\.[1-2]\b/.test(diagnostic);
-    if (status?.startsWith('4.') || mailboxFailure || recoverableEmailFailure(diagnostic, status)) continue;
+    const policyRejection = /^5\.7\.\d{1,3}$/.test(status || '') ||
+      /^(?:Rebote permanente confirmado: |5\d{2}[- ])5\.7\.\d{1,3}\b/.test(diagnostic);
+    if (!policyRejection) continue;
     if (message.channel !== 'email' || message.direction !== 'outbound' || message.replyToProviderId ||
         message.status !== 'fallido' || !message.emailFailureAt || !message.approvedRecipient) continue;
     const at = Date.parse(message.emailFailureAt);

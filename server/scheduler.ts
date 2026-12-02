@@ -1,11 +1,11 @@
 import { campaignEmailAddress, campaignEmailDeliveryHolds } from '../src/email-policy.js';
 import { campaignWhatsAppPaused, whatsappCampaignEligible, whatsappPhone } from '../src/whatsapp-policy.js';
 import { campaignAudienceAllowed } from './campaign-audience.js';
-import { campaignStrategyReady, normalize, unlimitedDirectorOutreach } from './sales-director.js';
+import { campaignStrategyReady, normalize } from './sales-director.js';
 import { maintainCampaignContacts, researchGoalProspects } from './prospect-research.js';
 import { db } from './db.js';
 import { whatsappDispatchApp } from './commercial-whatsapp.js';
-import { campaignEmailRecipients, priorMonthlyPromotions, promotionQueue, type PromotionCapacity } from './campaign-preparation.js';
+import { priorMonthlyPromotions, promotionQueue, type PromotionCapacity } from './campaign-preparation.js';
 import {intelligenceCycle} from './intelligence-cycle.js';
 import {cloudBatchesEnabled,diagnosticMode} from './execution-role.js';
 import { batchWindow, type CommercialBatch } from './batch-window.js';
@@ -119,13 +119,12 @@ class CommercialScheduler {
       const goal = db.getSalesGoalProgress();
       const marketsWithContacts = new Set(contacts.flatMap(contact => (contact.interestedAppIds || [])
         .map(appId => JSON.stringify([appId,normalize(contact.country).trim()]))));
-      // Keep a buffer per app and channel so unverified emails don't occupy ready-to-send slots.
+      // Ready email drafts have no cap. Review and WhatsApp have separate buffers.
       const active = new Map(campaigns.filter(c => db.campaignInActiveRun(c.id) &&
         !['pausada', 'finalizada'].includes(c.status)).map(c => [c.id, c]));
       const contactById = new Map(contacts.map(c => [c.id, c]));
-      const emailCapacity = unlimitedDirectorOutreach(goal.goal) ? Infinity : 12;
       const capacities = new Map(db.getApplications().map(app => [
-        app.id, { email: emailCapacity, 'email-review': 8, whatsapp: 10 } satisfies PromotionCapacity,
+        app.id, { email: Infinity, 'email-review': 8, whatsapp: 10 } satisfies PromotionCapacity,
       ]));
       const conversations = db.getConversations();
       const deliveryHolds = campaignEmailDeliveryHolds(conversations, now.getTime());
@@ -160,13 +159,7 @@ class CommercialScheduler {
                 !other.replyToProviderId && other.replacementMessageId !== message.id &&
                 (other.attemptedAt || other.sentAt || other.serviceConfirmationId))) continue;
             const queue = promotionQueue('email', contact, app.id, deliveryHolds, message);
-            if (queue === 'email') {
-              const recipient = campaignEmailRecipients(app.id, contact, deliveryHolds, message).recipients
-                .find(address => !campaign.goalMonth || !alreadyPromoted(app.id, contact.id, 'email', address));
-              if (!recipient || !campaignAudienceAllowed(app, contact, recipient) ||
-                  (message.approvedRecipient && campaignEmailAddress(message.approvedRecipient) !== recipient)) continue;
-              capacity.email--;
-            } else if (queue === 'email-review') {
+            if (queue === 'email-review') {
               const reviewAddress = message.approvedRecipient || message.campaignRecipient || contact.email || '';
               if (campaign.goalMonth && alreadyPromoted(app.id, contact.id, 'email', reviewAddress)) continue;
               capacity['email-review']--;

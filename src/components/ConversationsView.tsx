@@ -251,7 +251,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       </div>
 
       {emailHoldUntil && <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-        Promociones por correo en pausa por fallos confirmados a cinco destinatarios en la última hora. Próxima revisión {new Date(emailHoldUntil).toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit',timeZone:'America/Argentina/Buenos_Aires'})}.
+        Promociones por correo en pausa por rechazos de política del proveedor a cinco destinatarios en la última hora. Próxima revisión {new Date(emailHoldUntil).toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit',timeZone:'America/Argentina/Buenos_Aires'})}.
       </p>}
       {channel === 'whatsapp' && <WhatsAppOverview viewingPcRecords={viewingPcRecords}
         contacts={contacts} campaigns={campaigns} conversations={conversations} appFilter={selectedAppFilter}/>}

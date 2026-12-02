@@ -115,7 +115,7 @@ export function liveWork(now: Date): WorkActivity {
   if (inFlight.email) set('email', 'working', 'Intento iniciado · ' + inFlight.email.detail, inFlight.email.at);
   else if (!goal.sendEmail) set('email', 'paused', 'Promociones por correo desactivadas.');
   else if (!mail.send) set('email', 'blocked', 'El ejecutor de correo no confirma conexión de envío.');
-  else if (hold) set('email', 'waiting', 'Pausa temporal por fallos de envío hasta las ' + localTime.format(hold) + '.');
+  else if (hold) set('email', 'waiting', 'Pausa temporal por rechazos de política del proveedor hasta las ' + localTime.format(hold) + '.');
   else if (hasEligibleCommercialEmail(now)) set('email', 'waiting', 'Hay correo habilitado para el próximo turno del ejecutor.');
   else set('email', 'waiting', queued.email ? `${queued.email} pendientes. Ninguno habilitado para salir en este ciclo.` : 'Sin promociones de correo pendientes.');
 

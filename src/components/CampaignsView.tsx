@@ -215,9 +215,11 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
                       <span className="font-semibold text-slate-800">{camp.channels.map(channel => channel === 'email' ? 'Correo sin cupo de Central' : 'WhatsApp hasta 10 por día entre campañas').join(' · ')}</span>
                     </div>
                     <div>
-                      <span className="block text-slate-400">Ventana horaria ({camp.timezone}):</span>
+                      <span className="block text-slate-400">Horario ({camp.timezone})</span>
                       <span className="font-semibold text-slate-800">
-                        {camp.dailyLimit === 0 ? 'Todo el día' : `${camp.sendWindowStart} a ${camp.sendWindowEnd}`}
+                        {camp.channels.includes('email') && 'Correo todo el día'}
+                        {camp.channels.includes('whatsapp') && (camp.channels.includes('email') ? ' · ' : '')}
+                        {camp.channels.includes('whatsapp') && (camp.dailyLimit === 0 ? 'WhatsApp todo el día' : `WhatsApp ${camp.sendWindowStart} a ${camp.sendWindowEnd}`)}
                       </span>
                     </div>
                     <div>
@@ -502,7 +504,7 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
                       />
                     </div>
                     <div>
-                      <label className="font-bold text-slate-700 block mb-1">Hora Inicio Envíos</label>
+                      <label className="font-bold text-slate-700 block mb-1">Inicio de WhatsApp</label>
                       <input
                         type="time"
                         value={editingCampaign.sendWindowStart}
@@ -511,7 +513,7 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
                       />
                     </div>
                     <div>
-                      <label className="font-bold text-slate-700 block mb-1">Hora Fin Envíos</label>
+                      <label className="font-bold text-slate-700 block mb-1">Fin de WhatsApp</label>
                       <input
                         type="time"
                         value={editingCampaign.sendWindowEnd}

@@ -437,7 +437,7 @@ export const GuidedCampaignModal: React.FC<GuidedCampaignModalProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="font-bold text-slate-700 block mb-1">
-                    Ventana Horaria de Envío (Huso del destinatario)
+                    Horario de WhatsApp (huso del destinatario)
                   </label>
                   <div className="flex items-center space-x-2">
                     <input
@@ -487,7 +487,9 @@ export const GuidedCampaignModal: React.FC<GuidedCampaignModalProps> = ({
                     <strong>Instrucción activa para {currentApp?.name}:</strong> Contactar de forma organizada a prospectos del segmento <em>"{segment}"</em> en <em>{countries.join(', ')}</em> en idioma <em>{language.toUpperCase()}</em>.
                   </p>
                   <p>
-                    <strong>Ritmo de ejecución:</strong> Envíos vía <em>{channels.join(', ').toUpperCase()}</em> entre las <em>{sendWindowStart} y las {sendWindowEnd} hs</em>. Correo sin cupo de Central. WhatsApp hasta 10 por día entre todas las campañas de una app.
+                    <strong>Ritmo de ejecución</strong>
+                    {channels.includes('email') && ' · Correo durante todo el día, sin cupo de Central.'}
+                    {channels.includes('whatsapp') && ` · WhatsApp de ${sendWindowStart} a ${sendWindowEnd}, hasta 10 por día para una sola app.`}
                   </p>
                   <p>
                     <strong>Reglas de detención inteligente:</strong> Si el destinatario responde o solicita la baja, los seguimientos automáticos <strong>se detienen de inmediato</strong>. Si consulta por precios no verificados o pide descuentos, se deriva una tarea urgente al administrador.

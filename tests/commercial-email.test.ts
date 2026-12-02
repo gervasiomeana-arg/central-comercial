@@ -21,7 +21,10 @@ test('commercial email lifecycle persists attempts, stops repeats, routes verifi
     const {claimCommercialEmail,hasEligibleCommercialEmail,completeCommercialEmail,recordCommercialBounce,importCommercialReply,replyDecision,currentReplyText}=await import(pathToFileURL(path.join(directory,'server','commercial-email.ts')).href);
     const app=db.getApplications().find((a:any)=>/voley/i.test(a.name)), now=new Date();
     db.setAutomationsPaused(false);db.saveMonthlyGoal({...db.getMonthlyGoal(),enabled:true,targetClients:5});
-    const campaign=db.getCampaigns().find((c:any)=>c.goalMonth&&c.appId===app.id);campaign.sendWindowStart='00:00';campaign.sendWindowEnd='23:59';campaign.startDate='2026-11-01';
+    const campaign=db.getCampaigns().find((c:any)=>c.goalMonth&&c.appId===app.id);campaign.startDate='2026-11-01';
+    const hour = new Intl.DateTimeFormat('en-GB', { timeZone:campaign.timezone, hour:'2-digit', hourCycle:'h23' }).format(now);
+    campaign.sendWindowStart = hour === '00' ? '09:00' : '00:00';
+    campaign.sendWindowEnd = hour === '00' ? '18:00' : '00:01';
     db.saveContact({id:'research-contact',orgName:'Club prueba',contactPerson:'',role:'Contacto',orgType:'Club',country:'Argentina',language:'es',timezone:'America/Argentina/Buenos_Aires',website:'https://club.test',volleyballSource:'https://club.test/voleibol',email:'info@club.test',phone:'',source:'https://club.test/contacto',sourceReviewDate:new Date(now.getTime()-1000).toISOString(),interestedAppIds:[app.id],assignedTo:'',notes:'',history:[],preferredChannel:'email',permission:'desconocido',outreachBasis:'public_business_contact',status:'prospecto',nextFollowUpDate:null,createdAt:now.toISOString(),updatedAt:now.toISOString()});
     db.prepareCampaignDrafts(campaign.id);db.commercialEmailHeartbeat('test-worker',true,true,'owner@test.org');
     assert.throws(()=>claimCommercialEmail('another-worker'));
@@ -31,7 +34,7 @@ test('commercial email lifecycle persists attempts, stops repeats, routes verifi
     db.saveContact({...originalContact,email:'info@club.test',emailPublications:[{url:'https://club.test/contacto',email:'info@club.test'},{url:'https://club.test/',email:'info@club.test'}]});
     assert.equal(hasEligibleCommercialEmail(now),true);
     assert.equal(hasEligibleCommercialEmail(now),true,'Eligibility checks never claim the draft');
-    const job=claimCommercialEmail('test-worker',now);assert.ok(job);assert.equal(job.recipient,'info@club.test');
+    const job=claimCommercialEmail('test-worker',now);assert.ok(job, 'mail remains eligible outside the former window even without the local director');assert.equal(job.recipient,'info@club.test');
     assert.equal(claimCommercialEmail('test-worker',now),null,'never leases same draft twice');
     assert.throws(()=>completeCommercialEmail({...job,workerId:'test-worker',lease:'wrong',outcome:'accepted',response:'250 OK'}));
     completeCommercialEmail({...job,workerId:'test-worker',outcome:'accepted',response:'250 OK',providerMessageId:job.providerMessageId});
@@ -154,20 +157,21 @@ test('recupera avisos de Gmail sin parte DSN y conserva el diagnóstico real', a
 
 });
 
-test('pone en pausa nuevas promociones tras fallos confirmados a cinco destinatarios distintos', async () => {
+test('solo los rechazos de política a cinco destinatarios distintos pausan las promociones', async () => {
   const {emailPromotionHold} = await import('../src/email-policy.js');
   const now = Date.parse('2026-11-24T14:30:00Z');
   const failed = Array.from({length:5},(_,i)=>({
     channel:'email', direction:'outbound', status:'fallido', approvedRecipient:`contact-${i}@institucion.test`,
-    emailFailureAt:new Date(now-(i+1)*60000).toISOString(),
+    emailDeliveryStatus:'5.7.1', emailFailureAt:new Date(now-(i+1)*60000).toISOString(),
   })) as Parameters<typeof emailPromotionHold>[0];
   assert.equal(emailPromotionHold(failed,now),now+55*60000);
   assert.equal(emailPromotionHold([...failed.slice(0,4),failed[0]],now),undefined);
   assert.equal(emailPromotionHold(failed.map((m,i)=>i===0?{...m,replyToProviderId:'reply'}:m),now),undefined);
   assert.equal(emailPromotionHold(failed,now+55*60000),undefined);
   assert.equal(emailPromotionHold(failed.map(m=>({...m,emailDeliveryStatus:'5.2.2'})),now),undefined);
-  assert.equal(emailPromotionHold(failed.map(m=>({...m,serviceError:'552 5.2.2 Mailbox full'})),now),undefined);
-  assert.equal(emailPromotionHold(failed.map(m=>({...m,emailDeliveryStatus:'5.7.1'})),now),now+55*60000);
+  assert.equal(emailPromotionHold(failed.map(m=>({...m,emailDeliveryStatus:undefined,serviceError:'552 5.2.2 Mailbox full'})),now),undefined);
+  assert.equal(emailPromotionHold(failed.map(m=>({...m,emailDeliveryStatus:undefined,serviceError:'554 5.3.0 Transaction rejected'})),now),undefined);
+  assert.equal(emailPromotionHold(failed.map(m=>({...m,emailDeliveryStatus:undefined,serviceError:'550 5.7.1 Policy rejection'})),now),now+55*60000);
 });
 
 test('separa saludos automáticos y derivaciones de las consultas comerciales', async () => {

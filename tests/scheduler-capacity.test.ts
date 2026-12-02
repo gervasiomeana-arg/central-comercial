@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { commercialCatalog } from '../server/commercial-catalog.js';
 import { defaultGoal, goalCampaigns } from '../server/sales-director.js';
 
-test('unclaimable queued drafts do not exhaust per-app email preparation capacity in scheduler', async t => {
+test('scheduler prepares more than twelve eligible emails without the monthly director', async t => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'central-sched-cap-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
   process.env.CENTRAL_LOCAL_MODE = 'true';
@@ -21,7 +21,7 @@ test('unclaimable queued drafts do not exhaust per-app email preparation capacit
   const goal = {
     ...defaultGoal('2026-11'),
     enabled: true,
-    directorEnabled: true,
+    directorEnabled: false,
     countries: ['Argentina'],
     discoverContacts: false,
   };
@@ -31,7 +31,7 @@ test('unclaimable queued drafts do not exhaust per-app email preparation capacit
     autoPrepare: true,
     autoSendEmail: true,
     allowPublicEmail: true,
-    dailyLimit: 0,
+    dailyLimit: 12,
     catalogStrategy: { version: 1, appId: campaign.appId, country: campaign.country },
   });
 

@@ -2,7 +2,7 @@ import { campaignAudienceAllowed } from './campaign-audience.js';
 import { campaignWhatsAppPaused, whatsappAuthorized, whatsappCampaignEligible, whatsappPhone } from '../src/whatsapp-policy.js';
 import { marketLanguage } from './campaign-markets.js';
 import {campaignEmailAddress, campaignEmailDeliveryHolds, emailPromotionHold, invalidEmailDestination, normalizeContactEmail, recoverableEmailFailure, isAutomaticNotice, isReferralAcknowledgement, usableContactEmail} from '../src/email-policy.js';
-import {campaignStrategyReady, orderCommercialConversations, unlimitedCampaignOutreach, unlimitedDirectorOutreach} from './sales-director.js';
+import {campaignStrategyReady, orderCommercialConversations} from './sales-director.js';
 import { randomUUID, createHash } from 'node:crypto';
 import type { Express } from 'express';
 import { campaignEmailRecipients, priorMonthlyPromotions } from './campaign-preparation.js';
@@ -79,7 +79,6 @@ function selectCommercialEmail(status: ReturnType<typeof db.getCommercialEmailSt
   const promotionHold = emailPromotionHold(all, now.getTime());
   const holds = campaignEmailDeliveryHolds(db.getConversations(), now.getTime());
 
-  const directorUnlimited = unlimitedDirectorOutreach(goal);
   const alreadyPromoted = priorMonthlyPromotions(db.getConversations(), goal.month);
   for (const conv of goal.directorEnabled ? orderCommercialConversations(db.getConversations(), now, undefined, 'email', c => Number(Boolean(db.getContactById(c.contactId)?.volleyballCoach))) : db.getConversations()) {
     const app = db.getApplicationById(conv.appId), contact = db.getContactById(conv.contactId), campaign = conv.campaignId ? db.getCampaignById(conv.campaignId) : undefined;
@@ -114,10 +113,8 @@ function selectCommercialEmail(status: ReturnType<typeof db.getCommercialEmailSt
         if (!goal.sendEmail || !report.remaining || campaign&&!campaignStrategyReady(campaign,app) || (campaign && !db.campaignInActiveRun(campaign.id)) || (campaign?.goalMonth && (campaign.goalMonth !== goal.month || !goal.countries.includes(campaign.country))) || !campaign?.autoSendEmail || !campaign.channels.includes('email') || !['lista','activa','bloqueada_por_configuracion'].includes(campaign.status) || conv.messages.some(m => m.direction === 'inbound')) continue;
         if (contact.permission !== 'autorizado' && !(contact.permission === 'desconocido' && campaign.allowPublicEmail && contact.outreachBasis === 'public_business_contact')) continue;
         if (campaign.mode !== 'automatico' && msg.reviewStatus !== 'approved') continue;
-        const unlimited = directorUnlimited && unlimitedCampaignOutreach(campaign);
         const day = new Intl.DateTimeFormat('en-CA', { timeZone: campaign.timezone }).format(now);
-        const time = new Intl.DateTimeFormat('en-GB', { timeZone: campaign.timezone, hour:'2-digit', minute:'2-digit', hour12:false }).format(now);
-        if (day < campaign.startDate || day > campaign.endDate || (!unlimited && (time < campaign.sendWindowStart || time >= campaign.sendWindowEnd))) continue;
+        if (day < campaign.startDate || day > campaign.endDate) continue;
       }
       if (!replying && conv.requiresHumanIntervention && db.getTasks().some(t => t.relatedId === conv.id && t.status === 'pendiente')) continue;
       if (approvedRecipient && approvedRecipient !== recipient) continue;

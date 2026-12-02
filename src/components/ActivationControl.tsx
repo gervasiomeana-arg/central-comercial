@@ -57,8 +57,6 @@ interface DirectorOverviewProps {
     achieved: number;
     remaining: number;
     target: number;
-    dailyLimit: number;
-    unlimitedOutreach?: boolean;
     campaigns: DirectorCampaign[];
   };
   research?: {requests: number; limit: number; detail?: string; blocked?: boolean; nextAttemptAt?: number; status?: string; pagesReviewed?: number; prospectsCreated?: number};
@@ -83,7 +81,7 @@ function DirectorOverview({director, research, blockers, paused, lastCycleAt}: D
       <h2>{status}</h2>
       <span>{director.achieved} de {director.target} clientes con primer pago</span>
     </div>
-    <p className="cc-director-send-limit">{director.unlimitedOutreach ? 'Envíos sin cupo diario interno' : `Hasta ${director.dailyLimit} envíos diarios`}</p>
+    <p className="cc-director-send-limit">Correo sin cupo diario interno</p>
 
     {lastCycleAt && <p>Último ciclo iniciado · {new Date(lastCycleAt).toLocaleTimeString('es-AR', {timeZone:'America/Argentina/Buenos_Aires'})}</p>}
     {groups.size === 0 && <p>Todavía no hay campañas para este objetivo.</p>}
