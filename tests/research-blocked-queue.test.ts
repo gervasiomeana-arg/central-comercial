@@ -142,6 +142,10 @@ test('a blocked search provider still allows queued prospect pages to be verifie
   });
   assert.equal(searchesAfterFallback429.length, 1, JSON.stringify(raw.researchState));
   assert.match(searchesAfterFallback429[0], /^https:\/\/www\.bing\.com\/search/);
+  await researchGoalProspects(async () => { throw new Error('Tiempo de consulta agotado.'); });
+  assert.equal(raw.researchState.primaryRetryAt, Date.now() + 5 * 60_000);
+  assert.ok(raw.researchState.fallbackRetryAt! > Date.now() + 5 * 60_000);
+  delete raw.researchState.primaryRetryAt;
 
   for (const entry of raw.campaigns) {
     entry.researchQueue = [];
@@ -209,4 +213,18 @@ test('a blocked search provider still allows queued prospect pages to be verifie
   t.mock.timers.tick(31_000);
   await maintainCampaignContacts(fetched);
   assert.deepEqual(checkedPages, [], 'A completed review still keeps its existing retry interval');
+
+  coach.volleyballCoach = false;
+  coach.emailPublicationCheckedAt = new Date(Date.now() - 2 * 60 * 60_000).toISOString();
+  coach.emailPublicationReview = {at: coach.emailPublicationCheckedAt, result: 'insufficient'};
+  t.mock.timers.tick(31_000);
+  await maintainCampaignContacts(async url => ({
+    url,
+    text: '<title>Club de Voleibol Argentina</title><h1>Club de Voleibol Argentina</h1>' +
+      (url.endsWith('/contacto-nuevo') ? '<a href="mailto:info@club-anterior.test">Correo</a>' :
+        '<a href="/contacto-nuevo">Contacto actualizado</a>'),
+  }));
+  assert.equal(coach.source, 'https://club-anterior.test/contacto-nuevo');
+  assert.equal(coach.email, 'info@club-anterior.test');
+  assert.equal(db.getContactById(coach.id)?.emailPublicationReview?.result, 'verified');
 });

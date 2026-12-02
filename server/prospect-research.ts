@@ -24,8 +24,10 @@ const emailReviewsInProgress = new Set<string>();
 export const isEmailPublicationReviewRunning = (contactId: string) => emailReviewsInProgress.has(contactId);
 const verificationInterval = 24 * 60 * 60_000;
 export function emailPublicationRetryAt(contact: Pick<Contact, 'emailPublicationCheckedAt' | 'emailPublicationReview'>, queued: boolean) {
-  // Older data and interrupted runs can have a start time without any result.
-  const interval = queued && !contact.emailPublicationReview ? 60 * 60_000 : verificationInterval;
+  // Give drafts with incomplete or older verifications a turn with the updated source check.
+  const review = contact.emailPublicationReview;
+  const needsRecheck = !review || (review.result === 'insufficient' && !review.officialSourceRechecked);
+  const interval = queued && needsRecheck ? 60 * 60_000 : verificationInterval;
   return Date.parse(contact.emailPublicationCheckedAt || '') + interval;
 }
 class ResearchQuota extends Error {}
@@ -220,6 +222,8 @@ async function recheckCampaignContact(contact: Contact, app: Application, now: n
   let updated = false;
   let anyFetched = false;
   let sourceRetryAt = 0;
+  const originalWebsite = contact.website;
+  let reviewedSource = contact.source;
   let reviewResult: NonNullable<Contact['emailPublicationReview']>['result'] = 'invalid_source';
   if (emailPending) emailReviewsInProgress.add(contact.id);
   try {
@@ -245,7 +249,7 @@ async function recheckCampaignContact(contact: Contact, app: Application, now: n
         for (const link of contactLinks(page.text, page.url, isOpenVoley(app))) if (!pages.includes(link)) pages.push(link);
       }
       const latest = db.getContactById(contact.id), found = result.contact;
-      if (!latest || latest.website !== contact.website || latest.country !== contact.country || !found ||
+      if (!latest || latest.website !== originalWebsite || latest.source !== reviewedSource || latest.country !== contact.country || !found ||
           latest.permission === 'revocado' || ['cliente', 'baja_solicitada', 'descartado'].includes(latest.status)) continue;
       const sameEmail = Boolean(found.email && normalizeContactEmail(latest.email) === found.email);
       const samePhone = Boolean(found.phone && whatsappPhone(latest.phone) === found.phone);
@@ -275,6 +279,13 @@ async function recheckCampaignContact(contact: Contact, app: Application, now: n
         const priorCount = latest.emailPublications?.length || 0;
         latest.emailPublications = [...(latest.emailPublications || []).filter(item => item.url !== entry.url), entry].slice(-12);
         if (latest.emailPublications.length !== priorCount) updated = true;
+        if (sameEmail && !publishedCampaignRecipients(latest, true).length &&
+            publishedCampaignRecipients({ ...latest, source: entry.url }, true).includes(entry.email)) {
+          latest.source = entry.url;
+          reviewedSource = entry.url;
+          latest.sourceReviewDate = checkedAt;
+          updated = true;
+        }
       }
       const verifiedEmails = publishedCampaignRecipients(latest);
       if (emailPending && unexpectedEmailDomain(latest.email, latest.website) &&
@@ -286,8 +297,9 @@ async function recheckCampaignContact(contact: Contact, app: Application, now: n
       if (campaignAudienceAllowed(app, latest) &&
           (!emailPending || publishedCampaignRecipients(latest, true).some(email => email !== latest.undeliverableEmail))) return updated;
     }
-    if (!anyFetched) {
-      const retryAt = Math.max(sourceRetryAt, Date.now() + (emailPending ? 10 : 60) * 60_000);
+    if (!anyFetched || sourceRetryAt > now + verificationInterval) {
+      const normalInterval = anyFetched ? verificationInterval : (emailPending ? 10 : 60) * 60_000;
+      const retryAt = Math.max(sourceRetryAt, Date.now() + normalInterval);
       const adjustedCheck = new Date(retryAt - verificationInterval).toISOString();
       contact.audienceCheckedAt = { ...contact.audienceCheckedAt, [app.id]: adjustedCheck };
       if (emailPending) contact.emailPublicationCheckedAt = adjustedCheck;
@@ -300,9 +312,9 @@ async function recheckCampaignContact(contact: Contact, app: Application, now: n
     if (emailPending) {
       emailReviewsInProgress.delete(contact.id);
       const latest = db.getContactById(contact.id);
-      if (latest && latest.website === contact.website && latest.source === contact.source) {
+      if (latest && latest.website === originalWebsite && latest.source === reviewedSource) {
         const verified = publishedCampaignRecipients(latest, true).some(email => email !== latest.undeliverableEmail);
-        latest.emailPublicationReview = { at: checkedAt, result: verified ? 'verified' : reviewResult };
+        latest.emailPublicationReview = { at: checkedAt, officialSourceRechecked: true, result: verified ? 'verified' : reviewResult };
         db.save();
       }
     }
@@ -503,7 +515,10 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
         if(useAlternate)delete campaign.researchSearchFallbackQuery;
         // Back off the failed provider across campaigns. Existing candidate pages can still be reviewed.
         const retryField=useAlternate?'fallbackRetryAt':'primaryRetryAt';
-        if(!(useAlternate ? state.fallbackBlocked : state.blocked))state[retryField]=Date.now()+30*60*1000;
+        if (!(useAlternate ? state.fallbackBlocked : state.blocked)) {
+          const temporaryConnectionError = /tiempo de consulta agotado|interrumpió la consulta|ETIMEDOUT|ECONNRESET|EAI_AGAIN|Sitio no disponible \(5\d\d\)/i.test(state.lastError);
+          state[retryField] = Date.now() + (temporaryConnectionError ? 5 : 30) * 60_000;
+        }
         db.addLog('warning','contactos','La consulta pública no pudo completarse.',{campaignId:campaign.id,query,reason:state.lastError});
         return;
       }
