@@ -3,7 +3,10 @@ import { getPublicConsultation } from './prospect-research.js';
 import { getInboxReview, hasEligibleCommercialEmail } from './commercial-email.js';
 import { whatsappAppForDay, whatsappDailyLimit, whatsappStatus } from './commercial-whatsapp.js';
 import { campaignWhatsAppPaused } from '../src/whatsapp-policy.js';
-import { emailPromotionHold } from '../src/email-policy.js';
+import { campaignAudienceAllowed } from './campaign-audience.js';
+import { campaignEmailRecipients } from './campaign-preparation.js';
+import { campaignStrategyReady } from './sales-director.js';
+import { campaignEmailDeliveryHolds, emailPromotionHold } from '../src/email-policy.js';
 import { accountingDay } from '../src/ledger.js';
 import { workLanes, type WorkActivity, type WorkEvent, type WorkLane } from '../src/runtime-types.js';
 import { diagnosticMode } from './execution-role.js';
@@ -21,9 +24,11 @@ export function liveWork(now: Date): WorkActivity {
   const {goal} = report;
   const raw = db.getRaw();
   const apps = new Map(raw.applications.map(app => [app.id, app]));
+  const contacts = new Map(raw.contacts.map(contact => [contact.id, contact]));
   const campaigns = new Map(raw.campaigns.map(campaign => [campaign.id, campaign]));
   const activeCampaigns = new Set(raw.campaigns.filter(campaign =>
     !['pausada', 'finalizada'].includes(campaign.status) && db.campaignInActiveRun(campaign.id)).map(campaign => campaign.id));
+  const deliveryHolds = campaignEmailDeliveryHolds(raw.conversations, now.getTime());
   const probe = getPublicConsultation();
   const research = db.getResearchState();
   const inbox = getInboxReview();
@@ -35,11 +40,14 @@ export function liveWork(now: Date): WorkActivity {
   const waAppsToday = new Set<string>();
   let waAttempts = 0;
   const queued = {email:0, whatsapp:0};
+  const emailWaitReasons = { verifyEmail: 0, audience: 0, hold: 0, manual: 0, paused: 0, other: 0 };
   const inFlight: Partial<Record<'email' | 'whatsapp', WorkEvent>> = {};
 
   for (const thread of raw.conversations) {
-    const label = apps.get(thread.appId)?.name || 'Campaña comercial';
+    const app = apps.get(thread.appId);
+    const label = app?.name || 'Campaña comercial';
     const campaign = campaigns.get(thread.campaignId || '');
+    const contact = contacts.get(thread.contactId);
     for (const message of thread.messages) {
       if (message.channel !== 'email' && message.channel !== 'whatsapp') continue;
       if (message.direction === 'inbound') {
@@ -54,9 +62,29 @@ export function liveWork(now: Date): WorkActivity {
         waAppsToday.add(thread.appId);
       }
       if (campaign && activeCampaigns.has(campaign.id) &&
-          (lane === 'email' || apps.get(thread.appId)?.slug === waSlug) &&
+          (lane === 'email' || app?.slug === waSlug) &&
           ['preparado', 'pendiente'].includes(message.status) && !message.attemptedAt &&
-          !message.replacementMessageId && message.reviewStatus !== 'rejected') queued[lane]++;
+          !message.replacementMessageId && message.reviewStatus !== 'rejected') {
+        queued[lane]++;
+        if (lane === 'email') {
+          if (message.replyToProviderId) {
+            if (message.reviewStatus !== 'approved') emailWaitReasons.manual++;
+            else emailWaitReasons.other++;
+          } else if (!contact || !app || contact.status === 'baja_solicitada' || contact.status === 'descartado' ||
+              contact.status === 'cliente' || contact.permission === 'revocado') {
+            emailWaitReasons.other++;
+          } else if (!campaign.autoSendEmail || !campaign.channels.includes('email') || !campaignStrategyReady(campaign, app)) {
+            emailWaitReasons.paused++;
+          } else {
+            const recipientInfo = campaignEmailRecipients(thread.appId, contact, deliveryHolds, message);
+            if (recipientInfo.needsVerification) emailWaitReasons.verifyEmail++;
+            else if (!recipientInfo.recipients.length) emailWaitReasons.hold++;
+            else if (!campaignAudienceAllowed(app, contact, recipientInfo.recipients[0])) emailWaitReasons.audience++;
+            else if (campaign.mode !== 'automatico' && message.reviewStatus !== 'approved') emailWaitReasons.manual++;
+            else emailWaitReasons.other++;
+          }
+        }
+      }
       if (attemptedAt && message.status === 'envio_intentado' &&
           (!inFlight[lane] || Date.parse(attemptedAt) > Date.parse(inFlight[lane]!.at))) {
         inFlight[lane] = {lane, at:attemptedAt, detail:label};
@@ -117,7 +145,17 @@ export function liveWork(now: Date): WorkActivity {
   else if (!mail.send) set('email', 'blocked', 'El ejecutor de correo no confirma conexión de envío.');
   else if (hold) set('email', 'waiting', 'Pausa temporal por rechazos de política del proveedor hasta las ' + localTime.format(hold) + '.');
   else if (hasEligibleCommercialEmail(now)) set('email', 'waiting', 'Hay correo habilitado para el próximo turno del ejecutor.');
-  else set('email', 'waiting', queued.email ? `${queued.email} pendientes. Ninguno habilitado para salir en este ciclo.` : 'Sin promociones de correo pendientes.');
+  else if (queued.email) {
+    const parts = [
+      emailWaitReasons.verifyEmail ? `${emailWaitReasons.verifyEmail} por verificar sitio` : '',
+      emailWaitReasons.audience ? `${emailWaitReasons.audience} por validar rubro` : '',
+      emailWaitReasons.hold ? `${emailWaitReasons.hold} retenidos por rebote` : '',
+      emailWaitReasons.manual ? `${emailWaitReasons.manual} esperan aprobación` : '',
+      emailWaitReasons.paused ? `${emailWaitReasons.paused} sin autoenvío` : '',
+      emailWaitReasons.other ? `${emailWaitReasons.other} en revisión` : '',
+    ].filter(Boolean);
+    set('email', 'waiting', `${queued.email} pendientes no habilitados${parts.length ? ` (${parts.join(', ')})` : ''}.`);
+  } else set('email', 'waiting', 'Sin promociones de correo pendientes.');
 
   const countText = `${waAttempts} de ${whatsappDailyLimit} intentos hoy` + (waApp ? ' · ' + waApp : '');
   if (inFlight.whatsapp) set('whatsapp', 'working', 'Intento iniciado · ' + inFlight.whatsapp.detail, inFlight.whatsapp.at);

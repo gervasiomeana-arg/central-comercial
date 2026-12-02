@@ -20,9 +20,11 @@ export function priorMonthlyPromotions(conversations: Conversation[], month: str
     for (const message of thread.messages) {
       if (message.direction !== 'outbound' || message.replyToProviderId ||
           !(message.attemptedAt || message.sentAt || ['aceptado_proveedor', 'entrega_confirmada', 'enviado', 'resultado_desconocido'].includes(message.status))) continue;
-      const contacted = contacts.get(thread.appId) || new Set<string>();
-      contacted.add(thread.contactId);
-      contacts.set(thread.appId, contacted);
+      if (message.status !== 'fallido') {
+        const contacted = contacts.get(thread.appId) || new Set<string>();
+        contacted.add(thread.contactId);
+        contacts.set(thread.appId, contacted);
+      }
       const address = message.approvedRecipient || message.campaignRecipient;
       if (!address || (message.channel !== 'email' && message.channel !== 'whatsapp')) continue;
       const key = message.channel === 'email' ? campaignEmailAddress(address) : whatsappPhone(address);
@@ -183,18 +185,23 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
         continue;
       }
     }
+    const campaignMessages = threads.flatMap(thread => thread.messages);
+    const rejectedEmailMessage = campaignMessages.find(message => message.channel === 'email' &&
+      message.direction === 'outbound' && !message.replyToProviderId && !message.replacementMessageId &&
+      message.reviewStatus !== 'rejected' &&
+      (definitelyRejectedEmail(message) || (message.status === 'fallido' && Boolean(email) &&
+        message.approvedRecipient === email && contact.undeliverableEmail === email)));
+    if (rejectedEmailMessage && whatsappAllowed && campaign.autoSendWhatsApp &&
+        !threads.some(thread => thread.channel === 'whatsapp') &&
+        campaignMessages.every(message => message.status === 'fallido' || message.reviewStatus === 'rejected')) {
+      prepare(contact, 'whatsapp', threads, rejectedEmailMessage);
+      continue;
+    }
     const [thread] = threads;
     const [message] = thread.messages;
     if (threads.length === 1 && thread.messages.length === 1 && message.direction === 'outbound' &&
         message.channel === thread.channel && !message.replyToProviderId && !message.replacementMessageId &&
         message.reviewStatus !== 'rejected') {
-      const rejectedEmail = definitelyRejectedEmail(message) ||
-        (message.status === 'fallido' && Boolean(email) &&
-          message.approvedRecipient === email && contact.undeliverableEmail === email);
-      if (message.channel === 'email' && whatsappAllowed && campaign.autoSendWhatsApp && rejectedEmail) {
-        prepare(contact, 'whatsapp', threads, message);
-        continue;
-      }
       if (message.channel === 'whatsapp' && emailUsable && campaign.autoSendEmail &&
           message.status === 'fallido' && message.attemptedAt && !message.serviceConfirmationId) {
         prepare(contact, 'email', threads, message);

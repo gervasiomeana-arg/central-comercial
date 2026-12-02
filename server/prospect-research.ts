@@ -3,7 +3,7 @@ import { isOpenVoley } from './volleyball-outreach.js';
 import { organizationSourceHome, organizationSourceKey } from '../src/organization-source.js';
 import { Resolver } from 'node:dns/promises';
 import { emailDomainsWithDeliveryProblems, recoverableEmailFailure, normalizeContactEmail, ownerEmailCorrection, publishedCampaignRecipients, unexpectedEmailDomain } from '../src/email-policy.js';
-import { whatsappPhone } from '../src/whatsapp-policy.js';
+import { campaignWhatsAppPaused, whatsappPhone } from '../src/whatsapp-policy.js';
 import { campaignCountryAllowed, mexicoRegions } from './campaign-markets.js';
 import {researchQueryOrder} from './gemini-research.js';
 import {searchRequest} from './discovery-plan.js';
@@ -37,36 +37,51 @@ async function recoverBouncedContacts(fetcher: typeof fetchPublicText) {
   const now = new Date();
   const threads = db.getConversations();
   const blockedDomains = emailDomainsWithDeliveryProblems(threads.flatMap(thread => thread.messages), now.getTime());
+  const activeByMarket = new Map(db.getCampaigns()
+    .filter(c => db.campaignInActiveRun(c.id) && ['lista', 'activa', 'bloqueada_por_configuracion'].includes(c.status))
+    .map(c => [`${c.appId}:${normalize(c.country)}`, c]));
   let reviewedCount = 0;
+  let updated = false;
   const invalid = new Set(threads.flatMap(thread => thread.messages
     .filter(m => m.channel === 'email' && m.status === 'fallido' && m.approvedRecipient &&
       recoverableEmailFailure(m.serviceError || '', m.emailDeliveryStatus))
     .map(m => normalizeContactEmail(m.approvedRecipient!))));
   for (const thread of threads) {
-    if (reviewedCount >= 3 || db.getSchedulerState().automationsPaused) break;
+    if (reviewedCount >= 6 || db.getSchedulerState().automationsPaused) break;
     const contact = db.getContactById(thread.contactId);
-    const campaign = thread.campaignId && db.getCampaignById(thread.campaignId);
+    const originalCampaign = thread.campaignId ? db.getCampaignById(thread.campaignId) : undefined;
     const app = db.getApplicationById(thread.appId);
-    if (!contact || governmentCampaignContact(contact) || mediaCampaignContact(contact) || !campaign || !app || !campaign.autoSendEmail || !campaign.channels.includes('email') ||
+    const campaign = (originalCampaign && db.campaignInActiveRun(originalCampaign.id) ? originalCampaign : undefined) ||
+      (contact && activeByMarket.get(`${thread.appId}:${normalize(contact.country)}`));
+    if (!contact || governmentCampaignContact(contact) || mediaCampaignContact(contact) || !campaign || !app ||
+        (!campaign.autoSendEmail && !campaign.autoSendWhatsApp) ||
         !['lista','activa','bloqueada_por_configuracion'].includes(campaign.status) ||
-        !campaignStrategyReady(campaign, app) || !db.campaignInActiveRun(campaign.id) || contact.outreachBasis !== 'public_business_contact' ||
-        contact.permission === 'revocado' || ['baja_solicitada','descartado','cliente'].includes(contact.status) ||
-        (contact.emailRecoveryCheckedAt && Date.parse(contact.emailRecoveryCheckedAt) > now.getTime() - 86400000)) continue;
+        !campaignStrategyReady(campaign, app) || contact.outreachBasis !== 'public_business_contact' ||
+        contact.permission === 'revocado' || ['baja_solicitada','descartado','cliente'].includes(contact.status)) continue;
     const original = normalizeContactEmail(contact.email || '');
     const related = threads.filter(other => other.contactId === contact.id && other.appId === thread.appId);
     const activeMessages = related.filter(other => other.campaignId === campaign.id).flatMap(other => other.messages);
-    const failedRecipient = thread.messages.find(message => message.channel === 'email' && message.direction === 'outbound' &&
+    const failedEmails = thread.messages.filter(message => message.channel === 'email' && message.direction === 'outbound' &&
       message.status === 'fallido' && !message.replyToProviderId && !message.replacementMessageId &&
       message.approvedRecipient && invalid.has(normalizeContactEmail(message.approvedRecipient)) &&
-      (message.emailFailureAt || message.attemptedAt))?.approvedRecipient;
-    if (!failedRecipient || related.some(other => other.messages.some(message => message.direction === 'inbound')) ||
+      (message.emailFailureAt || message.attemptedAt));
+    const latestFailureAt = Math.max(0, ...failedEmails.map(m => Date.parse(m.emailFailureAt || m.attemptedAt || '') || 0));
+    const failedRecipient = failedEmails[failedEmails.length - 1]?.approvedRecipient;
+    if (!failedRecipient) continue;
+    const recoveryCheckedAt = contact.emailRecoveryCheckedAt ? Date.parse(contact.emailRecoveryCheckedAt) : 0;
+    if (recoveryCheckedAt && recoveryCheckedAt >= latestFailureAt && recoveryCheckedAt > now.getTime() - 86400000) continue;
+    if (related.some(other => other.messages.some(message => message.direction === 'inbound' ||
+        (message.direction === 'outbound' && message.status !== 'fallido' && message.reviewStatus !== 'rejected' &&
+          (other.campaignId === campaign.id || ['envio_intentado', 'aceptado_proveedor', 'entrega_confirmada', 'enviado', 'resultado_desconocido'].includes(message.status))))) ||
         activeMessages.some(message => message.status !== 'fallido' && message.reviewStatus !== 'rejected')) continue;
     const excluded = new Set(invalid);
     for (const message of related.flatMap(other => other.messages)) {
       if (message.channel === 'email' && message.approvedRecipient) excluded.add(normalizeContactEmail(message.approvedRecipient));
     }
-    if (original && !excluded.has(original) && !blockedDomains.has(original.split('@')[1]) &&
-        publishedCampaignRecipients(contact).includes(original)) continue;
+    const alreadyHasUsableEmail = Boolean(original && !excluded.has(original) && !blockedDomains.has(original.split('@')[1]) &&
+      publishedCampaignRecipients(contact, true).includes(original));
+    const alreadyHasUsableWhatsApp = Boolean(contact.publishedWhatsApp?.number && whatsappPhone(contact.phone) === contact.publishedWhatsApp.number);
+    if (alreadyHasUsableEmail || (alreadyHasUsableWhatsApp && !campaign.autoSendEmail)) continue;
 
     let site: URL;
     let source: URL;
@@ -80,24 +95,51 @@ async function recoverBouncedContacts(fetcher: typeof fetchPublicText) {
     const queue = [...new Set([source.href, organizationSourceHome(site)])];
     let context: ResearchCandidate['context'];
     const publications = new Map<string, { url: string; email: string }>();
+    const rejectedAddress = normalizeContactEmail(failedRecipient);
     for (let index = 0; index < Math.min(queue.length, 5); index++) {
       const url = queue[index];
       try {
         const page = await fetcher(url);
         if (host(page.url) !== host(site.href)) continue;
-        if (db.getSchedulerState().automationsPaused) return;
+        if (db.getSchedulerState().automationsPaused) return updated;
         const result = reviewContactPage(page.text, page.url, app, contact.country, now, context, excluded, blockedDomains);
         context = result.evidence;
         for (const link of contactLinks(page.text, page.url, isOpenVoley(app))) if (!queue.includes(link)) queue.push(link);
+        const latest = db.getContactById(contact.id);
+        if (latest && result.contact?.publishedWhatsApp && latest.whatsappConsent?.granted !== false &&
+            (!latest.phone?.trim() || whatsappPhone(latest.phone) === result.contact.phone) &&
+            latest.publishedWhatsApp?.number !== result.contact.phone) {
+          db.saveContact({
+            ...latest,
+            phone: latest.phone || result.contact.phone,
+            publishedWhatsApp: result.contact.publishedWhatsApp,
+            audienceSources: { ...latest.audienceSources, ...result.contact.audienceSources },
+            history: [...(latest.history || []), {
+              id: `recovered-wa-${Date.now()}`, timestamp: new Date().toISOString(), type: 'nota',
+              description: `WhatsApp institucional encontrado tras rebote en ${result.contact.source}.`,
+              author: 'Central Comercial',
+            }],
+          });
+          updated = true;
+        }
         const entry = result.contact?.emailPublications?.[0];
         if (!entry || !result.contact) continue;
         const pageKey = new URL(entry.url).pathname.replace(/\/+$/, '') || '/';
         publications.set(pageKey, entry);
-        if ([...publications.values()].filter(publication => publication.email === entry.email).length >= 2 &&
-            await saveRecoveredAddress(contact.id, original, normalizeContactEmail(failedRecipient), result.contact, [...publications.values()])) break;
+        const matchingPublications = [...publications.values()].filter(publication => publication.email === entry.email);
+        const officialSinglePage = publishedCampaignRecipients({
+          ...contact, website: site.href, source: entry.url, email: entry.email,
+          emailPublications: [entry], undeliverableEmail: rejectedAddress,
+        }, true).includes(entry.email);
+        if ((matchingPublications.length >= 2 || officialSinglePage) &&
+            await saveRecoveredAddress(contact.id, original, rejectedAddress, result.contact, matchingPublications)) {
+          updated = true;
+          break;
+        }
       } catch { /* An unavailable page can be reviewed on the next day. */ }
     }
   }
+  return updated;
 }
 
 async function saveRecoveredAddress(id: string, original: string, rejected: string, found: Contact, publications: NonNullable<Contact['emailPublications']>) {
@@ -150,11 +192,12 @@ async function recheckCampaignContacts(fetcher: typeof fetchPublicText, verifyEm
   }).sort((a, b) => Number(b.queued) - Number(a.queued) ||
     (a.checkedAt || '').localeCompare(b.checkedAt || '') || a.contact.createdAt.localeCompare(b.contact.createdAt));
   const reviewed = new Set<string>();
-  await Promise.allSettled(work.filter(({contact}) => {
+  const results = await Promise.allSettled(work.filter(({contact}) => {
     if (reviewed.has(contact.id)) return false;
     reviewed.add(contact.id);
     return true;
   }).slice(0, 8).map(({contact, app, emailPending}) => recheckCampaignContact(contact, app, now, emailPending, fetcher)));
+  return results.some(result => result.status === 'fulfilled' && result.value === true);
 }
 
 async function recheckCampaignContact(contact: Contact, app: Application, now: number, emailPending: boolean, fetcher: typeof fetchPublicText) {
@@ -162,16 +205,19 @@ async function recheckCampaignContact(contact: Contact, app: Application, now: n
   contact.audienceCheckedAt = { ...contact.audienceCheckedAt, [app.id]: checkedAt };
   if (emailPending) contact.emailPublicationCheckedAt = checkedAt;
   db.save();
+  let updated = false;
+  let anyFetched = false;
   try {
     const site = publicUrl(contact.website), source = publicUrl(contact.source);
-    if (!host(site.href) || host(site.href) !== host(source.href)) return;
+    if (!host(site.href) || host(site.href) !== host(source.href)) return false;
     const pages = [...new Set([source.href, organizationSourceHome(site)])];
     let context: ResearchCandidate['context'];
     for (let i = 0; i < Math.min(pages.length, 5); i++) {
-      if (db.getSchedulerState().automationsPaused) return;
+      if (db.getSchedulerState().automationsPaused) return updated;
       const page = await fetcher(pages[i]).catch(() => undefined);
-      if (db.getSchedulerState().automationsPaused) return;
+      if (db.getSchedulerState().automationsPaused) return updated;
       if (!page || host(page.url) !== host(site.href)) continue;
+      anyFetched = true;
       const result = reviewContactPage(page.text, page.url, app, contact.country, new Date(now), context);
       if (!context?.topicVerified || result.evidence.topicVerified) context = result.evidence;
       if (!isOpenVoley(app) || !contact.volleyballCoach) {
@@ -186,40 +232,66 @@ async function recheckCampaignContact(contact: Contact, app: Application, now: n
           (!latest.email || sameEmail) && (!latest.phone || samePhone)) {
         latest.volleyballSource = found.volleyballSource;
         latest.volleyballCoach = found.volleyballCoach;
+        updated = true;
       }
-      if (found.audienceSources?.[app.id]) latest.audienceSources = { ...latest.audienceSources, ...found.audienceSources };
-      if (found.funeralShiftEvidence) latest.funeralShiftEvidence = found.funeralShiftEvidence;
+      if (found.audienceSources?.[app.id] && latest.audienceSources?.[app.id] !== found.audienceSources[app.id]) {
+        latest.audienceSources = { ...latest.audienceSources, ...found.audienceSources };
+        updated = true;
+      }
+      if (found.funeralShiftEvidence && latest.funeralShiftEvidence !== found.funeralShiftEvidence) {
+        latest.funeralShiftEvidence = found.funeralShiftEvidence;
+        updated = true;
+      }
+      if (found.publishedWhatsApp && latest.whatsappConsent?.granted !== false &&
+          (!latest.phone?.trim() || whatsappPhone(latest.phone) === found.phone) &&
+          latest.publishedWhatsApp?.number !== found.phone) {
+        latest.phone ||= found.phone;
+        latest.publishedWhatsApp = found.publishedWhatsApp;
+        updated = true;
+      }
       const entry = found.emailPublications?.[0];
       if (emailPending && entry && (!latest.volleyballCoach || sameEmail)) {
+        const priorCount = latest.emailPublications?.length || 0;
         latest.emailPublications = [...(latest.emailPublications || []).filter(item => item.url !== entry.url), entry].slice(-12);
+        if (latest.emailPublications.length !== priorCount) updated = true;
       }
       const verifiedEmails = publishedCampaignRecipients(latest);
       if (emailPending && unexpectedEmailDomain(latest.email, latest.website) &&
           verifiedEmails.length === 1 && verifiedEmails[0] !== latest.undeliverableEmail) {
         latest.email = verifiedEmails[0];
+        updated = true;
       }
       db.save();
       if (campaignAudienceAllowed(app, latest) &&
-          (!emailPending || publishedCampaignRecipients(latest, true).some(email => email !== latest.undeliverableEmail))) return;
+          (!emailPending || publishedCampaignRecipients(latest, true).some(email => email !== latest.undeliverableEmail))) return updated;
+    }
+    if (!anyFetched) {
+      const retryInOneHour = new Date(now - 23 * 3600000).toISOString();
+      contact.audienceCheckedAt = { ...contact.audienceCheckedAt, [app.id]: retryInOneHour };
+      if (emailPending) contact.emailPublicationCheckedAt = retryInOneHour;
+      db.save();
     }
   } catch { /* A missing or unavailable source stays in review. */ }
+  return updated;
 }
 
 export async function maintainCampaignContacts(fetcher: typeof fetchPublicText = fetchPublicText) {
-  if (maintenanceRunning || Date.now() < nextMaintenanceAt) return;
+  if (maintenanceRunning || Date.now() < nextMaintenanceAt) return false;
   const report = db.getSalesGoalProgress();
-  if (!report.goal.enabled || !report.remaining || report.paused) return;
+  if (!report.goal.enabled || !report.remaining || report.paused) return false;
   maintenanceRunning = true;
+  let changed = false;
   try {
-    await recheckCampaignContacts(fetcher, report.goal.sendEmail);
+    if (await recheckCampaignContacts(fetcher, report.goal.sendEmail)) changed = true;
     const current = db.getSalesGoalProgress();
-    if (current.goal.enabled && current.remaining && current.goal.sendEmail && !current.paused) {
-      await recoverBouncedContacts(fetcher);
+    if (current.goal.enabled && current.remaining && (current.goal.sendEmail || !campaignWhatsAppPaused) && !current.paused) {
+      if (await recoverBouncedContacts(fetcher)) changed = true;
     }
   } finally {
     maintenanceRunning = false;
-    nextMaintenanceAt = Date.now() + 60_000;
+    nextMaintenanceAt = Date.now() + 30_000;
   }
+  return changed;
 }
 
 export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetchPublicText) {
@@ -482,5 +554,6 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
     }
     campaign.researchLastOutcome=outcome;
     db.addLog('info','contactos',`Investigación ${app.name}: ${outcome.created} contactos nuevos, ${outcome.checked} páginas revisadas.`,{campaignId:campaign.id,...outcome,pendingPages:queue.length,requestsToday:state.requests});
+    return { created: outcome.created, reused: outcome.reused, checked: outcome.checked };
   }finally{running=false;}
 }

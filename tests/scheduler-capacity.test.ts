@@ -207,3 +207,169 @@ test('scheduler prepares more than 12 emails even without directorEnabled', asyn
   });
   assert.equal(result.status, 0, result.stderr + '\n' + result.stdout);
 });
+
+test('maintainCampaignContacts recovers WhatsApp across month rollover and liveWork clarifies pending reasons', async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'central-recover-wa-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  process.env.CENTRAL_LOCAL_MODE = 'true';
+  process.env.CENTRAL_DATA_DIR = directory;
+  t.after(() => {
+    delete process.env.CENTRAL_LOCAL_MODE;
+    delete process.env.CENTRAL_DATA_DIR;
+  });
+
+  const apps = commercialCatalog();
+  const voley = apps.find(a => a.slug === 'open-voley')!;
+  const decNow = new Date('2026-12-02T15:00:00Z');
+  const novDate = '2026-11-28T15:00:00Z';
+  const goal = {
+    ...defaultGoal('2026-12'),
+    enabled: true,
+    targetClients: 5,
+    directorEnabled: true,
+    countries: ['Argentina'],
+    sendEmail: true,
+    discoverContacts: true,
+  };
+  const [decCampaign] = goalCampaigns(goal, [voley], [], decNow);
+  Object.assign(decCampaign, {
+    status: 'activa',
+    autoPrepare: true,
+    autoSendEmail: true,
+    autoSendWhatsApp: true,
+    allowPublicEmail: true,
+    channels: ['email', 'whatsapp'],
+    catalogStrategy: { version: 1, appId: voley.id, country: 'Argentina' },
+  });
+
+  const bouncedLead = {
+    id: 'nov-bounced-lead',
+    orgName: 'Club Rebote Voley',
+    contactPerson: 'Entrenador',
+    orgType: 'club',
+    country: 'Argentina',
+    language: 'es',
+    timezone: 'America/Argentina/Buenos_Aires',
+    email: 'viejo@clubrebote.test',
+    phone: '',
+    website: 'https://clubrebote.test',
+    source: 'https://clubrebote.test/contacto',
+    volleyballSource: 'https://clubrebote.test/contacto',
+    sourceReviewDate: novDate,
+    interestedAppIds: [voley.id],
+    permission: 'desconocido' as const,
+    outreachBasis: 'public_business_contact' as const,
+    status: 'prospecto' as const,
+    preferredChannel: 'email' as const,
+    assignedTo: '',
+    notes: '',
+    nextFollowUpDate: null,
+    emailPublicationCheckedAt: decNow.toISOString(),
+    audienceCheckedAt: { [voley.id]: decNow.toISOString() },
+    createdAt: novDate,
+    updatedAt: novDate,
+    history: [],
+  };
+
+  const pendingEmailVerificationLead = {
+    ...bouncedLead,
+    id: 'unverified-email-lead',
+    orgName: 'Club Sin Verificar',
+    email: 'pendiente@otraempresa.org',
+    website: 'https://clubsinverificar.test',
+    source: 'https://clubsinverificar.test/contacto',
+    volleyballSource: 'https://clubsinverificar.test/contacto',
+    emailPublicationCheckedAt: decNow.toISOString(),
+    audienceCheckedAt: { [voley.id]: decNow.toISOString() },
+  };
+
+  const novBounceThread = {
+    id: 'conv-nov-bounce',
+    contactId: bouncedLead.id,
+    appId: voley.id,
+    campaignId: 'goal-2026-11-open-voley-argentina',
+    channel: 'email' as const,
+    classification: 'sin_clasificar' as const,
+    requiresHumanIntervention: false,
+    createdAt: novDate,
+    lastMessageAt: novDate,
+    messages: [{
+      id: 'msg-nov-bounce',
+      conversationId: 'conv-nov-bounce',
+      direction: 'outbound' as const,
+      channel: 'email' as const,
+      content: 'Hola',
+      status: 'fallido' as const,
+      attemptedAt: novDate,
+      emailFailureAt: novDate,
+      emailDeliveryStatus: '5.1.1',
+      serviceError: 'Rebote permanente confirmado: 5.1.1',
+      approvedRecipient: 'viejo@clubrebote.test',
+      createdAt: novDate,
+    }],
+  };
+
+  const unverifiedDraftThread = {
+    id: 'conv-unverified-draft',
+    contactId: pendingEmailVerificationLead.id,
+    appId: voley.id,
+    campaignId: decCampaign.id,
+    channel: 'email' as const,
+    classification: 'sin_clasificar' as const,
+    requiresHumanIntervention: false,
+    createdAt: decNow.toISOString(),
+    lastMessageAt: decNow.toISOString(),
+    messages: [{
+      id: 'msg-unverified-draft',
+      conversationId: 'conv-unverified-draft',
+      direction: 'outbound' as const,
+      channel: 'email' as const,
+      content: 'Hola',
+      status: 'preparado' as const,
+      createdAt: decNow.toISOString(),
+    }],
+  };
+
+  await fs.writeFile(
+    path.join(directory, 'central_comercial_db.json'),
+    JSON.stringify({
+      monthlySalesGoals: [goal],
+      applications: apps,
+      campaigns: [decCampaign],
+      contacts: [bouncedLead, pendingEmailVerificationLead],
+      conversations: [novBounceThread, unverifiedDraftThread],
+      clients: [],
+      subscriptions: [],
+      payments: [],
+    }),
+  );
+
+  const { spawnSync } = await import('node:child_process');
+  const script = `
+    import assert from 'node:assert/strict';
+    import { db } from './server/db.ts';
+    import { maintainCampaignContacts } from './server/prospect-research.ts';
+    import { liveWork } from './server/live-work.ts';
+    const decNow = new Date('2026-12-02T15:00:00Z');
+    db.commercialEmailHeartbeat('worker-test', true, true, 'sender@example.org');
+    const workBefore = liveWork(decNow);
+    const emailLane = workBefore.tasks.find(task => task.lane === 'email');
+    assert.match(emailLane.detail, /1 pendientes no habilitados \\(1 por verificar sitio\\)\\./);
+    const changed = await maintainCampaignContacts(async url => ({
+      url,
+      text: '<h1>Club Rebote Voley Argentina</h1><a href="https://wa.me/5491166667777">WhatsApp</a>',
+    }));
+    assert.equal(changed, true);
+    const recovered = db.getContactById('nov-bounced-lead');
+    assert.equal(recovered.publishedWhatsApp?.number, '5491166667777');
+    assert.equal(recovered.phone, '5491166667777');
+  `;
+  const result = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], {
+    cwd: process.cwd(),
+    env: { ...process.env, CENTRAL_LOCAL_MODE: 'true', CENTRAL_DATA_DIR: directory },
+    encoding: 'utf8',
+    timeout: 15000,
+  });
+  assert.equal(result.status, 0, result.stderr + '\n' + result.stdout);
+});
+

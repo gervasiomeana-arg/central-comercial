@@ -213,3 +213,58 @@ test('falls back to WhatsApp when email is temporarily unusable due to delivery 
   const result = prepareCampaign(whatsappCampaign, app, [heldLead], [prior], now, undefined, false);
   assert.deepEqual(result.drafts.map(d => d.channel), ['whatsapp']);
 });
+
+test('falls back to WhatsApp when both original email and corrected email bounce', () => {
+  const lead = contact('two-bounces', { ...optIn, email: 'bad1@club.test' });
+  const emailOnlyCampaign = { ...campaign, autoSendEmail: true };
+  const first = prepareCampaign(emailOnlyCampaign, app, [lead], [], now).drafts[0];
+  Object.assign(first.messages[0], {
+    status: 'fallido',
+    approvedRecipient: 'bad1@club.test',
+    serviceError: 'Rebote permanente confirmado: 5.1.1',
+  });
+  const secondContact = { ...lead, email: 'bad2@club.test', undeliverableEmail: 'bad1@club.test' };
+  const second = prepareCampaign(emailOnlyCampaign, app, [secondContact], [first], now).drafts[0];
+  assert.equal(second.channel, 'email');
+  Object.assign(second.messages[0], {
+    status: 'fallido',
+    approvedRecipient: 'bad2@club.test',
+    serviceError: 'Rebote permanente confirmado: 5.1.1',
+  });
+  const afterSecondBounce = { ...secondContact, undeliverableEmail: 'bad2@club.test' };
+  const waResult = prepareCampaign(whatsappCampaign, app, [afterSecondBounce], [first, second], now, undefined, false);
+  assert.deepEqual(waResult.drafts.map(d => d.channel), ['whatsapp']);
+  assert.equal(waResult.replacements.length, 1);
+  assert.equal(prepareCampaign(whatsappCampaign, app, [afterSecondBounce], [first, second, ...waResult.drafts], now).drafts.length, 0);
+});
+
+test('prior-month failed email allows recovery with corrected email or WhatsApp while blocking the failed address', () => {
+  const priorCampaign = { ...campaign, id: 'goal-2026-11-voley-argentina', goalMonth: '2026-11' };
+  const decCampaign = {
+    ...whatsappCampaign,
+    id: 'goal-2026-12-voley-argentina',
+    goalMonth: '2026-12',
+    startDate: '2026-12-01',
+    endDate: '2026-12-31',
+  };
+  const december = new Date('2026-12-02T15:00:00Z');
+  const bounced = contact('bounced-nov', { ...optIn, email: 'bounced@club.test' });
+  const sentOk = contact('sent-nov', { ...optIn, email: 'ok@club.test' });
+  const novHistory = prepareCampaign(priorCampaign, app, [bounced, sentOk], [], now).drafts;
+  Object.assign(novHistory[0].messages[0], {
+    status: 'fallido',
+    attemptedAt: now.toISOString(),
+    approvedRecipient: 'bounced@club.test',
+    serviceError: 'Rebote permanente confirmado: 5.1.1',
+  });
+  Object.assign(novHistory[1].messages[0], {
+    status: 'aceptado_proveedor',
+    attemptedAt: now.toISOString(),
+    approvedRecipient: 'ok@club.test',
+  });
+  const duplicateAddress = contact('same-failed-addr', { email: 'bounced@club.test' });
+  const correctedLead = { ...bounced, email: 'recovered@club.test', undeliverableEmail: 'bounced@club.test' };
+  const decResult = prepareCampaign(decCampaign, app, [correctedLead, sentOk, duplicateAddress], novHistory, december, undefined, false);
+  assert.deepEqual(decResult.drafts.map(d => [d.contactId, d.channel]), [['bounced-nov', 'email']]);
+});
+
