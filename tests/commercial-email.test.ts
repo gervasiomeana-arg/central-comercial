@@ -194,3 +194,99 @@ test('rota una aplicación por día de Argentina desde el 26 de noviembre', asyn
   assert.equal(day('2026-11-29T03:00:00Z'), 'funeraria');
   assert.equal(day('2026-11-30T03:00:00Z'), 'open-voley');
 });
+
+test('reclama correos las 24 horas y sin cupo diario aunque el piloto no use director o tenga ventana horaria anterior', async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'central-email-24h-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  for (const folder of ['server', 'src', 'data']) await fs.mkdir(path.join(directory, folder));
+  await fs.writeFile(path.join(directory, 'package.json'), '{"type":"module"}');
+  await fs.symlink(path.resolve('node_modules'), path.join(directory, 'node_modules'), 'junction');
+  for (const name of ['db.ts', 'data-directory.ts', 'execution-role.ts', 'sales-director.ts', 'commercial-catalog.ts', 'campaign-preparation.ts', 'commercial-email.ts', 'commercial-whatsapp.ts', 'channelTests.ts', 'discovery-plan.ts', 'campaign-markets.ts', 'volleyball-outreach.ts', 'campaign-audience.ts']) {
+    await fs.copyFile(new URL(`../server/${name}`, import.meta.url), path.join(directory, 'server', name));
+  }
+  for (const name of ['whatsapp-policy.ts', 'organization-source.ts', 'email-policy.ts', 'ledger.ts']) {
+    await fs.copyFile(new URL(`../src/${name}`, import.meta.url), path.join(directory, 'src', name));
+  }
+
+  const previousLocal = process.env.CENTRAL_LOCAL_MODE;
+  process.env.CENTRAL_LOCAL_MODE = 'true';
+  t.after(() => {
+    if (previousLocal === undefined) delete process.env.CENTRAL_LOCAL_MODE;
+    else process.env.CENTRAL_LOCAL_MODE = previousLocal;
+  });
+
+  const { db } = await import(pathToFileURL(path.join(directory, 'server', 'db.ts')).href);
+  const { claimCommercialEmail, completeCommercialEmail } = await import(pathToFileURL(path.join(directory, 'server', 'commercial-email.ts')).href);
+  const { accountingDay } = await import(pathToFileURL(path.join(directory, 'src', 'ledger.ts')).href);
+  const app = db.getApplications().find((a: any) => /voley/i.test(a.name))!;
+  const now = new Date();
+  const today = accountingDay(now);
+
+  db.startAutonomousRun({
+    appId: app.id,
+    country: 'Argentina',
+    maxContacts: 15,
+    targetClients: 5,
+    sendWindowStart: '09:00',
+    sendWindowEnd: '18:00',
+    channels: ['email'],
+    useLocalIntelligence: false,
+  });
+  const campaign = db.getCampaignById(db.getAutonomousRun()!.campaignId)!;
+  campaign.sendWindowStart = '09:00';
+  campaign.sendWindowEnd = '18:00';
+  campaign.dailyLimit = 10;
+
+  for (let i = 0; i < 15; i++) {
+    db.saveContact({
+      id: `night-lead-${i}`,
+      orgName: `Club Voley Noche ${i}`,
+      contactPerson: 'DT',
+      role: 'Entrenador',
+      orgType: 'Club',
+      country: 'Argentina',
+      language: 'es',
+      timezone: 'America/Argentina/Buenos_Aires',
+      website: `https://clubnoche${i}.test`,
+      volleyballSource: `https://clubnoche${i}.test/voley`,
+      email: `dt${i}@clubnoche${i}.test`,
+      phone: '',
+      source: `https://clubnoche${i}.test/contacto`,
+      sourceReviewDate: new Date(Date.parse(`${today}T03:00:00Z`) - 86400000).toISOString(),
+      interestedAppIds: [app.id],
+      assignedTo: '',
+      notes: '',
+      history: [],
+      preferredChannel: 'email',
+      permission: 'autorizado',
+      status: 'prospecto',
+      nextFollowUpDate: null,
+      createdAt: now.toISOString(),
+      updatedAt: now.toISOString(),
+    });
+  }
+  assert.equal(db.prepareCampaignDrafts(campaign.id).created, 15);
+  db.commercialEmailHeartbeat('worker-24h', true, true, 'owner@test.org');
+
+  const nightTimes = [
+    new Date(`${today}T05:30:00Z`), // 02:30 ART
+    new Date(`${today}T08:00:00Z`), // 05:00 ART
+    new Date(`${today}T23:30:00Z`), // 20:30 ART
+    new Date(Date.parse(`${today}T03:00:00Z`) + 23 * 3600000), // 23:00 ART
+  ];
+  let claimed = 0;
+  for (let i = 0; i < 15; i++) {
+    const at = nightTimes[i % nightTimes.length];
+    const job = claimCommercialEmail('worker-24h', at);
+    assert.ok(job, `Expected email #${i + 1} to be claimed outside 09-18 and beyond dailyLimit 10`);
+    completeCommercialEmail({
+      ...job,
+      workerId: 'worker-24h',
+      outcome: 'accepted',
+      response: '250 OK',
+      providerMessageId: job.providerMessageId,
+    });
+    claimed++;
+  }
+  assert.equal(claimed, 15);
+});

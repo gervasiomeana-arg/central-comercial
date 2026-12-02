@@ -1,11 +1,11 @@
 {
   "version": 1,
-  "updatedAt": "2026-11-30T19:00:15.376Z",
+  "updatedAt": "2026-12-02T12:13:55.910Z",
   "scheduler": {
     "isRunning": true,
     "automationsPaused": false,
-    "lastRunAt": "2026-11-30T19:00:15.212Z",
-    "nextRunAt": "2026-11-30T19:00:45.212Z",
+    "lastRunAt": "2026-12-02T12:13:55.909Z",
+    "nextRunAt": "2026-12-02T12:14:25.909Z",
     "activeJobsCount": 0,
     "environmentNote": "El motor programado del backend procesará tareas cuando el proceso Node.js esté activo. Mantener abierta la pestaña del navegador no es necesario si se ejecuta como servicio o tarea en segundo plano.",
     "windowsExecutionGuide": "Para ejecutar en Windows de forma autónoma sin depender del navegador:\n1. Instalar Node.js v20+ en Windows.\n2. Abrir PowerShell o CMD en la carpeta del proyecto y ejecutar \"npm run start\" o instalar PM2 con \"npm install -g pm2\" y \"pm2 start server.ts --name central-comercial\".\n3. Alternativamente, configurar el script scripts/run-scheduler-windows.bat en el Programador de Tareas de Windows (Task Scheduler) para que se ejecute al iniciar sesión."
@@ -1305,6 +1305,46 @@
     }
   ],
   "logs": [
+    {
+      "id": "log-1796213185902-x80ho",
+      "timestamp": "2026-12-02T12:06:25.902Z",
+      "level": "info",
+      "module": "sistema",
+      "message": "Motor de tareas programadas del backend iniciado.",
+      "details": {
+        "intervalMs": 30000
+      }
+    },
+    {
+      "id": "log-1796212724320-0upl7",
+      "timestamp": "2026-12-02T11:58:44.320Z",
+      "level": "info",
+      "module": "sistema",
+      "message": "Motor de tareas programadas del backend iniciado.",
+      "details": {
+        "intervalMs": 30000
+      }
+    },
+    {
+      "id": "log-1796212690719-ardp7",
+      "timestamp": "2026-12-02T11:58:10.719Z",
+      "level": "info",
+      "module": "sistema",
+      "message": "Motor de tareas programadas del backend iniciado.",
+      "details": {
+        "intervalMs": 30000
+      }
+    },
+    {
+      "id": "log-1796212682519-5w0zb",
+      "timestamp": "2026-12-02T11:58:02.519Z",
+      "level": "info",
+      "module": "sistema",
+      "message": "Motor de tareas programadas del backend iniciado.",
+      "details": {
+        "intervalMs": 30000
+      }
+    },
     {
       "id": "log-1796065215375-t06vs",
       "timestamp": "2026-11-30T19:00:15.375Z",

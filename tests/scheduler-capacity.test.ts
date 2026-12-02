@@ -132,3 +132,78 @@ test('scheduler prepares more than twelve eligible emails without the monthly di
   const readyIds = new Set(readyContacts.map(c => c.id));
   assert.equal(db.getConversations().filter(c => readyIds.has(c.contactId)).length, 15);
 });
+
+test('scheduler prepares more than 12 emails even without directorEnabled', async t => {
+  const { spawnSync } = await import('node:child_process');
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'central-sched-nocap-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+
+  const apps = commercialCatalog();
+  const now = new Date('2026-12-02T05:00:00Z'); // 02:00 ART
+  const goal = {
+    ...defaultGoal('2026-12'),
+    enabled: true,
+    targetClients: 5,
+    directorEnabled: false,
+    countries: ['Argentina'],
+    discoverContacts: false,
+  };
+  const [campaign] = goalCampaigns(goal, apps, [], now);
+  Object.assign(campaign, {
+    status: 'activa',
+    autoPrepare: true,
+    autoSendEmail: true,
+    allowPublicEmail: true,
+    dailyLimit: 10,
+    catalogStrategy: { version: 1, appId: campaign.appId, country: campaign.country },
+  });
+
+  const contacts = Array.from({ length: 16 }, (_, i) => ({
+    id: `nocap-${i}`,
+    orgName: `Club Voley Sin Cupo ${i}`,
+    contactPerson: 'DT',
+    orgType: 'club',
+    country: 'Argentina',
+    language: 'es',
+    email: `dt${i}@clubnocap${i}.test`,
+    website: `https://clubnocap${i}.test`,
+    volleyballSource: `https://clubnocap${i}.test/voley`,
+    interestedAppIds: [campaign.appId],
+    permission: 'autorizado' as const,
+    status: 'prospecto' as const,
+    source: `https://clubnocap${i}.test/voley`,
+    sourceReviewDate: '2026-12-01T12:00:00Z',
+    createdAt: now.toISOString(),
+    updatedAt: now.toISOString(),
+    history: [],
+  }));
+
+  await fs.writeFile(
+    path.join(directory, 'central_comercial_db.json'),
+    JSON.stringify({
+      monthlySalesGoals: [goal],
+      applications: apps,
+      campaigns: [campaign],
+      contacts,
+      conversations: [],
+      clients: [],
+      subscriptions: [],
+      payments: [],
+    }),
+  );
+
+  const script = `
+    import assert from 'node:assert/strict';
+    import { db } from './server/db.ts';
+    import { scheduler } from './server/scheduler.ts';
+    await scheduler.tick();
+    assert.equal(db.getConversations().length, 16);
+  `;
+  const result = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], {
+    cwd: process.cwd(),
+    env: { ...process.env, CENTRAL_LOCAL_MODE: 'true', CENTRAL_DATA_DIR: directory },
+    encoding: 'utf8',
+    timeout: 15000,
+  });
+  assert.equal(result.status, 0, result.stderr + '\n' + result.stdout);
+});

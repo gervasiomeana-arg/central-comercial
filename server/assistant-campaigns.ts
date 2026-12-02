@@ -62,7 +62,7 @@ export function applyCampaignProposal(entryId: string, appId: string, proposal: 
       id, appId, name, country, objective, messageTemplate, chatManaged:true, goalMonth:goal.month,
       language:marketLanguage(country), segment:'', channels:['email'], researchQueries:researchQueriesFor(app,country),
       researchQueryVersion:2, researchDiscoveryVersion:3, followUpTemplates:[], timezone:'America/Argentina/Buenos_Aires',
-      sendWindowStart:'09:00', sendWindowEnd:'18:00', dailyLimit:goal.dailyEmailLimit, startDate:day, endDate:end.toISOString().slice(0,10),
+      sendWindowStart:'00:00', sendWindowEnd:'23:59', dailyLimit:0, startDate:day, endDate:end.toISOString().slice(0,10),
       maxFollowUps:0, followUpIntervalDays:4, stopCriteria:['respuesta_recibida','solicitud_baja'],
       mode:'revision_previa', status:'borrador', allowPublicEmail:false, autoPrepare:false, autoSendEmail:false,
       stats:{contactsCount:0,messagesPending:0,messagesSent:0,messagesFailed:0,messagesUnknown:0,responsesReceived:0},

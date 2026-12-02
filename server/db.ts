@@ -82,9 +82,9 @@ const INITIAL_CAMPAIGNS: Campaign[] = [
       'Olá {nombre}, tudo bem? Queria verificar se você teve oportunidade de ver a mensagem anterior sobre o Open Voley para o {organizacion}.'
     ],
     timezone: 'America/Sao_Paulo',
-    sendWindowStart: '09:00',
-    sendWindowEnd: '18:00',
-    dailyLimit: 25,
+    sendWindowStart: '00:00',
+    sendWindowEnd: '23:59',
+    dailyLimit: 10,
     startDate: '2026-11-15',
     endDate: '2026-12-31',
     maxFollowUps: 2,
@@ -274,6 +274,7 @@ class DatabaseManager {
           changed = true;
         }
       }
+      const currentGoal = schema.monthlySalesGoals.find(g => g.month === currentMonth);
       for (const campaign of schema.campaigns) {
         if (['activa', 'lista', 'bloqueada_por_configuracion'].includes(campaign.status) &&
             !campaignCountryAllowed(schema.applications.find(app => app.id === campaign.appId) ?? campaign.appId, campaign.country)) {
@@ -281,6 +282,22 @@ class DatabaseManager {
           campaign.blockingReason = 'Campaña fuera del alcance geográfico autorizado.';
           campaign.updatedAt = new Date().toISOString();
           changed = true;
+        } else if (!['pausada', 'finalizada'].includes(campaign.status)) {
+          const emailOnly = campaign.channels.includes('email') && !campaign.channels.includes('whatsapp');
+          const directorCampaign = Boolean(currentGoal?.directorEnabled && campaign.mode === 'automatico' &&
+            campaign.goalMonth === currentMonth && campaign.id.startsWith(`goal-${currentMonth}-`));
+          if ((emailOnly || directorCampaign) && campaign.dailyLimit !== 0) {
+            campaign.dailyLimit = 0;
+            campaign.updatedAt = new Date().toISOString();
+            changed = true;
+          }
+          if ((emailOnly || (campaign.goalMonth && campaign.id.startsWith('goal-'))) &&
+              (campaign.sendWindowStart !== '00:00' || campaign.sendWindowEnd !== '23:59')) {
+            campaign.sendWindowStart = '00:00';
+            campaign.sendWindowEnd = '23:59';
+            campaign.updatedAt = new Date().toISOString();
+            changed = true;
+          }
         }
       }
       const research = schema.researchState;
@@ -846,7 +863,9 @@ class DatabaseManager {
       campaign.autoSendEmail = goal.sendEmail;
       const app = this.getApplicationById(campaign.appId);
       if (app&&!campaign.intelligencePlanId) { campaign.researchQueries = researchQueriesFor(app,campaign.country); campaign.researchQueryVersion=2; }
-      campaign.dailyLimit = Math.max(1, Math.floor(goal.dailyEmailLimit / Math.max(1, this.data.applications.filter(a => a.status === 'lista' && a.campaignsAllowed).length)));
+      campaign.dailyLimit = (unlimitedDirectorOutreach(goal) && !campaign.chatManaged && campaign.mode === 'automatico') || !campaign.channels.includes('whatsapp')
+        ? 0
+        : Math.max(1, Math.floor(goal.dailyEmailLimit / Math.max(1, this.data.applications.filter(a => a.status === 'lista' && a.campaignsAllowed).length)));
     }
     if((goal.dailyResearchLimit>previous.dailyResearchLimit || (goal.dailyResearchLimit===0 && previous.dailyResearchLimit>0))&&!this.data.researchState.blocked){for(const c of this.data.campaigns.filter(c=>c.goalMonth===goal.month))delete c.researchNextAttemptAt;}
     this.processSalesDirector(); this.save(); return this.getSalesGoalReport(goal.month);
@@ -924,8 +943,11 @@ class DatabaseManager {
           }
         }
         if(c.status==='lista'&&campaignStrategyReady(c,app)){c.status='activa';c.updatedAt=new Date().toISOString();changed=true;}
-        if (unlimitedDirectorOutreach(report.goal) && c.mode === 'automatico' && c.dailyLimit !== 0) {
+        if (unlimitedDirectorOutreach(report.goal) && c.mode === 'automatico' &&
+            (c.dailyLimit !== 0 || c.sendWindowStart !== '00:00' || c.sendWindowEnd !== '23:59')) {
           c.dailyLimit = 0;
+          c.sendWindowStart = '00:00';
+          c.sendWindowEnd = '23:59';
           c.updatedAt = new Date().toISOString();
           changed = true;
         }
@@ -972,7 +994,9 @@ class DatabaseManager {
     if (!app || app.status !== 'lista' || !app.campaignsAllowed) throw new Error('Elegí una aplicación lista para vender.');
     const country = typeof input.country === 'string' ? input.country.trim() : '';
     if (!country || country.length > 60) throw new Error('Indicá el país de la campaña.');
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(input.sendWindowStart || '') || !/^([01]\d|2[0-3]):[0-5]\d$/.test(input.sendWindowEnd || '') || input.sendWindowStart >= input.sendWindowEnd) throw new Error('Revisá el horario de envío.');
+    const sendWindowStart = input.sendWindowStart || '00:00';
+    const sendWindowEnd = input.sendWindowEnd || '23:59';
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(sendWindowStart) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(sendWindowEnd) || sendWindowStart >= sendWindowEnd) throw new Error('Revisá el horario de envío.');
     if (!campaignCountryAllowed(app, country)) throw new Error('El país está fuera del alcance geográfico de la aplicación.');
     const day = accountingDay(), month = day.slice(0,7);
     const goal = { ...this.getMonthlyGoal(month), directorEnabled:false, targetClients:input.targetClients, enabled:true, discoverContacts:true, sendEmail:true, answerEmail:true, countries:[country], dailyResearchLimit:localOperationsEnabled()?0:20, updatedAt:new Date().toISOString() };
@@ -982,7 +1006,7 @@ class DatabaseManager {
     if (!template) throw new Error('Esta aplicación todavía no tiene una estrategia comercial definida.');
     const campaignId = `autonomous-${month}-${app.id}-${country.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-')}`;
     const campaign = this.getCampaignById(campaignId) || { ...template, id:campaignId, name:`Piloto autónomo · ${app.name} · ${country}`, createdAt:new Date().toISOString() };
-    Object.assign(campaign, { channels,intelligenceEnabled:input.useLocalIntelligence!==false,dailyLimit:10, status:'activa', autoPrepare:true, autoSendEmail:channels.includes('email'),autoSendWhatsApp:channels.includes('whatsapp'), sendWindowStart:input.sendWindowStart, sendWindowEnd:input.sendWindowEnd, updatedAt:new Date().toISOString() });
+    Object.assign(campaign, { channels,intelligenceEnabled:input.useLocalIntelligence!==false,dailyLimit:channels.includes('whatsapp')?10:0, status:'activa', autoPrepare:true, autoSendEmail:channels.includes('email'),autoSendWhatsApp:channels.includes('whatsapp'), sendWindowStart, sendWindowEnd, updatedAt:new Date().toISOString() });
     if(!this.getCampaignById(campaignId)) this.data.campaigns.push(campaign);
     const existingGoal = this.data.monthlySalesGoals.findIndex(g=>g.month===month);
     if(existingGoal<0)this.data.monthlySalesGoals.push(goal);else this.data.monthlySalesGoals[existingGoal]=goal;
