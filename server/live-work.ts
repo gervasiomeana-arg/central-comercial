@@ -39,6 +39,7 @@ export function liveWork(now: Date): WorkActivity {
   const day = accountingDay(now);
   const waAppsToday = new Set<string>();
   let waAttempts = 0;
+  let waUnconfirmed = 0;
   const queued = {email:0, whatsapp:0};
   const emailWaitReasons = { verifyEmail: 0, audience: 0, hold: 0, manual: 0, paused: 0, other: 0 };
   const inFlight: Partial<Record<'email' | 'whatsapp', WorkEvent>> = {};
@@ -59,6 +60,7 @@ export function liveWork(now: Date): WorkActivity {
       if (lane === 'whatsapp' && attemptedAt && Number.isFinite(Date.parse(attemptedAt)) &&
           accountingDay(new Date(attemptedAt)) === day) {
         waAttempts++;
+        if (message.status === 'resultado_desconocido') waUnconfirmed++;
         waAppsToday.add(thread.appId);
       }
       if (campaign && activeCampaigns.has(campaign.id) &&
@@ -160,7 +162,9 @@ export function liveWork(now: Date): WorkActivity {
   const countText = `${waAttempts} de ${whatsappDailyLimit} intentos hoy` + (waApp ? ' · ' + waApp : '');
   if (inFlight.whatsapp) set('whatsapp', 'working', 'Intento iniciado · ' + inFlight.whatsapp.detail, inFlight.whatsapp.at);
   else if (campaignWhatsAppPaused) set('whatsapp', 'paused', 'Promociones por WhatsApp pausadas.');
-  else if (waAttempts >= whatsappDailyLimit) set('whatsapp', 'complete', 'Cupo diario alcanzado · ' + countText);
+  else if (waAttempts >= whatsappDailyLimit && waUnconfirmed) {
+    set('whatsapp', 'stalled', `${countText} · ${waUnconfirmed} sin confirmación de WhatsApp.`);
+  } else if (waAttempts >= whatsappDailyLimit) set('whatsapp', 'complete', 'Cupo diario alcanzado · ' + countText);
   else if (!wa.ready) set('whatsapp', 'blocked', 'WhatsApp no confirma conexión. ' + countText);
   else if (waAppsToday.size && [...waAppsToday].some(id => apps.get(id)?.slug !== waSlug)) {
     set('whatsapp', 'waiting', 'La rotación de hoy ya tiene intentos de otra aplicación. ' + countText);

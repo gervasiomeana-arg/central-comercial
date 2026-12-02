@@ -28,5 +28,9 @@ test('un intento WhatsApp incierto no se repite después de reiniciar y no se le
   client.emit('message',{from:'otro@c.us',id:{_serialized:'foreign'},body:'No debe procesarse'});await runner.tick();assert.equal(imports,0);runner.close();
   let sendOptions: unknown;
   const ackClient=Object.assign(new EventEmitter(),{getNumberId:async()=>({_serialized:'n@c.us'}),sendMessage:async(_to:string,_body:string,options?:unknown)=>{sendOptions=options;return {id:{_serialized:'id'},ack:0};}});const result=await sendWithAck(ackClient,job,async()=>{},1);assert.equal(result.outcome,'unknown');assert.deepEqual(sendOptions,{sendSeen:false});
+  const recovered = Object.assign(ackClient, {getMessageById: async (id: string) => ({id:{_serialized:id}, ack:1})});
+  assert.equal((await sendWithAck(recovered,job,async()=>{},1)).outcome,'accepted');
+  recovered.getMessageById = async () => ({id:{_serialized:'different'}, ack:1});
+  assert.equal((await sendWithAck(recovered,job,async()=>{},1)).outcome,'unknown');
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });

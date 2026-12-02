@@ -155,4 +155,17 @@ test('a blocked search provider still allows queued prospect pages to be verifie
   assert.equal(recoveredSearches, 2);
   assert.equal(raw.researchState.blocked, undefined);
   assert.equal(raw.researchState.day, day);
+
+  const coach = db.getContactById('legacy-review')!;
+  coach.volleyballCoach = true;
+  coach.volleyballSource = coach.source;
+  coach.emailPublicationCheckedAt = undefined;
+  const checkedPages: string[] = [];
+  await maintainCampaignContacts(async url => {
+    checkedPages.push(url);
+    return {url, text: '<title>Club de Voleibol Argentina</title><h1>Club de Voleibol Argentina</h1><a href="/contacto-tecnico">Contacto</a>'};
+  });
+  assert.ok(checkedPages.includes('https://club-anterior.test/contacto-tecnico'),
+    'An already identified coach still needs their official contact pages checked');
+
 });

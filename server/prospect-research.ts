@@ -165,7 +165,7 @@ async function recheckCampaignContacts(fetcher: typeof fetchPublicText, verifyEm
   const pending = new Map<string, Set<string>>();
   for (const thread of db.getConversations()) {
     if (!thread.campaignId || !db.campaignInActiveRun(thread.campaignId) || !thread.messages.some(m =>
-      m.direction === 'outbound' && ['preparado', 'pendiente'].includes(m.status) &&
+      m.channel === 'email' && m.direction === 'outbound' && ['preparado', 'pendiente'].includes(m.status) &&
       !m.replyToProviderId && !m.attemptedAt && !m.replacementMessageId && m.reviewStatus !== 'rejected')) continue;
     const apps = pending.get(thread.contactId) || new Set<string>();
     apps.add(thread.appId);
@@ -185,7 +185,7 @@ async function recheckCampaignContacts(fetcher: typeof fetchPublicText, verifyEm
       const audiencePending = !campaignAudienceAllowed(app, contact);
       const emailPending = verifyEmail && contact.outreachBasis === 'public_business_contact' && Boolean(contact.email) &&
         !publishedCampaignRecipients(contact, true).some(email => email !== contact.undeliverableEmail);
-      const checkedAt = audiencePending ? contact.audienceCheckedAt?.[appId] : contact.emailPublicationCheckedAt;
+      const checkedAt = emailPending ? contact.emailPublicationCheckedAt : contact.audienceCheckedAt?.[appId];
       if ((!audiencePending && !emailPending) || (checkedAt && Date.parse(checkedAt) > now - 86400000)) return [];
       return [{contact, app, queued, emailPending, checkedAt}];
     });
@@ -220,7 +220,7 @@ async function recheckCampaignContact(contact: Contact, app: Application, now: n
       anyFetched = true;
       const result = reviewContactPage(page.text, page.url, app, contact.country, new Date(now), context);
       if (!context?.topicVerified || result.evidence.topicVerified) context = result.evidence;
-      if (!isOpenVoley(app) || !contact.volleyballCoach) {
+      if (emailPending || !isOpenVoley(app) || !contact.volleyballCoach) {
         for (const link of contactLinks(page.text, page.url, isOpenVoley(app))) if (!pages.includes(link)) pages.push(link);
       }
       const latest = db.getContactById(contact.id), found = result.contact;

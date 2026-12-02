@@ -153,6 +153,12 @@ class CommercialScheduler {
     if (this.localResearchRunning) return;
     this.localResearchRunning = true;
     try {
+      const maintenanceChanged = db.getSchedulerState().automationsPaused
+        ? false
+        : await maintainCampaignContacts().catch(error => {
+            db.addLog('error', 'contactos', 'Falló la revisión de contactos y rebotes.', {error: String(error)});
+            return false;
+          });
       const deadline = Date.now() + 12_000;
       let createdOrReused = 0;
       for (let stepIndex = 0; stepIndex < 6; stepIndex++) {
@@ -167,12 +173,6 @@ class CommercialScheduler {
         if (createdOrReused >= 2) break;
         if (step.checked === 0 && step.created === 0 && step.reused === 0) break;
       }
-      const maintenanceChanged = db.getSchedulerState().automationsPaused
-        ? false
-        : await maintainCampaignContacts().catch(error => {
-            db.addLog('error', 'contactos', 'Falló la revisión de contactos y rebotes.', {error: String(error)});
-            return false;
-          });
       if ((createdOrReused > 0 || maintenanceChanged) &&
           !db.getSchedulerState().automationsPaused && !this.isProcessing) {
         this.prepareEligibleCampaigns();
@@ -238,10 +238,9 @@ class CommercialScheduler {
       this.prepareEligibleCampaigns(phase);
 
       if (!phase || phase === 'buscar') {
+        if (!phase) void this.runLocalResearchCycle();
         await intelligenceCycle();
-        if (!phase) {
-          void this.runLocalResearchCycle();
-        } else {
+        if (phase) {
           let changed = false;
           if (batchWindowActive(phase)) {
             const step = await researchGoalProspects();

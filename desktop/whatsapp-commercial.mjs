@@ -61,7 +61,24 @@ export async function sendToChatWithAck(client,recipient,content,onChat,timeoutM
  let id,resolveAck;const observed=new Map();const confirmation=new Promise(resolve=>{resolveAck=resolve;});
  const listener=(message,ack)=>{const key=message?.id?._serialized;if(!key)return;observed.set(key,ack);if(key===id&&(ack>=1||ack===-1))resolveAck(ack);};client.on('message_ack',listener);
  let timer;
- try{const sent=await client.sendMessage(recipient,content,{sendSeen:false});const chatId=typeof sent?.to==='string'&&/^[\w.-]+@(?:c\.us|lid)$/.test(sent.to)?sent.to:recipient;await onChat(chatId);id=sent?.id?._serialized;let ack=observed.get(id)??sent?.ack;if(!(ack>=1||ack===-1))ack=await Promise.race([confirmation,new Promise(resolve=>{timer=setTimeout(()=>resolve(0),timeoutMs);})]);return {outcome:ack>=1?'accepted':ack===-1?'rejected':'unknown',ack,providerId:id,chatId};}
+ try {
+  const sent = await client.sendMessage(recipient, content, {sendSeen:false});
+  const chatId = typeof sent?.to === 'string' && /^[\w.-]+@(?:c\.us|lid)$/.test(sent.to) ? sent.to : recipient;
+  await onChat(chatId);
+  id = sent?.id?._serialized;
+  let ack = observed.get(id) ?? sent?.ack;
+  if (!(ack >= 1 || ack === -1)) {
+   ack = await Promise.race([confirmation, new Promise(resolve => { timer = setTimeout(() => resolve(0), timeoutMs); })]);
+  }
+  if (ack === 0 && id && typeof client.getMessageById === 'function') {
+   const stored = await Promise.race([
+    Promise.resolve().then(() => client.getMessageById(id)).catch(() => undefined),
+    new Promise(resolve => { timer = setTimeout(resolve, 5_000); }),
+   ]);
+   if (stored?.id?._serialized === id) ack = stored.ack ?? ack;
+  }
+  return {outcome:ack >= 1 ? 'accepted' : ack === -1 ? 'rejected' : 'unknown', ack, providerId:id, chatId};
+ }
  finally{clearTimeout(timer);client.removeListener('message_ack',listener);}
 }
 export function commercialWhatsAppRunner({client,stateDir,call}){
