@@ -27,7 +27,7 @@ type WorkTask = Omit<WorkActivity['tasks'][number], 'last'>;
 
 function searchSourceStatus(blocked: boolean | undefined, retryAt: number, now: number) {
   if (blocked) return 'bloqueado';
-  return retryAt > now ? 'en espera hasta ' + diagnosticTime.format(retryAt) : 'disponible';
+  return retryAt > now ? 'próximo intento a las ' + diagnosticTime.format(retryAt) : 'disponible';
 }
 
 export function liveWork(now: Date): WorkActivity {
@@ -130,9 +130,9 @@ export function liveWork(now: Date): WorkActivity {
         Number.isSafeInteger(log.details?.checked)) {
       event('research', log.timestamp, `${label} · ${log.details?.checked} páginas procesadas, ${log.details?.created} contactos nuevos.`);
     } else if (log.message.startsWith('Consulta pública para ')) {
-      event('research', log.timestamp, 'Consulta finalizada · ' + label);
+      event('research', log.timestamp, 'Búsqueda completada · ' + label);
     } else if (log.level === 'warning' && (log.message.startsWith('La consulta pública') || log.message.includes('HTTP 429'))) {
-      event('research', log.timestamp, 'Consulta interrumpida · ' + label);
+      event('research', log.timestamp, 'Búsqueda interrumpida · ' + label);
     }
   }
   event('inbox', inbox.completedAt, 'Revisión del buzón de correo completada.');
@@ -144,31 +144,32 @@ export function liveWork(now: Date): WorkActivity {
 
   const probeCampaign = probe && campaigns.get(probe.campaignId);
   const probeApp = probeCampaign && apps.get(probeCampaign.appId);
-  const retry = research.searchRetryAt || Math.min(...[research.primaryRetryAt, research.fallbackRetryAt]
-    .filter((at): at is number => typeof at === 'number' && at > now.getTime()));
+  const sourceNow = now.getTime();
+  const primaryRetry = Math.max(research.searchRetryAt || 0, research.primaryRetryAt || 0);
+  const fallbackRetry = research.fallbackRetryAt || 0;
+  const retry = Math.min(research.blocked ? Infinity : primaryRetry, research.fallbackBlocked ? Infinity : fallbackRetry);
   if (probe && probeCampaign && probeApp) {
-    set('research', 'working', (probe.kind === 'search' ? 'Consultando fuentes públicas' : 'Revisando una página oficial') +
+    set('research', 'working', (probe.kind === 'search' ? 'Buscando en fuentes públicas' : 'Revisando una página oficial') +
       ` · ${probeApp.name}, ${probeCampaign.country}`, probe.startedAt);
   } else if (!goal.discoverContacts) set('research', 'paused', 'Búsqueda desactivada.');
   else if (research.blocked && research.fallbackBlocked) set('research', 'blocked', 'Ambos buscadores requieren atención. La revisión de sitios oficiales en cola sigue disponible.');
-  else if (research.status === 'quota') set('research', 'waiting', 'Se alcanzó el cupo de búsqueda.');
-  else if (research.blocked && !(research.fallbackRetryAt && research.fallbackRetryAt > now.getTime()))
+  else if (research.status === 'quota') set('research', 'waiting', 'La búsqueda continuará mañana. Se conservan las páginas pendientes.');
+  else if (research.blocked && fallbackRetry <= sourceNow)
     set('research', 'waiting', 'El buscador principal está bloqueado. Sigue disponible el buscador alternativo.');
-  else if (Number.isFinite(retry) && retry > now.getTime()) set('research', 'waiting', 'Hay consultas en espera. Próximo reintento desde las ' + localTime.format(retry) + '.');
+  else if (Number.isFinite(retry) && retry > now.getTime()) set('research', 'waiting', 'Próximo intento en el buscador a las ' + localTime.format(retry) + '.');
   else {
     const lastResearch = recent.find(item => item.lane === 'research');
     const idle = lastResearch && now.getTime() - Date.parse(lastResearch.at) >= 180000;
     set('research', idle ? 'stalled' : 'waiting', idle ? 'La búsqueda no registra avances en los últimos tres minutos.' :
-      lastResearch ? 'Entre consultas. La última acción figura abajo.' : 'Todavía no se registraron consultas en esta PC.');
+      lastResearch ? 'La última acción figura abajo.' : 'Todavía no se registraron búsquedas en esta PC.');
   }
 
   const totalPages = raw.campaigns.reduce((total, campaign) => total +
     (activeCampaigns.has(campaign.id) ? campaign.researchQueue?.length || 0 : 0), 0);
-  const sourceNow = now.getTime();
   const researchDiagnostic = [
-    probe?.provider ? 'Consultando ' + probe.provider : undefined,
-    'Bing ' + searchSourceStatus(research.blocked, Math.max(research.searchRetryAt || 0, research.primaryRetryAt || 0), sourceNow),
-    'DuckDuckGo ' + searchSourceStatus(research.fallbackBlocked, research.fallbackRetryAt || 0, sourceNow),
+    probe?.provider ? 'Buscando en ' + probe.provider : undefined,
+    'Bing ' + searchSourceStatus(research.blocked, primaryRetry, sourceNow),
+    'DuckDuckGo ' + searchSourceStatus(research.fallbackBlocked, fallbackRetry, sourceNow),
     totalPages + ' páginas en cola',
   ].filter(Boolean).join(' · ');
 
@@ -179,13 +180,13 @@ export function liveWork(now: Date): WorkActivity {
   const dispatchResult = dispatch && {
     job:'tomó un correo',
     empty:'no recibió un correo elegible',
-    error:'Central rechazó o no pudo completar la consulta',
+    error:'No se pudo revisar la cola',
   }[dispatch.outcome];
   const emailDiagnostic = [
     mail.send ? 'Envío conectado' : mail.online ? 'Envío sin conexión' : 'Ejecutor sin señal',
     eligibleEmail === undefined ? 'Error al revisar la elegibilidad' :
       eligibleEmail ? 'Hay correos elegibles' : 'Sin correos elegibles en este momento',
-    dispatch ? 'Última consulta ' + diagnosticTime.format(Date.parse(dispatch.at)) + ' · ' + dispatchResult : 'Sin consultas de envío registradas desde el inicio',
+    dispatch ? 'Última revisión de la cola ' + diagnosticTime.format(Date.parse(dispatch.at)) + ' · ' + dispatchResult : 'El ejecutor aún no revisó la cola desde el inicio',
   ].join(' · ');
 
   const waitingForSite = Array.from(pendingVerification, id => contacts.get(id)!);
@@ -203,7 +204,7 @@ export function liveWork(now: Date): WorkActivity {
     lastReview ? `${verificationTime.format(Date.parse(lastReview.at))} · ${verificationResults[lastReview.result]}` : 'Sin resultado de verificación registrado',
     Number.isFinite(nextReview) ? nextReview > now.getTime()
       ? `Reintento habilitado desde ${verificationTime.format(nextReview)}`
-      : 'Hay contactos pendientes sin espera programada' : undefined,
+      : 'Hay sitios listos para revisar' : undefined,
   ].filter(Boolean).join(' · ') : undefined;
 
   const hold = emailPromotionHold(raw.conversations.flatMap(thread => thread.messages), now.getTime());
@@ -218,7 +219,7 @@ export function liveWork(now: Date): WorkActivity {
       emailWaitReasons.verifyEmail ? `${emailWaitReasons.verifyEmail} por verificar sitio` : '',
       emailWaitReasons.audience ? `${emailWaitReasons.audience} por validar rubro` : '',
       emailWaitReasons.hold ? `${emailWaitReasons.hold} retenidos por rebote` : '',
-      emailWaitReasons.manual ? `${emailWaitReasons.manual} esperan aprobación` : '',
+      emailWaitReasons.manual ? `${emailWaitReasons.manual} requieren aprobación` : '',
       emailWaitReasons.paused ? `${emailWaitReasons.paused} sin autoenvío` : '',
       emailWaitReasons.other ? `${emailWaitReasons.other} en revisión` : '',
     ].filter(Boolean);
@@ -230,7 +231,7 @@ export function liveWork(now: Date): WorkActivity {
   else if (campaignWhatsAppPaused) set('whatsapp', 'paused', 'Promociones por WhatsApp pausadas.');
   else if (waAttempts >= whatsappDailyLimit && waUnconfirmed) {
     set('whatsapp', 'stalled', `${countText} · ${waUnconfirmed} sin confirmación de WhatsApp.`);
-  } else if (waAttempts >= whatsappDailyLimit) set('whatsapp', 'complete', 'Cupo diario alcanzado · ' + countText);
+  } else if (waAttempts >= whatsappDailyLimit) set('whatsapp', 'complete', countText);
   else if (!wa.ready) set('whatsapp', 'blocked', 'WhatsApp no confirma conexión. ' + countText);
   else if (waAppsToday.size && [...waAppsToday].some(id => apps.get(id)?.slug !== waSlug)) {
     set('whatsapp', 'waiting', 'La rotación de hoy ya tiene intentos de otra aplicación. ' + countText);

@@ -4,7 +4,7 @@ import { api } from '../api.js';
 import type { Application } from '../types.js';
 import type { JarvisStatus } from '../openjarvis-types.js';
 
-const labels = { queued: 'En espera', running: 'Preparando estrategia', completed: 'Propuesta lista para revisar', failed: 'No se completó' };
+const labels = { queued: 'En cola', running: 'Preparando estrategia', completed: 'Propuesta lista para revisar', failed: 'No se completó' };
 export function OpenJarvisPanel() {
   const [status, setStatus] = useState<JarvisStatus | null>(null);
   const [apps, setApps] = useState<Application[]>([]);

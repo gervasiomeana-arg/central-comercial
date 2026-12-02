@@ -488,7 +488,7 @@ export const GuidedCampaignModal: React.FC<GuidedCampaignModalProps> = ({
                   </p>
                   <p>
                     <strong>Ritmo de ejecución</strong>
-                    {channels.includes('email') && ' · Correo durante todo el día, sin cupo de Central.'}
+                    {channels.includes('email') && ' · Correo durante todo el día.'}
                     {channels.includes('whatsapp') && ` · WhatsApp de ${sendWindowStart} a ${sendWindowEnd}, hasta 10 por día para una sola app.`}
                   </p>
                   <p>

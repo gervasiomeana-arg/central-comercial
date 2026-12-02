@@ -99,7 +99,7 @@ export function AssistantView({ selectedAppFilter, applications }: { selectedApp
         <div className="ml-auto max-w-2xl rounded-2xl rounded-br-md bg-slate-800 px-5 py-4 text-white"><p className="text-xs text-slate-300 mb-2">Vos · {entry.appName}</p><p className="whitespace-pre-wrap break-words">{entry.question}</p></div>
         <div className="mr-auto rounded-2xl rounded-bl-md border border-slate-200 bg-white px-6 py-5 max-w-3xl">
           <div className="flex flex-wrap gap-3 justify-between items-center mb-3"><p className="text-xs font-semibold uppercase tracking-wide text-emerald-800">{entry.source === 'records' ? 'Central · Registros de la app' : 'OpenJarvis'}</p><time className="text-xs text-slate-500">{new Date(entry.createdAt).toLocaleString('es-AR')}</time></div>
-          {entry.state === 'queued' && <p className="text-sm text-slate-500">Consulta en espera de OpenJarvis…</p>}
+          {entry.state === 'queued' && <p className="text-sm text-slate-500">Solicitud en cola de OpenJarvis.</p>}
           {entry.state === 'running' && <p className="text-sm text-slate-500">OpenJarvis está preparando su respuesta…</p>}
           {entry.error && <p className="text-sm text-rose-800">{entry.error}</p>}
           {entry.campaignProposal && <section className="my-4 space-y-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4">

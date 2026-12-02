@@ -211,8 +211,8 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
                       </span>
                     </div>
                     <div>
-                      <span className="block text-slate-400">Cupo por canal</span>
-                      <span className="font-semibold text-slate-800">{camp.channels.map(channel => channel === 'email' ? 'Correo sin cupo de Central' : 'WhatsApp hasta 10 por día entre campañas').join(' · ')}</span>
+                      <span className="block text-slate-400">Canales de envío</span>
+                      <span className="font-semibold text-slate-800">{camp.channels.map(channel => channel === 'email' ? 'Correo' : 'WhatsApp hasta 10 por día entre campañas').join(' · ')}</span>
                     </div>
                     <div>
                       <span className="block text-slate-400">Horario ({camp.timezone})</span>

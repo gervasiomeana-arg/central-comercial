@@ -10,7 +10,7 @@ const lanes = {
   whatsapp: { label:'WhatsApp', icon:MessageCircle },
   inbox: { label:'Respuestas y rebotes', icon:Inbox },
 };
-const labels = { working:'En curso', waiting:'En espera', paused:'Pausado', blocked:'Requiere atención', complete:'Completado', stalled:'Sin avances' };
+const labels = { working:'En curso', waiting:'Sin actividad nueva', paused:'Pausado', blocked:'Requiere atención', complete:'Completado', stalled:'Sin avances' };
 const time = new Intl.DateTimeFormat('es-AR', {timeStyle:'medium', timeZone:'America/Argentina/Buenos_Aires', hourCycle:'h23'});
 const stamp = new Intl.DateTimeFormat('es-AR', {dateStyle:'short', timeStyle:'medium', timeZone:'America/Argentina/Buenos_Aires', hourCycle:'h23'});
 
@@ -47,8 +47,8 @@ export function LiveWorkPanel({runtime}: {runtime?: LocalRuntimeState | null}) {
   const reportAt = runtime?.reportAt ?? runtime?.lastSeenAt;
   const stale = !runtime?.online || !runtime.reportAt || runtime.reportUnavailable || now - runtime.reportAt >= 90000;
   const work = runtime?.activity?.work;
-  const source = runtime === undefined ? 'Consultando la PC' : stale ? 'Sin datos recientes de la PC' :
-    !work ? 'Esperando actividad de esta versión' : 'Reporte reciente de la PC';
+  const source = runtime === undefined ? 'Leyendo el estado de la PC' : stale ? 'Sin datos recientes de la PC' :
+    !work ? 'Esta versión aún no informó actividad' : 'Reporte reciente de la PC';
   return <section className="cc-live-work" aria-labelledby="cc-live-work-title">
     <header className="cc-live-head">
       <div className="cc-live-heading">
@@ -65,7 +65,8 @@ export function LiveWorkPanel({runtime}: {runtime?: LocalRuntimeState | null}) {
         const since = task.startedAt && time.format(Date.parse(task.startedAt));
         return <article key={task.lane} data-phase={phase} className="cc-live-task">
           <div className="cc-live-task-head"><Icon size={15} aria-hidden="true"/><h3>{label}</h3></div>
-          <p className="cc-live-status"><span aria-hidden="true"/>{labels[phase]}{since ? ` · desde ${since}` : ''}</p>
+          {(phase !== 'waiting' || (task.lane !== 'research' && task.lane !== 'email')) &&
+            <p className="cc-live-status"><span aria-hidden="true"/>{labels[phase]}{since ? ` · desde ${since}` : ''}</p>}
           <p className="cc-live-detail">{stalled ? `Última tarea iniciada: ${task.detail}` : task.detail}</p>
           {task.diagnostic && <p className="cc-live-diagnostic"><strong>{task.lane === 'email' ? 'Detalle del envío' : 'Detalle de la búsqueda'}</strong> {task.diagnostic}</p>}
           {task.emailVerification && <p className="cc-live-diagnostic"><strong>Verificación de sitios</strong> {task.emailVerification}</p>}
