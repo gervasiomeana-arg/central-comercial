@@ -15,7 +15,7 @@ import { normalize, researchQueriesFor } from './sales-director.js';
 import type { Application, Contact, ResearchCandidate, ResearchOutcome } from '../src/types.js';
 
 let running=false;
-let publicConsultation: { campaignId: string; startedAt: string; kind: 'search' | 'page' } | undefined;
+let publicConsultation: { campaignId: string; startedAt: string; kind: 'search' | 'page'; provider?: 'Bing' | 'DuckDuckGo' } | undefined;
 export const getPublicConsultation = () => publicConsultation;
 let consecutiveQueueReviews = 0;
 let maintenanceRunning = false;
@@ -399,10 +399,10 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
       try{seenCanonical.add(candidateKey({url:value.includes('://')?value:'https://'+value}));}catch{/* Ignore invalid historical entries. */}
     }
     campaign.researchSeenUrls=[...seenCanonical];
-    const fetchPage=async(url:string, kind: 'search' | 'page')=>{
+    const fetchPage=async(url:string, kind: 'search' | 'page', provider?: 'Bing' | 'DuckDuckGo')=>{
       if(remaining()<=0)throw new ResearchQuota('Cupo de páginas alcanzado.');
       state.requests++;campaign.researchCount=(campaign.researchCount||0)+1;campaign.lastResearchAt=new Date().toISOString();state.status='running';db.save();
-      publicConsultation = {campaignId:campaign.id, startedAt:campaign.lastResearchAt, kind};
+      publicConsultation = {campaignId:campaign.id, startedAt:campaign.lastResearchAt, kind, provider};
       try { return await fetcher(url); }
       finally { publicConsultation = undefined; }
     };
@@ -433,7 +433,7 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
       // Advance once per search, including failures; never repeat a single daily query forever.
       if(!fallbackQuery){campaign.researchQueryIndex=(campaign.researchQueryIndex||0)+1;campaign.researchQueriesToday=(campaign.researchQueriesToday||0)+1;}
       try{
-        const rss=await fetchPage(searchRequest(query,country,useAlternate), 'search');
+        const rss=await fetchPage(searchRequest(query,country,useAlternate), 'search', useAlternate ? 'DuckDuckGo' : 'Bing');
         if(/anomaly-modal|challenge-form|<title>[^<]*captcha/i.test(rss.text))throw new Error('El buscador requiere verificación humana. No se eludirá.');
         if(!useAlternate&&!/<rss|<feed/i.test(rss.text))throw new Error('El buscador no devolvió un listado público compatible.');
         const links=relevantSearchLinks(rss.text,app,country,useAlternate);const previous=queue.length;links.forEach(url=>enqueue({url}));const added=queue.length-previous;

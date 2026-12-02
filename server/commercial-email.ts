@@ -296,6 +296,9 @@ export function dailyCommercialDigest(day: string, sender: string) {
 let inboxReview: { startedAt?: string; completedAt?: string; failedAt?: string } = {};
 export const getInboxReview = () => inboxReview;
 
+let dispatchCheck: {at: string; outcome: 'job' | 'empty' | 'error'} | undefined;
+export const getCommercialEmailDispatch = () => dispatchCheck;
+
 export function registerCommercialEmailRoutes(app: Express) {
   app.post('/api/commercial-email/worker/:action', (req,res) => {
     if (!workerAuthorized(req.headers.authorization)) return res.status(401).json({ error:'Ejecutor no autorizado.' });
@@ -303,7 +306,17 @@ export function registerCommercialEmailRoutes(app: Express) {
       const data = req.body;
       switch(req.params.action) {
         case 'heartbeat': db.commercialEmailHeartbeat(data.workerId, data.send === true, data.read === true, data.sender); return res.json({success:true});
-        case 'claim': return res.json({job:claimCommercialEmail(data.workerId)});
+        case 'claim': {
+          const at = new Date().toISOString();
+          try {
+            const job = claimCommercialEmail(data.workerId);
+            dispatchCheck = {at, outcome:job ? 'job' : 'empty'};
+            return res.json({job});
+          } catch (error) {
+            dispatchCheck = {at, outcome:'error'};
+            throw error;
+          }
+        }
         case 'daily-report': {
           const status = worker(data.workerId);
           if (!status.send || !status.sender || !/^\\d{4}-\\d{2}-\\d{2}$/.test(data.day)) return res.status(409).json({error:'Correo o fecha no disponibles.'});

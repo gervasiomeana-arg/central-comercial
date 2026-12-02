@@ -1,6 +1,6 @@
 import { db } from './db.js';
 import { getPublicConsultation } from './prospect-research.js';
-import { getInboxReview, hasEligibleCommercialEmail } from './commercial-email.js';
+import { getCommercialEmailDispatch, getInboxReview, hasEligibleCommercialEmail } from './commercial-email.js';
 import { whatsappAppForDay, whatsappDailyLimit, whatsappStatus } from './commercial-whatsapp.js';
 import { campaignWhatsAppPaused } from '../src/whatsapp-policy.js';
 import { campaignAudienceAllowed } from './campaign-audience.js';
@@ -12,8 +12,14 @@ import { workLanes, type WorkActivity, type WorkEvent, type WorkLane } from '../
 import { diagnosticMode } from './execution-role.js';
 
 const localTime = new Intl.DateTimeFormat('es-AR', {timeStyle:'short', timeZone:'America/Argentina/Buenos_Aires'});
+const diagnosticTime = new Intl.DateTimeFormat('es-AR', {timeStyle:'medium', timeZone:'America/Argentina/Buenos_Aires', hourCycle:'h23'});
 const newest = (a: WorkEvent, b: WorkEvent) => Date.parse(b.at) - Date.parse(a.at);
 type WorkTask = Omit<WorkActivity['tasks'][number], 'last'>;
+
+function searchSourceStatus(blocked: boolean | undefined, retryAt: number, now: number) {
+  if (blocked) return 'bloqueado';
+  return retryAt > now ? 'en espera hasta ' + diagnosticTime.format(retryAt) : 'disponible';
+}
 
 export function liveWork(now: Date): WorkActivity {
   const events: WorkEvent[] = [];
@@ -143,12 +149,39 @@ export function liveWork(now: Date): WorkActivity {
       lastResearch ? 'Entre consultas. La última acción figura abajo.' : 'Todavía no se registraron consultas en esta PC.');
   }
 
+  const totalPages = raw.campaigns.reduce((total, campaign) => total +
+    (activeCampaigns.has(campaign.id) ? campaign.researchQueue?.length || 0 : 0), 0);
+  const sourceNow = now.getTime();
+  const researchDiagnostic = [
+    probe?.provider ? 'Consultando ' + probe.provider : undefined,
+    'Bing ' + searchSourceStatus(research.blocked, Math.max(research.searchRetryAt || 0, research.primaryRetryAt || 0), sourceNow),
+    'DuckDuckGo ' + searchSourceStatus(research.fallbackBlocked, research.fallbackRetryAt || 0, sourceNow),
+    totalPages + ' páginas en cola',
+  ].filter(Boolean).join(' · ');
+
+  let eligibleEmail: boolean | undefined;
+  try { eligibleEmail = hasEligibleCommercialEmail(now); }
+  catch { /* Report the selection error and preserve the other panel data. */ }
+  const dispatch = getCommercialEmailDispatch();
+  const dispatchResult = dispatch && {
+    job:'tomó un correo',
+    empty:'no recibió un correo elegible',
+    error:'Central rechazó o no pudo completar la consulta',
+  }[dispatch.outcome];
+  const emailDiagnostic = [
+    mail.send ? 'Envío conectado' : mail.online ? 'Envío sin conexión' : 'Ejecutor sin señal',
+    eligibleEmail === undefined ? 'Error al revisar la elegibilidad' :
+      eligibleEmail ? 'Hay correos elegibles' : 'Sin correos elegibles en este momento',
+    dispatch ? 'Última consulta ' + diagnosticTime.format(Date.parse(dispatch.at)) + ' · ' + dispatchResult : 'Sin consultas de envío registradas desde el inicio',
+  ].join(' · ');
+
   const hold = emailPromotionHold(raw.conversations.flatMap(thread => thread.messages), now.getTime());
   if (inFlight.email) set('email', 'working', 'Intento iniciado · ' + inFlight.email.detail, inFlight.email.at);
   else if (!goal.sendEmail) set('email', 'paused', 'Promociones por correo desactivadas.');
   else if (!mail.send) set('email', 'blocked', 'El ejecutor de correo no confirma conexión de envío.');
   else if (hold) set('email', 'waiting', 'Pausa temporal por rechazos de política del proveedor hasta las ' + localTime.format(hold) + '.');
-  else if (hasEligibleCommercialEmail(now)) set('email', 'waiting', 'Hay correo habilitado para el próximo turno del ejecutor.');
+  else if (eligibleEmail === undefined) set('email', 'blocked', 'Central no pudo revisar la cola de envío.');
+  else if (eligibleEmail) set('email', 'waiting', 'Hay correo habilitado para el próximo turno del ejecutor.');
   else if (queued.email) {
     const parts = [
       emailWaitReasons.verifyEmail ? `${emailWaitReasons.verifyEmail} por verificar sitio` : '',
@@ -186,6 +219,7 @@ export function liveWork(now: Date): WorkActivity {
       const reason = diagnosticMode() ? 'Modo diagnóstico.' : report.paused ? 'Automatizaciones pausadas.' :
         !goal.enabled ? 'Objetivo comercial desactivado.' : !report.remaining ? 'Objetivo comercial alcanzado.' : undefined;
       return {...(lane !== 'inbox' && task.phase !== 'working' && reason ? {...task, phase:'paused' as const, detail:reason} : task),
+        diagnostic:lane === 'research' ? researchDiagnostic : lane === 'email' ? emailDiagnostic : undefined,
         last:recent.find(item => item.lane === lane)};
     }),
     events:recent.slice(0,10),

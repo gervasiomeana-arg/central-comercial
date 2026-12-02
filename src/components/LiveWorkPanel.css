@@ -27,6 +27,8 @@
 .cc-live-status { display:flex; align-items:center; gap:5px; margin:5px 0 3px; font-size:10.5px; font-weight:700; color:var(--lane); }
 .cc-live-status span { height:5px; width:5px; flex-shrink:0; border-radius:50%; background:var(--lane); }
 .cc-live-detail,.cc-live-last { font-size:11px; line-height:1.38; margin:0; }
+.cc-live-diagnostic { margin:6px 0 0; padding-top:5px; border-top:1px solid #ffffff26; color:#dce8e2; font-size:11px; line-height:1.38; }
+.cc-live-diagnostic strong { display:block; color:#f1f7f4; margin-bottom:2px; }
 .cc-live-last { color:#b9cec4; margin-top:4px; }
 .cc-live-last time { color:#d2e5db; font-variant-numeric:tabular-nums; }
 .cc-live-history { margin-top:10px; border-top:1px solid #ffffff25; }

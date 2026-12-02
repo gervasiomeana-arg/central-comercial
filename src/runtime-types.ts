@@ -9,7 +9,7 @@ export interface WorkEvent {
   detail: string;
 }
 export interface WorkActivity {
-  tasks: Array<{ lane: WorkLane; phase: typeof workPhases[number]; detail: string; startedAt?: string; last?: WorkEvent }>;
+  tasks: Array<{ lane: WorkLane; phase: typeof workPhases[number]; detail: string; diagnostic?: string; startedAt?: string; last?: WorkEvent }>;
   events: WorkEvent[];
 }
 

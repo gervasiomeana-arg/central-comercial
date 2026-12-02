@@ -67,6 +67,7 @@ export function LiveWorkPanel({runtime}: {runtime?: LocalRuntimeState | null}) {
           <div className="cc-live-task-head"><Icon size={15} aria-hidden="true"/><h3>{label}</h3></div>
           <p className="cc-live-status"><span aria-hidden="true"/>{labels[phase]}{since ? ` · desde ${since}` : ''}</p>
           <p className="cc-live-detail">{stalled ? `Última tarea iniciada: ${task.detail}` : task.detail}</p>
+          {task.diagnostic && <p className="cc-live-diagnostic"><strong>{task.lane === 'email' ? 'Detalle del envío' : 'Detalle de la búsqueda'}</strong> {task.diagnostic}</p>}
           {task.last && <p className="cc-live-last"><time dateTime={task.last.at} title={stamp.format(Date.parse(task.last.at))}>{time.format(Date.parse(task.last.at))}</time> · {task.last.detail}</p>}
         </article>;
       })}
