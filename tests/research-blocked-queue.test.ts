@@ -33,7 +33,7 @@ test('a blocked search provider still allows queued prospect pages to be verifie
   }];
   raw.scheduler.automationsPaused = false;
   db.processSalesDirector();
-  raw.researchState = {month, day, requests: 1, visited: [], blocked: true, lastError: 'El buscador requiere verificación humana.'};
+  raw.researchState = {month, day, requests: 1, visited: [], blocked: true, fallbackBlocked: true, lastError: 'El buscador requiere verificación humana.'};
   const campaign = raw.campaigns.find(c => c.appId === 'app-open-voley')!;
   const page = 'https://club-simulado.test/contacto';
   campaign.researchQueue = [{url: page}];
@@ -69,6 +69,7 @@ test('a blocked search provider still allows queued prospect pages to be verifie
   const { PublicRateLimit } = await import('../server/public-web.js');
   delete raw.researchState.blocked;
   for (const entry of raw.campaigns) entry.researchQueue = [];
+  raw.researchState.fallbackBlocked = true;
   const before = Date.now();
   t.mock.timers.enable({apis: ['Date'], now: before});
   const limit = new PublicRateLimit('7200', before);
@@ -108,6 +109,7 @@ test('a blocked search provider still allows queued prospect pages to be verifie
   assert.match(requested[2], /^https:\/\/www\.bing\.com\/search/);
   assert.equal(campaign.researchQueue.length, 1);
 
+  delete raw.researchState.fallbackBlocked;
   for (const entry of raw.campaigns) {
     entry.researchQueue = [];
     entry.researchSearchFallbackQuery = 'consulta de prueba';

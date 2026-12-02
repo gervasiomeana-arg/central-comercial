@@ -346,6 +346,8 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
     for(const c of campaigns){
       if(c.lastResearchAt && c.lastResearchAt>(lastAppResearch.get(c.appId)||''))lastAppResearch.set(c.appId,c.lastResearchAt);
     }
+    const primaryAvailable = !state.blocked && (state.searchRetryAt || 0) <= Date.now() &&
+      (state.primaryRetryAt || 0) <= Date.now();
     const fallbackAvailable = !state.fallbackBlocked && (state.fallbackRetryAt || 0) <= Date.now();
     const readyForReview = new Set<string>();
     const eligible=campaigns.filter(c=>{
@@ -356,8 +358,7 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
         readyForReview.add(c.id);
         return true;
       }
-      if (state.blocked || (state.searchRetryAt || 0) > Date.now()) return false;
-      return Boolean(fallbackAvailable && c.researchSearchFallbackQuery) || (state.primaryRetryAt || 0) <= Date.now();
+      return primaryAvailable || fallbackAvailable;
     }).sort((a,b)=>(lastAppResearch.get(a.appId)||'').localeCompare(lastAppResearch.get(b.appId)||'')
       || (a.lastResearchAt||'').localeCompare(b.lastResearchAt||''));
     // Finish known leads promptly and keep a turn for fresh discovery.
@@ -368,12 +369,13 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
       : searchCampaign || queuedCampaign;
     if (campaign) consecutiveQueueReviews = readyForReview.has(campaign.id) ? consecutiveQueueReviews + 1 : 0;
     if(!campaign){
-      const detail = state.blocked
-        ? 'Buscador detenido. No quedan páginas oficiales listas para revisar en este ciclo.'
+      const searchBlocked = Boolean(state.blocked && state.fallbackBlocked);
+      const detail = searchBlocked
+        ? 'Las fuentes de búsqueda están bloqueadas. No quedan páginas oficiales listas para revisar en este ciclo.'
         : (state.searchRetryAt || 0) > Date.now()
           ? 'El buscador pidió una pausa temporal. Las páginas oficiales de la cola siguen disponibles.'
           : 'Sin consultas disponibles en este ciclo. Las páginas pendientes se conservan.';
-      const status = state.blocked ? 'error' : 'waiting';
+      const status = searchBlocked ? 'error' : 'waiting';
       if (state.status !== status || state.detail !== detail) {
         state.status = status;
         state.detail = detail;
@@ -412,11 +414,12 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
     };
     let index=queue.findIndex(item=>(item.retryAt||0)<=Date.now());
     if(index<0){
-      const fallback = fallbackAvailable ? campaign.researchSearchFallbackQuery : undefined;
+      const fallbackQuery = fallbackAvailable ? campaign.researchSearchFallbackQuery : undefined;
+      const useAlternate = fallbackAvailable && (Boolean(fallbackQuery) || !primaryAvailable);
       const searchIndex=campaign.researchQueryIndex||0;
       // Send only canonical catalog searches to Gemini. Custom or local AI queries may contain private data.
       const canonical = researchQueriesFor(app, country);
-      const ranked = fallback || !queries.every(query => canonical.includes(query)) ? queries
+      const ranked = useAlternate || !queries.every(query => canonical.includes(query)) ? queries
         : await researchQueryOrder(campaign, app, queries);
       if (db.getSchedulerState().automationsPaused) return;
       const base=ranked[searchIndex%ranked.length];
@@ -426,42 +429,42 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
       const regionIndex = normalize(country)==='mexico' ? searchIndex - queries.length : round - 1;
       const region=round>0&&regions.length?regions[regionIndex%regions.length]:'';
       const intent=round>regions.length+1?['contacto institucional','email comercial','sitio oficial','asociación regional'][Math.floor(round/Math.max(1,regions.length))%4]:'';
-      const query=fallback||[base,region,intent].filter(Boolean).join(' ');outcome.query=query;
+      const query=fallbackQuery||[base,region,intent].filter(Boolean).join(' ');outcome.query=query;
       // Advance once per search, including failures; never repeat a single daily query forever.
-      if(!fallback){campaign.researchQueryIndex=(campaign.researchQueryIndex||0)+1;campaign.researchQueriesToday=(campaign.researchQueriesToday||0)+1;}
+      if(!fallbackQuery){campaign.researchQueryIndex=(campaign.researchQueryIndex||0)+1;campaign.researchQueriesToday=(campaign.researchQueriesToday||0)+1;}
       try{
-        const rss=await fetchPage(searchRequest(query,country,Boolean(fallback)), 'search');
+        const rss=await fetchPage(searchRequest(query,country,useAlternate), 'search');
         if(/anomaly-modal|challenge-form|<title>[^<]*captcha/i.test(rss.text))throw new Error('El buscador requiere verificación humana. No se eludirá.');
-        if(!fallback&&!/<rss|<feed/i.test(rss.text))throw new Error('El buscador no devolvió un listado público compatible.');
-        const links=relevantSearchLinks(rss.text,app,country,Boolean(fallback));const previous=queue.length;links.forEach(url=>enqueue({url}));const added=queue.length-previous;
+        if(!useAlternate&&!/<rss|<feed/i.test(rss.text))throw new Error('El buscador no devolvió un listado público compatible.');
+        const links=relevantSearchLinks(rss.text,app,country,useAlternate);const previous=queue.length;links.forEach(url=>enqueue({url}));const added=queue.length-previous;
         // A search that returns only previously seen URLs is also exhausted.
-        if(!added && !fallback && !state.fallbackBlocked)campaign.researchSearchFallbackQuery=query;
+        if(!added && !useAlternate && !state.fallbackBlocked)campaign.researchSearchFallbackQuery=query;
         else delete campaign.researchSearchFallbackQuery;
-        db.addLog('info','contactos',`Consulta pública para ${app.name}: ${links.length} resultados, ${added} enlaces nuevos para revisar; ${links.length-added} repetidos.`,{campaignId:campaign.id,query,provider:fallback?'DuckDuckGo HTML':'Bing RSS'}, false);
-        state.lastSuccess=new Date().toISOString();delete state.lastError;delete state.searchRetryAt;
+        db.addLog('info','contactos',`Consulta pública para ${app.name}: ${links.length} resultados, ${added} enlaces nuevos para revisar; ${links.length-added} repetidos.`,{campaignId:campaign.id,query,provider:useAlternate?'DuckDuckGo HTML':'Bing RSS'}, false);
+        state.lastSuccess=new Date().toISOString();delete state.lastError;if (!useAlternate) delete state.searchRetryAt;
         reason(outcome,added?'Enlaces nuevos pendientes de verificación':links.length?'Resultados repetidos, sin enlaces nuevos':'Consulta sin páginas nuevas de organizaciones');
       }catch(error:any){
         state.lastError=String(error.message);
         if (error instanceof PublicRateLimit) {
-          if (fallback) state.fallbackRetryAt = error.retryAt;
+          if (useAlternate) state.fallbackRetryAt = error.retryAt;
           else state.searchRetryAt = error.retryAt;
           state.status = 'waiting';
           state.detail = error.message;
-          if (!fallback) campaign.researchQueryIndex = searchIndex;
+          if (!useAlternate) campaign.researchQueryIndex = searchIndex;
           db.addLog('warning', 'contactos', error.message, {campaignId:campaign.id, retryAt:error.retryAt});
           return;
         }
         if(/bloqueado|verificación humana/i.test(state.lastError)){
-          if (fallback) state.fallbackBlocked = true;
+          if (useAlternate) state.fallbackBlocked = true;
           else { state.blocked = true; state.blockedAt = Date.now(); }
         }
-        state.status=state.blocked?'error':remaining()<=0?'quota':'waiting';
-        state.detail=state.blocked?state.lastError:remaining()<=0?'Cupo diario alcanzado. La cola se conserva para mañana.':'Una fuente no respondió. Se conservan las páginas pendientes.';
-        if(!state.blocked && !state.fallbackBlocked && !fallback)campaign.researchSearchFallbackQuery=query;
-        if(fallback)delete campaign.researchSearchFallbackQuery;
+        state.status=state.blocked&&state.fallbackBlocked?'error':remaining()<=0?'quota':'waiting';
+        state.detail=state.blocked&&state.fallbackBlocked?state.lastError:remaining()<=0?'Cupo diario alcanzado. La cola se conserva para mañana.':'Una fuente no respondió. Se conservan las páginas pendientes.';
+        if(!state.blocked && !state.fallbackBlocked && !useAlternate)campaign.researchSearchFallbackQuery=query;
+        if(useAlternate)delete campaign.researchSearchFallbackQuery;
         // Back off the failed provider across campaigns. Existing candidate pages can still be reviewed.
-        const retryField=fallback?'fallbackRetryAt':'primaryRetryAt';
-        if(!state.blocked)state[retryField]=Date.now()+30*60*1000;
+        const retryField=useAlternate?'fallbackRetryAt':'primaryRetryAt';
+        if(!(useAlternate ? state.fallbackBlocked : state.blocked))state[retryField]=Date.now()+30*60*1000;
         db.addLog('warning','contactos','La consulta pública no pudo completarse.',{campaignId:campaign.id,query,reason:state.lastError});
         return;
       }
@@ -546,7 +549,8 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
           if(candidate.returnTo&&context.topicVerified&&context.countryVerified)enqueue({url:candidate.returnTo,context},true);
           }
         }
-        if(!state.blocked){state.status=outcome.created||outcome.reused?'ready':'waiting';state.detail=`${outcome.checked} página revisada; ${outcome.created} contactos nuevos. Pendientes: ${queue.length}.`;}
+        state.status=outcome.created||outcome.reused?'ready':'waiting';
+        state.detail=`${outcome.checked} página revisada; ${outcome.created} contactos nuevos. Pendientes: ${queue.length}.`;
       }catch(error:any){
         if(error instanceof ResearchQuota){state.status='quota';state.detail='Cupo alcanzado. La página pendiente no se descarta.';}
         else{
@@ -561,10 +565,10 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
     }
     if(index<0){state.status='waiting';state.detail=campaign.researchSearchFallbackQuery?'Los resultados RSS no verificaron actividad y país; se programó una consulta HTML pública alternativa.':'No hubo resultados pertinentes; se continuará con otra consulta dentro del cupo.';}
     if(!outcome.created&&!outcome.reused&&outcome.checked===0)reason(outcome,'Sin contactos nuevos: buscar otro segmento');
-    if(!state.blocked&&remaining()<=0){state.status='quota';state.detail='Cupo diario alcanzado. La cola se conserva para mañana.';}
-    if (state.blocked && outcome.checked) {
+    if(remaining()<=0){state.status='quota';state.detail='Cupo diario alcanzado. La cola se conserva para mañana.';}
+    if (state.blocked && state.fallbackBlocked && outcome.checked) {
       state.status = 'error';
-      state.detail = `Buscador detenido. Páginas oficiales revisadas de la cola: ${state.pagesReviewed || 0} hoy.`;
+      state.detail = `Fuentes de búsqueda bloqueadas. Páginas oficiales revisadas de la cola: ${state.pagesReviewed || 0} hoy.`;
     }
     campaign.researchLastOutcome=outcome;
     db.addLog('info','contactos',`Investigación ${app.name}: ${outcome.created} contactos nuevos, ${outcome.checked} páginas revisadas.`,{campaignId:campaign.id,...outcome,pendingPages:queue.length,requestsToday:state.requests});

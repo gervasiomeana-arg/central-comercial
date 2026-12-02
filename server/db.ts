@@ -1046,7 +1046,7 @@ class DatabaseManager {
         campaigns:campaigns.map(c=>({id:c.id,app:this.getApplicationById(c.appId)?.name,country:c.country,status:c.status,
           audience:c.researchSegment,strategyReady:campaignStrategyReady(c,this.getApplicationById(c.appId)),strategySource:c.intelligencePlanId?'OpenJarvis':c.catalogStrategy?'Catálogo verificado':'Pendiente',error:campaignStrategyReady(c,this.getApplicationById(c.appId))?undefined:c.intelligenceError,intelligenceNote:c.intelligenceError})),
         apps:report.apps.filter(a=>a.ready)},paused:this.data.scheduler.automationsPaused,worker,stages:[],blockers,
-        research:{status:research.status,detail:research.detail,blocked:research.blocked,requests:researchedToday?research.requests:0,
+        research:{status:research.status,detail:research.detail,blocked:Boolean(research.blocked && research.fallbackBlocked),requests:researchedToday?research.requests:0,
           pagesReviewed:researchedToday?research.pagesReviewed||0:0,prospectsCreated:researchedToday?research.prospectsCreated||0:0,limit:report.goal.dailyResearchLimit,lastError:this.data.researchState.lastError,nextAttemptAt:[...campaigns.map(c=>c.researchNextAttemptAt),this.data.researchState.primaryRetryAt,this.data.researchState.fallbackRetryAt,research.searchRetryAt].filter((n):n is number=>typeof n==='number'&&n>Date.now()).sort((a,b)=>a-b)[0]},lastCycleAt:this.data.scheduler.lastRunAt};
     }
     const campaign=this.getCampaignById(run.campaignId), app=this.getApplicationById(run.appId);

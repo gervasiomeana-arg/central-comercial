@@ -131,8 +131,10 @@ export function liveWork(now: Date): WorkActivity {
     set('research', 'working', (probe.kind === 'search' ? 'Consultando fuentes públicas' : 'Revisando una página oficial') +
       ` · ${probeApp.name}, ${probeCampaign.country}`, probe.startedAt);
   } else if (!goal.discoverContacts) set('research', 'paused', 'Búsqueda desactivada.');
-  else if (research.blocked) set('research', 'blocked', 'Buscador detenido. Las páginas oficiales en cola pueden seguir revisándose.');
+  else if (research.blocked && research.fallbackBlocked) set('research', 'blocked', 'Ambos buscadores requieren atención. La revisión de sitios oficiales en cola sigue disponible.');
   else if (research.status === 'quota') set('research', 'waiting', 'Se alcanzó el cupo de búsqueda.');
+  else if (research.blocked && !(research.fallbackRetryAt && research.fallbackRetryAt > now.getTime()))
+    set('research', 'waiting', 'El buscador principal está bloqueado. Sigue disponible el buscador alternativo.');
   else if (Number.isFinite(retry) && retry > now.getTime()) set('research', 'waiting', 'Hay consultas en espera. Próximo reintento desde las ' + localTime.format(retry) + '.');
   else {
     const lastResearch = recent.find(item => item.lane === 'research');
