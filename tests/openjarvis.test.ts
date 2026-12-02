@@ -9,7 +9,7 @@ import { generateStrategy, inspectJarvis, localJarvisURL } from '../openjarvis-w
 import express from 'express';
 import type { JarvisContext } from '../src/openjarvis-types.js';
 
-const context: JarvisContext = { app: { id: 'app-open-voley', name: 'Open Voley', description: 'Scouting de voleibol', audience: 'Clubes', website: 'https://openvoley.com', features: ['Scouting'] }, country: 'Argentina', goal: { month: '2026-11', targetClients: 5, remainingClients: 5, dailyEmailLimit: 10, dailyResearchLimit: 12 } };
+const context: JarvisContext = { app: { id: 'app-open-voley', name: 'Open Voley', description: 'Scouting de voleibol', audience: 'Clubes', website: 'https://openvoley.com', features: ['Scouting'] }, country: 'Argentina', goal: { month: '2026-11', targetClients: 5, remainingClients: 5, dailyResearchLimit: 12 } };
 const strategy = { segments: [{ name: 'Clubes de voleibol', reason: 'Preparación de partidos' }], searchQueries: ['clubes voleibol Argentina sitio oficial'], campaignAngle: 'Presentar scouting', nextSteps: ['Verificar fuentes institucionales'], ownerQuestions: [] };
 function fixture() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'central-jarvis-'));

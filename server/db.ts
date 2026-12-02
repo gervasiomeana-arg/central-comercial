@@ -249,6 +249,12 @@ class DatabaseManager {
 
   private migrateData(schema: DatabaseSchema): boolean {
     let changed = configureDecemberGoal(schema.monthlySalesGoals);
+    for (const goal of schema.monthlySalesGoals) {
+      if (goal.dailyEmailLimit !== 0) {
+        goal.dailyEmailLimit = 0;
+        changed = true;
+      }
+    }
 
     if (campaignWhatsAppPaused) {
       for (const goal of schema.monthlySalesGoals) {
@@ -855,7 +861,7 @@ class DatabaseManager {
   public saveMonthlyGoal(input: MonthlySalesGoal) {
     validateGoal(input);
     const previous = this.getMonthlyGoal(input.month);
-    const goal: MonthlySalesGoal = { directorEnabled: previous.directorEnabled, directorChannels: previous.directorChannels, month: input.month, targetClients: input.targetClients, enabled: input.enabled, discoverContacts: input.discoverContacts, sendEmail: input.sendEmail, answerEmail: input.answerEmail, countries: localOperationsEnabled() && previous.directorEnabled ? [...americanMarkets] : [...new Set(input.countries.map(c => c.trim()))], dailyEmailLimit: input.dailyEmailLimit, dailyResearchLimit: localOperationsEnabled() ? 0 : input.dailyResearchLimit, updatedAt: new Date().toISOString() };
+    const goal: MonthlySalesGoal = { directorEnabled: previous.directorEnabled, directorChannels: previous.directorChannels, month: input.month, targetClients: input.targetClients, enabled: input.enabled, discoverContacts: input.discoverContacts, sendEmail: input.sendEmail, answerEmail: input.answerEmail, countries: localOperationsEnabled() && previous.directorEnabled ? [...americanMarkets] : [...new Set(input.countries.map(c => c.trim()))], dailyEmailLimit: 0, dailyResearchLimit: localOperationsEnabled() ? 0 : input.dailyResearchLimit, updatedAt: new Date().toISOString() };
     const index = this.data.monthlySalesGoals.findIndex(g => g.month === goal.month);
     if (index < 0) this.data.monthlySalesGoals.push(goal); else this.data.monthlySalesGoals[index] = goal;
     this.addLog('info', 'campañas', `Objetivo ${goal.month}: ${goal.targetClients} clientes nuevos con primer pago confirmado.`, { enabled: goal.enabled });
@@ -863,9 +869,7 @@ class DatabaseManager {
       campaign.autoSendEmail = goal.sendEmail;
       const app = this.getApplicationById(campaign.appId);
       if (app&&!campaign.intelligencePlanId) { campaign.researchQueries = researchQueriesFor(app,campaign.country); campaign.researchQueryVersion=2; }
-      campaign.dailyLimit = (unlimitedDirectorOutreach(goal) && !campaign.chatManaged && campaign.mode === 'automatico') || !campaign.channels.includes('whatsapp')
-        ? 0
-        : Math.max(1, Math.floor(goal.dailyEmailLimit / Math.max(1, this.data.applications.filter(a => a.status === 'lista' && a.campaignsAllowed).length)));
+      if (!campaign.channels.includes('whatsapp')) campaign.dailyLimit = 0;
     }
     if((goal.dailyResearchLimit>previous.dailyResearchLimit || (goal.dailyResearchLimit===0 && previous.dailyResearchLimit>0))&&!this.data.researchState.blocked){for(const c of this.data.campaigns.filter(c=>c.goalMonth===goal.month))delete c.researchNextAttemptAt;}
     this.processSalesDirector(); this.save(); return this.getSalesGoalReport(goal.month);
@@ -949,6 +953,11 @@ class DatabaseManager {
           c.sendWindowStart = '00:00';
           c.sendWindowEnd = '23:59';
           c.updatedAt = new Date().toISOString();
+          changed = true;
+        }
+        if (channels.includes('whatsapp') && !unlimitedDirectorOutreach(report.goal) &&
+            !c.channels.includes('whatsapp') && c.dailyLimit === 0) {
+          c.dailyLimit = 10;
           changed = true;
         }
         if (!c.intelligenceEnabled || c.channels.join(',') !== channels.join(',') || c.autoSendEmail !== (report.goal.sendEmail && channels.includes('email')) || c.autoSendWhatsApp !== channels.includes('whatsapp')) {
@@ -1098,6 +1107,7 @@ class DatabaseManager {
 
   public saveCampaign(campaign: Campaign,whatsappConnected=false): { campaign: Campaign; error?: string } {
     applyCampaignChannelPause(campaign);
+    if (!campaign.channels.includes('whatsapp')) campaign.dailyLimit = 0;
     const app = this.getApplicationById(campaign.appId);
     if (!app) {
       return { campaign, error: 'La aplicación asociada a la campaña no existe.' };

@@ -35,7 +35,7 @@ test('tres arranques conservan descartes, bajas, límites, pagos e intentos sin 
    const fake=db.getContactById('example');assert.equal(fake.status,'descartado');assert.equal(fake.email,'tu@email.com');assert.equal(fake.notes,'Nota del propietario');assert.equal(fake.history.filter(h=>h.id==='email-quality-example').length,1);
    const draft=db.getConversationById('conv-example').messages[0];assert.equal(draft.reviewStatus,'rejected');assert.equal(draft.approvedRecipient,undefined);
    assert.equal(db.getContactById('unsubscribed').permission,'revocado');assert.equal(db.getContactById('discarded').status,'descartado');
-   assert.equal(db.getMonthlyGoal().targetClients,8);assert.equal(db.getMonthlyGoal().dailyEmailLimit,7);assert.equal(db.getResearchState().requests,11);
+   assert.equal(db.getMonthlyGoal().targetClients,8);assert.equal(db.getMonthlyGoal().dailyEmailLimit,0);assert.equal(db.getResearchState().requests,11);
    db.commercialEmailHeartbeat('simulated',true,true,'owner@fixture.test');
    const job=claimCommercialEmail('simulated',new Date(Date.now()+180000));assert.ok(job);assert.equal(job.recipient,'valid@institucion.test');
    completeCommercialEmail({...job,workerId:'simulated',outcome:'accepted',response:'250 SIMULATED ONLY'});

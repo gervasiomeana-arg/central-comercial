@@ -67,7 +67,8 @@ export function reconcileDatabases(local,remote,{activate=false,researchLimit=0}
  const month=parts.find(x=>x.type==='year').value+'-'+parts.find(x=>x.type==='month').value;
  const current=merged.monthlySalesGoals.find(g=>g.month===month);
  if(!current)throw new Error('Falta el objetivo del mes actual. No se habilitaron países nuevos.');
- if(!Array.isArray(current.countries)||!current.countries.length||!Number.isInteger(current.dailyEmailLimit))throw new Error('El objetivo local no tiene países o límites válidos.');
+ if(!Array.isArray(current.countries)||!current.countries.length)throw new Error('El objetivo local no tiene países válidos.');
+ current.dailyEmailLimit=0;
  current.dailyResearchLimit=researchLimit;
  if(!merged.researchState.blocked)for(const campaign of merged.campaigns.filter(c=>c.goalMonth===current.month))delete campaign.researchNextAttemptAt;
  if(activate){current.enabled=true;current.directorEnabled=true;current.directorChannels||=['email','whatsapp'];merged.scheduler.automationsPaused=false;}

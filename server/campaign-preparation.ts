@@ -64,7 +64,7 @@ export function promotionQueue(channel: PromotionChannel, contact: Contact, appI
   if (needsVerification) return 'email-review';
 }
 
-export type PromotionCapacity = Record<PromotionQueue, number>;
+export type PromotionCapacity = { whatsapp: number };
 
 function definitelyRejectedEmail(message: Message) {
   const error = message.serviceError || '';
@@ -126,8 +126,8 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
     if (usedRecipients.has(recipientKey)) { skip('Ya preparado en esta campaña'); return; }
     const queue = promotionQueue(channel, contact, app.id, deliveryHolds);
     if (!queue) { skip('Correo retenido por problemas de entrega'); return; }
-    if (capacity && capacity[queue] <= 0) { skip('Cola de promociones ocupada'); return; }
-    if (capacity) capacity[queue]--;
+    if (queue === 'whatsapp' && capacity && capacity.whatsapp <= 0) { skip('Cola de promociones ocupada'); return; }
+    if (queue === 'whatsapp' && capacity) capacity.whatsapp--;
     const values: Record<string, string> = { nombre: contact.contactPerson || contact.orgName, organizacion: contact.orgName, cargo: contact.role || '', pais: contact.country, aplicacion: app.name, web: app.website || '' };
     const id = `conv-${randomUUID()}`;
     const timestamp = now.toISOString();
@@ -218,12 +218,8 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
           if (usedRecipients.has(key)) { skip('Ya preparado en esta campaña'); continue; }
           const queue = promotionQueue(channel, contact, app.id, deliveryHolds);
           if (!queue) continue;
-          if (capacity && capacity[queue] <= 0) { skip('Cola de promociones ocupada'); continue; }
-          if (capacity) {
-            const previousQueue = promotionQueue(channel === 'email' ? 'whatsapp' : 'email', contact, app.id, deliveryHolds, message);
-            if (previousQueue) capacity[previousQueue]++;
-            capacity[queue]--;
-          }
+          if (queue === 'whatsapp' && capacity && capacity.whatsapp <= 0) { skip('Cola de promociones ocupada'); continue; }
+          if (capacity) capacity.whatsapp += channel === 'whatsapp' ? -1 : 1;
           usedRecipients.add(key);
           moves.push({ thread, message, channel });
           continue;

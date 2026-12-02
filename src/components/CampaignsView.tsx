@@ -68,7 +68,7 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
       timezone: 'America/Sao_Paulo',
       sendWindowStart: '09:00',
       sendWindowEnd: '18:00',
-      dailyLimit: 20,
+      dailyLimit: campaignWhatsAppPaused ? 0 : 10,
       startDate: new Date().toISOString().split('T')[0],
       endDate: new Date(Date.now() + 60 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
       maxFollowUps: 2,

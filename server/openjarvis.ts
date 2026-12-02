@@ -133,7 +133,7 @@ export function enqueueJarvisPlan(queue: JarvisQueue, appId: unknown, country: u
   return queue.enqueue({ queryRules:{country:country as string,activityTerms:prospectingTerms(app,country as string),examples:researchQueriesFor(app,country as string).slice(0,3),institutionalOnly:normalize(app.slug+' '+app.name).includes('neuro')}, app: { id: app.id, name: app.name, description: app.description,
     audience: app.targetAudience, website: app.website, features: app.verifiedFeatures }, country: country as string,
     goal: { month: report.goal.month, targetClients: report.goal.targetClients, remainingClients: report.remaining,
-      dailyEmailLimit: report.goal.dailyEmailLimit, dailyResearchLimit: report.goal.dailyResearchLimit } }, options);
+      dailyResearchLimit: report.goal.dailyResearchLimit } }, options);
 }
 export function registerJarvisWorkerRoutes(app: Express, queue: JarvisQueue) {
   app.post('/api/openjarvis/worker/:action', (req, res) => {

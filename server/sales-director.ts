@@ -31,7 +31,7 @@ export function unlimitedCampaignOutreach(campaign: Campaign) {
 }
 
 export function defaultGoal(month: string): MonthlySalesGoal {
-  return { month, targetClients: month === '2026-11' ? 5 : 0, enabled: month === '2026-11', discoverContacts: true, sendEmail: true, answerEmail: true, countries: ['Argentina'], dailyEmailLimit: 10, dailyResearchLimit: localOperationsEnabled() ? 0 : 40, updatedAt: new Date().toISOString() };
+  return { month, targetClients: month === '2026-11' ? 5 : 0, enabled: month === '2026-11', discoverContacts: true, sendEmail: true, answerEmail: true, countries: ['Argentina'], dailyEmailLimit: 0, dailyResearchLimit: localOperationsEnabled() ? 0 : 40, updatedAt: new Date().toISOString() };
 }
 export function configureDecemberGoal(goals: MonthlySalesGoal[]) {
   if (!localOperationsEnabled() || goals.some(goal => goal.month === '2026-12')) return false;
@@ -49,7 +49,6 @@ export function configureDecemberGoal(goals: MonthlySalesGoal[]) {
 export function validateGoal(input: MonthlySalesGoal) {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(input.month)) throw new Error('Mes no válido.');
   if (!Number.isInteger(input.targetClients) || input.targetClients < 0 || input.targetClients > 10000) throw new Error('La meta debe ser un entero entre 0 y 10.000 clientes.');
-  if (!Number.isInteger(input.dailyEmailLimit) || input.dailyEmailLimit < 1 || input.dailyEmailLimit > 50) throw new Error('Elegí un límite diario de 1 a 50 correos.');
   if (!Number.isInteger(input.dailyResearchLimit) || input.dailyResearchLimit < 0) throw new Error('Configuración de investigación inválida.');
   if (!Array.isArray(input.countries) || !input.countries.length || input.countries.length > americanMarkets.length || input.countries.some(c => typeof c !== 'string' || !c.trim() || c.length > 60)) throw new Error('Indicá hasta 35 países de búsqueda.');
   for (const field of ['enabled', 'discoverContacts', 'sendEmail', 'answerEmail'] as const) if (typeof input[field] !== 'boolean') throw new Error('Configuración de autonomía no válida.');
@@ -170,7 +169,7 @@ export function goalCampaigns(goal: MonthlySalesGoal, apps: Application[], exist
     const id = `goal-${goal.month}-${app.id}-${normalize(country).replace(/[^a-z0-9]+/g,'-')}`;
     if (existing.some(c => c.id === id)) continue;
     const end = new Date(`${goal.month}-01T12:00:00Z`); end.setUTCMonth(end.getUTCMonth() + 1); end.setUTCDate(0);
-    result.push({ id, appId: app.id, name: `${app.name} · Objetivo ${goal.month}`, goalMonth: goal.month, objective: `Contribuir al objetivo conjunto de ${goal.targetClients} clientes nuevos con primer pago confirmado.`, country, language: marketLanguage(country), segment: '', researchSegment: strategy.audience, researchQueryVersion: 2, researchQueries: researchQueriesFor(app,country), channels: ['email'], messageTemplate: promotionalTemplate(app, country), followUpTemplates: [], timezone: 'America/Argentina/Buenos_Aires', sendWindowStart: '00:00', sendWindowEnd: '23:59', dailyLimit: unlimitedDirectorOutreach(goal) ? 0 : Math.max(1, Math.floor(goal.dailyEmailLimit / Math.max(1, apps.filter(a => a.status === 'lista' && a.campaignsAllowed).length))), startDate: accountingDay(now), endDate: end.toISOString().slice(0, 10), maxFollowUps: 0, followUpIntervalDays: 4, stopCriteria: ['respuesta_recibida', 'solicitud_baja', 'objetivo_alcanzado'], mode: 'automatico', status: 'lista', autoPrepare: true, autoSendEmail: goal.sendEmail, allowPublicEmail: true, stats: { contactsCount: 0, messagesPending: 0, messagesSent: 0, messagesFailed: 0, messagesUnknown: 0, responsesReceived: 0 }, createdAt: now.toISOString(), updatedAt: now.toISOString() });
+    result.push({ id, appId: app.id, name: `${app.name} · Objetivo ${goal.month}`, goalMonth: goal.month, objective: `Contribuir al objetivo conjunto de ${goal.targetClients} clientes nuevos con primer pago confirmado.`, country, language: marketLanguage(country), segment: '', researchSegment: strategy.audience, researchQueryVersion: 2, researchQueries: researchQueriesFor(app,country), channels: ['email'], messageTemplate: promotionalTemplate(app, country), followUpTemplates: [], timezone: 'America/Argentina/Buenos_Aires', sendWindowStart: '00:00', sendWindowEnd: '23:59', dailyLimit: 0, startDate: accountingDay(now), endDate: end.toISOString().slice(0, 10), maxFollowUps: 0, followUpIntervalDays: 4, stopCriteria: ['respuesta_recibida', 'solicitud_baja', 'objetivo_alcanzado'], mode: 'automatico', status: 'lista', autoPrepare: true, autoSendEmail: goal.sendEmail, allowPublicEmail: true, stats: { contactsCount: 0, messagesPending: 0, messagesSent: 0, messagesFailed: 0, messagesUnknown: 0, responsesReceived: 0 }, createdAt: now.toISOString(), updatedAt: now.toISOString() });
   }
   return result;
 }
@@ -194,7 +193,7 @@ export function createFuneralShiftPilot(goal: MonthlySalesGoal, apps: Applicatio
     autoSendWhatsApp: true,
     autoSendEmail: goal.sendEmail,
     allowPublicEmail: true,
-    dailyLimit: unlimitedDirectorOutreach(goal) ? 0 : base.dailyLimit,
+    dailyLimit: unlimitedDirectorOutreach(goal) ? 0 : 10,
     researchDiscoveryVersion: 3,
     researchSegment: 'Funerarias mexicanas con varias sucursales o atención 24 horas',
     researchQueries: [...funeralShiftQueries],

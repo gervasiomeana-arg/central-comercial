@@ -15,7 +15,7 @@ const apps = commercialCatalog(), now = new Date('2026-11-12T15:00:00Z');
 test('November defaults to five clients; future months remain editable and inactive',()=>{
   assert.equal(defaultGoal('2026-11').targetClients,5);assert.equal(defaultGoal('2026-12').enabled,false);
   assert.throws(()=>validateGoal({...defaultGoal('2026-11'),targetClients:2.5}));
-  assert.throws(()=>validateGoal({...defaultGoal('2026-11'),dailyEmailLimit:1000}));
+  assert.doesNotThrow(()=>validateGoal({...defaultGoal('2026-11'),dailyEmailLimit:1000}));
 });
 test('goal counts unique first paying clients; renewals, pending, duplicates and development apps do not count',()=>{
   const payment=(id:string,clientId:string,date:string,changes:any={})=>({id,clientId,appId:apps[0].id,paymentDate:date,amount:20,status:'confirmado',reviewedAt:now.toISOString(),...changes} as PaymentRecord);
@@ -103,7 +103,7 @@ test('el iniciador retoma la cola con una base que ya consumió las 24 consultas
   assert.equal(db.getCampaignById(funeralOutsideMexico.id)?.status, 'pausada');
   assert.equal(db.campaignInActiveRun(funeralOutsideMexico.id), false);
   assert.equal(db.getMonthlyGoal().dailyResearchLimit, 0);
-  assert.equal(db.getMonthlyGoal().dailyEmailLimit, goal.dailyEmailLimit);
+  assert.equal(db.getMonthlyGoal().dailyEmailLimit, 0);
   assert.equal(db.getResearchState().status, 'pending');
   assert.equal(db.getResearchState().requests, 24);
   assert.equal(db.getCampaigns()[0].dailyLimit, campaign.dailyLimit);

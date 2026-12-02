@@ -1,11 +1,11 @@
-import { campaignEmailAddress, campaignEmailDeliveryHolds } from '../src/email-policy.js';
+import { campaignEmailDeliveryHolds } from '../src/email-policy.js';
 import { campaignWhatsAppPaused, whatsappCampaignEligible, whatsappPhone } from '../src/whatsapp-policy.js';
 import { campaignAudienceAllowed } from './campaign-audience.js';
 import { campaignStrategyReady, normalize } from './sales-director.js';
 import { maintainCampaignContacts, researchGoalProspects } from './prospect-research.js';
 import { db } from './db.js';
 import { whatsappDispatchApp } from './commercial-whatsapp.js';
-import { priorMonthlyPromotions, promotionQueue, type PromotionCapacity } from './campaign-preparation.js';
+import { priorMonthlyPromotions, type PromotionCapacity } from './campaign-preparation.js';
 import {intelligenceCycle} from './intelligence-cycle.js';
 import {cloudBatchesEnabled,diagnosticMode} from './execution-role.js';
 import { batchWindow, type CommercialBatch } from './batch-window.js';
@@ -71,12 +71,12 @@ class CommercialScheduler {
     const goal = db.getSalesGoalProgress();
     const marketsWithContacts = new Set(contacts.flatMap(contact => (contact.interestedAppIds || [])
       .map(appId => JSON.stringify([appId,normalize(contact.country).trim()]))));
-    // Ready email drafts have no cap. Review and WhatsApp have separate buffers.
+    // Only the WhatsApp queue has a preparation capacity.
     const active = new Map(campaigns.filter(c => db.campaignInActiveRun(c.id) &&
       !['pausada', 'finalizada'].includes(c.status)).map(c => [c.id, c]));
     const contactById = new Map(contacts.map(c => [c.id, c]));
     const capacities = new Map(db.getApplications().map(app => [
-      app.id, { email: Infinity, 'email-review': 8, whatsapp: 10 } satisfies PromotionCapacity,
+      app.id, { whatsapp: 10 } satisfies PromotionCapacity,
     ]));
     const conversations = db.getConversations();
     const deliveryHolds = campaignEmailDeliveryHolds(conversations, now.getTime());
@@ -103,20 +103,7 @@ class CommercialScheduler {
       for (const message of thread.messages) {
         if (message.direction !== 'outbound' || message.replyToProviderId || message.replacementMessageId ||
             message.reviewStatus === 'rejected' || message.attemptedAt || !['preparado','pendiente'].includes(message.status)) continue;
-        if (message.channel === 'email' && campaign.autoSendEmail && campaign.channels.includes('email')) {
-          if (contact.permission !== 'autorizado' &&
-              !(contact.permission === 'desconocido' && campaign.allowPublicEmail && contact.outreachBasis === 'public_business_contact')) continue;
-          if (contact.outreachBasis === 'public_business_contact' && message.campaignRecipient && thread.messages.some(other =>
-              other !== message && other.direction === 'outbound' && other.channel === 'email' &&
-              !other.replyToProviderId && other.replacementMessageId !== message.id &&
-              (other.attemptedAt || other.sentAt || other.serviceConfirmationId))) continue;
-          const queue = promotionQueue('email', contact, app.id, deliveryHolds, message);
-          if (queue === 'email-review') {
-            const reviewAddress = message.approvedRecipient || message.campaignRecipient || contact.email || '';
-            if (campaign.goalMonth && alreadyPromoted(app.id, contact.id, 'email', reviewAddress)) continue;
-            capacity['email-review']--;
-          }
-        } else if (message.channel === 'whatsapp' && !campaignWhatsAppPaused && campaign.autoSendWhatsApp &&
+        if (message.channel === 'whatsapp' && !campaignWhatsAppPaused && campaign.autoSendWhatsApp &&
             campaign.channels.includes('whatsapp') && whatsappCampaignEligible(contact, now)) {
           const recipient = whatsappPhone(contact.phone);
           if ((message.approvedRecipient && message.approvedRecipient !== recipient) ||

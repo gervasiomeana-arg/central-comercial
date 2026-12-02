@@ -15,6 +15,6 @@ try{
  const runtime=path.join(process.env.LOCALAPPDATA||path.join(os.homedir(),'.local','share'),'CentralComercial','runtime');
  const report=await reconcileRuntime(runtime,config,{activate:true});
  console.log(`Conciliación completada: ${report.after.contacts} contactos y ${report.after.conversations} conversaciones.`);
- console.log(`Investigación: ${report.requestsPreserved} solicitudes conservadas; sin cupo diario. Correo: ${report.emailLimit} por día. Países: ${report.countries.join(', ')}.`);
+ console.log(`Investigación: ${report.requestsPreserved} solicitudes conservadas; sin cupo diario. Correo sin cupo de Central. Países: ${report.countries.join(', ')}.`);
  console.log('Se conservaron ambas copias, la planificación local, los pagos y las sesiones. Iniciando operación autónoma.');
 }finally{for(const lock of locks)await new Promise(resolve=>lock.close(resolve));}

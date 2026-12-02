@@ -15,7 +15,7 @@ test('reconciliation adds missing records, retains local decisions and consumes 
  const local=fixture(),source=remote(),before=structuredClone(local),result=reconcileDatabases(local,source,{activate:true,researchLimit:24});
  assert.deepEqual(local,before);const m=result.merged;
  assert.equal(m.contacts.length,1);assert.equal(m.contacts[0].permission,'revocado');assert.equal(m.conversations[0].messages[0].status,'resultado_desconocido');assert.equal(m.tasks[0].status,'completada');assert.deepEqual(m.payments,local.payments);assert.equal(m.campaigns[0].intelligencePlanId,'local-plan');assert.equal(m.campaigns[0].researchQueue.length,2);assert.equal(m.campaigns[0].researchNextAttemptAt,undefined);
- assert.equal(m.researchState.requests,12);assert.equal(m.monthlySalesGoals[0].dailyResearchLimit,24);assert.equal(m.monthlySalesGoals[0].dailyEmailLimit,10);assert.deepEqual(m.monthlySalesGoals[0].countries,['Argentina']);assert.equal(m.scheduler.automationsPaused,false);assert.equal(m.monthlySalesGoals[0].directorEnabled,true);
+ assert.equal(m.researchState.requests,12);assert.equal(m.monthlySalesGoals[0].dailyResearchLimit,24);assert.equal(m.monthlySalesGoals[0].dailyEmailLimit,0);assert.deepEqual(m.monthlySalesGoals[0].countries,['Argentina']);assert.equal(m.scheduler.automationsPaused,false);assert.equal(m.monthlySalesGoals[0].directorEnabled,true);
 });
 test('financial conflict or duplicate contact identity prevents overwriting',()=>{
  const source=remote();source.payments[0].status='confirmado';assert.throws(()=>reconcileDatabases(fixture(),source),/financieras/);

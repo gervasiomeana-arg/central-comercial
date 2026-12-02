@@ -15,7 +15,7 @@ test('monthly director creates its own campaigns, persists limits, excludes deve
   db.saveMonthlyGoal(goal);
   db.startMonthlyDirector();
   let report=db.getAutonomousRunReport(true);
-  assert.equal(report.run,null);assert.equal(report.director?.target,5);assert.equal(report.director?.dailyLimit,7);
+  assert.equal(report.run,null);assert.equal(report.director?.target,5);assert.equal(report.director?.dailyLimit,0);
   assert.equal(report.director?.campaigns.length,ready.length);
   const campaigns=db.getCampaigns().filter(c=>db.campaignInActiveRun(c.id));
   assert.ok(campaigns.every(c=>c.intelligenceEnabled&&c.channels.includes('email')&&c.channels.includes('whatsapp')&&!c.maxContacts));

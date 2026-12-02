@@ -177,12 +177,12 @@ test('a pending draft held for delivery does not consume space for a sendable dr
   const conversations = [failure, waiting];
   const holds = campaignEmailDeliveryHolds(conversations, now.getTime());
   assert.equal(promotionQueue('email', held, app.id, holds, waiting.messages[0]), undefined);
-  const capacity = {email: 1, 'email-review': 0, whatsapp: 0};
+  const capacity = {whatsapp: 0};
   const sameDomain = contact('same-domain', {email: 'office@held.test'});
   const ready = contact('ready', {email: 'info@ready.test'});
   const result = prepareCampaign(campaign, app, [held, sameDomain, ready], conversations, now, capacity, false, holds);
   assert.deepEqual(result.drafts.map(draft => draft.contactId), [ready.id]);
-  assert.equal(capacity.email, 0);
+  assert.equal(capacity.whatsapp, 0);
   assert.equal(waiting.messages[0].status, 'preparado');
 });
 
