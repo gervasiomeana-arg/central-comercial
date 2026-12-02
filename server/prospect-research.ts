@@ -346,6 +346,7 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
     for(const c of campaigns){
       if(c.lastResearchAt && c.lastResearchAt>(lastAppResearch.get(c.appId)||''))lastAppResearch.set(c.appId,c.lastResearchAt);
     }
+    const fallbackAvailable = !state.fallbackBlocked && (state.fallbackRetryAt || 0) <= Date.now();
     const readyForReview = new Set<string>();
     const eligible=campaigns.filter(c=>{
       if(!campaignStrategyReady(c,db.getApplicationById(c.appId)))return false;
@@ -356,8 +357,7 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
         return true;
       }
       if (state.blocked || (state.searchRetryAt || 0) > Date.now()) return false;
-      const useFallback = !state.fallbackBlocked && c.researchSearchFallbackQuery;
-      return ((useFallback?state.fallbackRetryAt:state.primaryRetryAt)||0)<=Date.now();
+      return Boolean(fallbackAvailable && c.researchSearchFallbackQuery) || (state.primaryRetryAt || 0) <= Date.now();
     }).sort((a,b)=>(lastAppResearch.get(a.appId)||'').localeCompare(lastAppResearch.get(b.appId)||'')
       || (a.lastResearchAt||'').localeCompare(b.lastResearchAt||''));
     // Finish known leads promptly and keep a turn for fresh discovery.
@@ -412,7 +412,7 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
     };
     let index=queue.findIndex(item=>(item.retryAt||0)<=Date.now());
     if(index<0){
-      const fallback=state.fallbackBlocked ? undefined : campaign.researchSearchFallbackQuery;
+      const fallback = fallbackAvailable ? campaign.researchSearchFallbackQuery : undefined;
       const searchIndex=campaign.researchQueryIndex||0;
       // Send only canonical catalog searches to Gemini. Custom or local AI queries may contain private data.
       const canonical = researchQueriesFor(app, country);
@@ -443,7 +443,8 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
       }catch(error:any){
         state.lastError=String(error.message);
         if (error instanceof PublicRateLimit) {
-          state.searchRetryAt = error.retryAt;
+          if (fallback) state.fallbackRetryAt = error.retryAt;
+          else state.searchRetryAt = error.retryAt;
           state.status = 'waiting';
           state.detail = error.message;
           if (!fallback) campaign.researchQueryIndex = searchIndex;

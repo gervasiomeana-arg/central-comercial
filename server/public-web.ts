@@ -33,21 +33,35 @@ export class PublicRateLimit extends Error {
 
 const publicRateLimits = new Map<string, PublicRateLimit>();
 
-export async function fetchPublicText(value: string, redirects = 0): Promise<{ url: string; text: string }> {
+export async function fetchPublicText(value: string): Promise<{ url: string; text: string }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error('Tiempo de consulta agotado.')), 10_000);
+  try { return await fetchPublicPage(value, controller.signal, 0); }
+  finally { clearTimeout(timer); }
+}
+
+async function fetchPublicPage(value: string, signal: AbortSignal, redirects: number): Promise<{ url: string; text: string }> {
+  signal.throwIfAborted();
   const url = publicUrl(value);
   const previousLimit = publicRateLimits.get(url.hostname);
   if (previousLimit && previousLimit.retryAt > Date.now()) throw previousLimit;
   publicRateLimits.delete(url.hostname);
-  const addresses = await dns.lookup(url.hostname, { all: true, family: 4 });
+  const addresses = await new Promise<import('node:dns').LookupAddress[]>((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener('abort', abort, {once: true});
+    dns.lookup(url.hostname, {all: true, family: 4}).then(resolve, reject)
+      .finally(() => signal.removeEventListener('abort', abort));
+  });
+  signal.throwIfAborted();
   if (!addresses.length || addresses.some(a => !publicAddress(a.address))) throw new Error('Dirección de red no pública.');
   const address = addresses[0].address;
   return new Promise((resolve, reject) => {
-    const request = https.get(url, { headers: { 'User-Agent': 'CentralComercial/1.0 (public business contact research)', Accept: 'text/html,application/rss+xml,application/xml,text/xml' }, family: 4, lookup: (_host, _options, callback) => callback(null, address, 4), timeout: 8000 }, response => {
+    const request = https.get(url, { headers: { 'User-Agent': 'CentralComercial/1.0 (public business contact research)', Accept: 'text/html,application/rss+xml,application/xml,text/xml' }, family: 4, lookup: (_host, _options, callback) => callback(null, address, 4), signal, timeout: 8000 }, response => {
       const status = response.statusCode || 0;
       if ([301, 302, 303, 307, 308].includes(status)) {
-        response.resume(); clearTimeout(timer);
+        response.resume();
         if (redirects >= 3 || !response.headers.location) { reject(new Error('Demasiadas redirecciones.')); return; }
-        fetchPublicText(new URL(response.headers.location, url).href, redirects + 1).then(resolve, reject); return;
+        fetchPublicPage(new URL(response.headers.location, url).href, signal, redirects + 1).then(resolve, reject); return;
       }
       if (status === 429) {
         const limit = new PublicRateLimit(response.headers['retry-after']);
@@ -64,13 +78,11 @@ export async function fetchPublicText(value: string, redirects = 0): Promise<{ u
       if (!/text\/html|xml|rss|text\/plain/i.test(String(response.headers['content-type'] || ''))) { response.resume(); reject(new Error('La página no contiene texto público.')); return; }
       let size = 0; const chunks: Buffer[] = [];
       response.on('data', chunk => { size += chunk.length; if (size > 750000) request.destroy(new Error('Página demasiado grande.')); else chunks.push(chunk); });
-      response.on('end', () => { clearTimeout(timer); resolve({ url: url.href, text: Buffer.concat(chunks).toString('utf8') }); });
+      response.on('end', () => { resolve({ url: url.href, text: Buffer.concat(chunks).toString('utf8') }); });
       response.on('error', reject); response.on('aborted', () => reject(new Error('La página interrumpió la consulta.')));
     });
-    const timer = setTimeout(() => request.destroy(new Error('Tiempo de consulta agotado.')), 10000);
     request.on('timeout', () => request.destroy(new Error('Tiempo de consulta agotado.')));
-    request.on('error', error => { clearTimeout(timer); reject(error); });
-    request.on('close', () => clearTimeout(timer));
+    request.on('error', reject);
   });
 }
 const decode = (value: string) => value.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/&(?:amp|quot|apos|lt|gt|commat);|&#(?:x[0-9a-f]+|\d+);/gi, entity => {

@@ -32,9 +32,20 @@ test('commercial email lifecycle persists attempts, stops repeats, routes verifi
     assert.equal(claimCommercialEmail('test-worker',now),null,'Existing prepared drafts cannot be sent to form examples');
     assert.equal(hasEligibleCommercialEmail(now),false);
     db.saveContact({...originalContact,email:'info@club.test',emailPublications:[{url:'https://club.test/contacto',email:'info@club.test'},{url:'https://club.test/',email:'info@club.test'}]});
+    const goodThread = db.getConversations().find((thread:any) => thread.contactId === originalContact.id)!;
+    const badCampaign = {...campaign, id:'legacy-invalid-timezone', goalMonth:undefined, timezone:'Not/AZone'};
+    const legacyThread = {...goodThread, id:'legacy-thread', campaignId:badCampaign.id,
+      messages:goodThread.messages.map((message:any) => ({...message, id:'legacy-message'}))};
+    db.getRaw().campaigns.push(badCampaign);
+    db.getRaw().conversations.unshift(legacyThread);
+    assert.equal(hasEligibleCommercialEmail(now),true,'A historical invalid timezone must not block a later eligible campaign');
     assert.equal(hasEligibleCommercialEmail(now),true);
     assert.equal(hasEligibleCommercialEmail(now),true,'Eligibility checks never claim the draft');
     const job=claimCommercialEmail('test-worker',now);assert.ok(job, 'mail remains eligible outside the former window even without the local director');assert.equal(job.recipient,'info@club.test');
+    assert.equal(job.conversationId,goodThread.id);
+    assert.equal(legacyThread.messages[0].attemptedAt,undefined);
+    db.getRaw().conversations.shift();
+    db.getRaw().campaigns.pop();
     assert.equal(claimCommercialEmail('test-worker',now),null,'never leases same draft twice');
     assert.throws(()=>completeCommercialEmail({...job,workerId:'test-worker',lease:'wrong',outcome:'accepted',response:'250 OK'}));
     completeCommercialEmail({...job,workerId:'test-worker',outcome:'accepted',response:'250 OK',providerMessageId:job.providerMessageId});

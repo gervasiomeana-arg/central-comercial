@@ -153,12 +153,6 @@ class CommercialScheduler {
     if (this.localResearchRunning) return;
     this.localResearchRunning = true;
     try {
-      const maintenanceChanged = db.getSchedulerState().automationsPaused
-        ? false
-        : await maintainCampaignContacts().catch(error => {
-            db.addLog('error', 'contactos', 'Falló la revisión de contactos y rebotes.', {error: String(error)});
-            return false;
-          });
       const deadline = Date.now() + 12_000;
       let createdOrReused = 0;
       for (let stepIndex = 0; stepIndex < 6; stepIndex++) {
@@ -173,7 +167,7 @@ class CommercialScheduler {
         if (createdOrReused >= 2) break;
         if (step.checked === 0 && step.created === 0 && step.reused === 0) break;
       }
-      if ((createdOrReused > 0 || maintenanceChanged) &&
+      if (createdOrReused > 0 &&
           !db.getSchedulerState().automationsPaused && !this.isProcessing) {
         this.prepareEligibleCampaigns();
       }
@@ -238,7 +232,12 @@ class CommercialScheduler {
       this.prepareEligibleCampaigns(phase);
 
       if (!phase || phase === 'buscar') {
-        if (!phase) void this.runLocalResearchCycle();
+        if (!phase) {
+          void this.runLocalResearchCycle();
+          void maintainCampaignContacts().catch(error => {
+            db.addLog('error', 'contactos', 'Falló la revisión de contactos y rebotes.', {error: String(error)});
+          });
+        }
         await intelligenceCycle();
         if (phase) {
           let changed = false;

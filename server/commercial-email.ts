@@ -113,7 +113,12 @@ function selectCommercialEmail(status: ReturnType<typeof db.getCommercialEmailSt
         if (!goal.sendEmail || !report.remaining || campaign&&!campaignStrategyReady(campaign,app) || (campaign && !db.campaignInActiveRun(campaign.id)) || (campaign?.goalMonth && (campaign.goalMonth !== goal.month || !goal.countries.includes(campaign.country))) || !campaign?.autoSendEmail || !campaign.channels.includes('email') || !['lista','activa','bloqueada_por_configuracion'].includes(campaign.status) || conv.messages.some(m => m.direction === 'inbound')) continue;
         if (contact.permission !== 'autorizado' && !(contact.permission === 'desconocido' && campaign.allowPublicEmail && contact.outreachBasis === 'public_business_contact')) continue;
         if (campaign.mode !== 'automatico' && msg.reviewStatus !== 'approved') continue;
-        const day = new Intl.DateTimeFormat('en-CA', { timeZone: campaign.timezone }).format(now);
+        let day: string;
+        try { day = new Intl.DateTimeFormat('en-CA', { timeZone: campaign.timezone }).format(now); }
+        catch (error) {
+          if (!(error instanceof RangeError)) throw error;
+          continue;
+        }
         if (day < campaign.startDate || day > campaign.endDate) continue;
       }
       if (!replying && conv.requiresHumanIntervention && db.getTasks().some(t => t.relatedId === conv.id && t.status === 'pendiente')) continue;

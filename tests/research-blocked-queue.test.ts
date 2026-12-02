@@ -124,6 +124,23 @@ test('a blocked search provider still allows queued prospect pages to be verifie
   });
   assert.equal(raw.researchState.fallbackBlocked, true);
 
+  delete raw.researchState.fallbackBlocked;
+  delete raw.researchState.fallbackRetryAt;
+  for (const entry of raw.campaigns) entry.researchSearchFallbackQuery = 'consulta de prueba';
+  await researchGoalProspects(async url => {
+    assert.match(url, /^https:\/\/html\.duckduckgo\.com\//);
+    throw new PublicRateLimit('7200', Date.now());
+  });
+  assert.ok(raw.researchState.fallbackRetryAt! > Date.now());
+  assert.equal(raw.researchState.searchRetryAt, undefined);
+  const searchesAfterFallback429: string[] = [];
+  await researchGoalProspects(async url => {
+    searchesAfterFallback429.push(url);
+    return {url, text: '<rss><channel></channel></rss>'};
+  });
+  assert.equal(searchesAfterFallback429.length, 1, JSON.stringify(raw.researchState));
+  assert.match(searchesAfterFallback429[0], /^https:\/\/www\.bing\.com\/search/);
+
   for (const entry of raw.campaigns) {
     entry.researchQueue = [];
     delete entry.researchSearchFallbackQuery;

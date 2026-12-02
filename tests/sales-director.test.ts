@@ -2,12 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
+import dns from 'node:dns/promises';
 import path from 'node:path';
 import { americanMarkets, mexicoRegions } from '../server/campaign-markets.js';
 import { accountingDay } from '../src/ledger.js';
 import { createFuneralShiftPilot, defaultGoal, goalProgress, goalCampaigns, validateGoal } from '../server/sales-director.js';
 import { commercialCatalog } from '../server/commercial-catalog.js';
-import { extractContact, searchLinks, publicAddress, publicUrl, contactLinks } from '../server/public-web.js';
+import { extractContact, fetchPublicText, searchLinks, publicAddress, publicUrl, contactLinks } from '../server/public-web.js';
 import type { Client, Contact, PaymentRecord } from '../src/types.js';
 const apps = commercialCatalog(), now = new Date('2026-11-12T15:00:00Z');
 
@@ -50,6 +51,14 @@ test('public fetch rejects local networks, credentials and insecure URLs',()=>{
   for(const address of ['127.0.0.1','10.0.0.1','169.254.169.254','172.16.0.2','192.168.1.2','100.64.0.1','::1'])assert.equal(publicAddress(address),false);
   assert.equal(publicAddress('8.8.8.8'),true);
   for(const url of ['http://club.org','https://localhost/','https://127.0.0.1/','https://name:pass@club.org/','https://club.org:8080/'])assert.throws(()=>publicUrl(url));
+});
+test('public page lookup releases the research cycle even if DNS never responds', async t => {
+  t.mock.method(dns, 'lookup', () => new Promise(() => {}));
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const request = fetchPublicText('https://club-simulado.test/');
+  const rejected = assert.rejects(request, /Tiempo de consulta agotado/);
+  t.mock.timers.tick(10_000);
+  await rejected;
 });
 test('research records only published contacts with relevant audience and country evidence',()=>{
   const html='<title>Club del Sur</title><h1>Club de voleibol Argentina</h1><a href="mailto:info@clubdelsur.org">Email</a><a href="https://wa.me/5492215550101">WhatsApp</a><script>fake@private.org</script>';
