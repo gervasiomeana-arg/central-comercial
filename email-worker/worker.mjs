@@ -18,7 +18,9 @@ const stateFile=path.join(stateDir,'email-state.json');
 const state=fs.existsSync(stateFile)?JSON.parse(fs.readFileSync(stateFile,'utf8')):{workerId:randomUUID(),outcomes:{},uid:0,validity:''};
 initializeJournal(state);
 const save=()=>{const temporary=stateFile + '.tmp';const fd=fs.openSync(temporary,'w',0o600);try{fs.writeFileSync(fd,JSON.stringify(state));fs.fsyncSync(fd);}finally{fs.closeSync(fd);}fs.renameSync(temporary,stateFile);};save();
-const api=async(action,data={},timeoutMs=15000)=>{const response=await fetch(new URL(`/api/commercial-email/worker/${action}`,base),{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:`Bearer ${env.CHANNEL_TEST_WORKER_KEY}`},body:JSON.stringify({workerId:state.workerId,...data}),signal:AbortSignal.timeout(timeoutMs)});if(!response.ok){const error=new Error(`Central Comercial rechazó ${action}: ${response.status}`);error.status=response.status;throw error;}return response.json();};
+const localWorker = ['localhost', '127.0.0.1'].includes(base.hostname);
+const api=async(action,data={},timeoutMs=15000,scope='commercial-email')=>{const response=await fetch(new URL(`/api/${scope}/worker/${action}`,base),{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:`Bearer ${env.CHANNEL_TEST_WORKER_KEY}`},body:JSON.stringify({workerId:state.workerId,...data}),signal:AbortSignal.timeout(timeoutMs)});if(!response.ok){const error=new Error(`Central Comercial rechazó ${action}: ${response.status}`);error.status=response.status;throw error;}return response.json();};
+const testApi = (action, data = {}) => api(action, {channel:'email', ...data}, 3000, 'channel-tests');
 const smtp=nodemailer.createTransport({host:env.SMTP_HOST||'smtp.gmail.com',port:Number(env.SMTP_PORT||465),secure:env.SMTP_SECURE!=='false',requireTLS:true,auth:{user:env.SMTP_USER||env.EMAIL_ADDRESS,pass:env.SMTP_PASSWORD},connectionTimeout:15000,socketTimeout:30000,logger:false,debug:false,disableFileAccess:true,disableUrlAccess:true});
 let smtpResumeAt = 0;
 let imap, smtpReady=false, smtpAuthBlocked=false, imapAuthBlocked=false, stopping=false;
@@ -70,9 +72,50 @@ function heartbeat(){
  lastHeartbeat=lastHeartbeat.then(publish,publish);
  return lastHeartbeat;
 }
-async function flush(){for(const [key,result] of Object.entries(state.outcomes)){try{await api('complete',result);}catch(error){if(error.status!==409)throw error;console.error('Resultado conservado localmente; el servidor exige revisar una asignación anterior. No se repite el envío.');}delete state.outcomes[key];save();}}
+async function flush(){
+ for(const [key,result] of Object.entries(state.outcomes)){
+  try{
+   if (result.testId) {
+    await testApi('complete', {id:result.testId, lease:result.lease, result:{
+     state:result.outcome === 'accepted' ? 'aceptado_servicio' : result.outcome === 'rejected' ? 'fallido' : 'resultado_desconocido',
+     providerId:result.outcome === 'accepted' ? result.providerMessageId : undefined, evidence:result.response,
+    }});
+   } else await api('complete',result);
+  }catch(error){
+   if(error.status!==409){
+    if (result.testId) continue;
+    throw error;
+   }
+   console.error('Resultado conservado localmente; el servidor exige revisar una asignación anterior. No se repite el envío.');
+  }
+  delete state.outcomes[key];save();
+ }
+}
 async function send(){
   const {job}=await api('claim');if(!job)return false;
+  await deliver(job);
+  return true;
+}
+async function runOwnerEmailTest(){
+ if (!localWorker) return;
+ try{
+  await testApi('heartbeat', {email:smtpReady});
+  if (!smtpReady || stopping || Date.now() < smtpResumeAt) return;
+  const {job} = await testApi('claim');
+  if (!job) return;
+  const sender = smtpRecipient(env.EMAIL_ADDRESS);
+  if (job.channel !== 'email' || !sender || job.recipient.toLowerCase() !== sender.toLowerCase()) {
+   await testApi('complete', {id:job.id,lease:job.lease,result:{state:'fallido',evidence:'La prueba debe dirigirse a la misma cuenta configurada para enviar.'}});
+   return;
+  }
+  const messageId = `test-${job.id}`;
+  await deliver({testId:job.id,messageId,lease:job.lease,recipient:job.recipient,subject:job.subject,content:job.text,
+   providerMessageId:`<${messageId}@${sender.split('@')[1]}>`});
+ }catch{
+  console.error('No se pudo procesar la prueba local de correo.');
+ }
+}
+async function deliver(job){
   // Persist before SMTP. A crash here becomes an unknown result, never an automatic resend.
   const {shouldSend,result}=reserveMessage(state,job);save();if(!shouldSend){await flush();return true;}
   const recipient = smtpRecipient(job.recipient);
@@ -230,10 +273,12 @@ async function readMessages(range, threads, onlyBounces = false) {
 }
 async function drainEmailQueue() {
   let refreshedAt = Date.now();
+  await runOwnerEmailTest();
   while (!stopping && smtpReady && Date.now() >= smtpResumeAt && await send()) {
    await new Promise(resolve=>setTimeout(resolve,1500));
    if (Date.now() - refreshedAt > 20000) {
     await heartbeat();
+    await runOwnerEmailTest();
     refreshedAt = Date.now();
    }
   }
@@ -253,7 +298,7 @@ async function sendCycle(){
   const connected=await connectSmtp();
   await heartbeat();
   await flush();
-  if(!connected){recordSendBlock();return;}
+  if(!connected){await runOwnerEmailTest();recordSendBlock();return;}
   await drainEmailQueue();
   if(!smtpReady)await heartbeat();
   if (!smtpReady || Date.now() < smtpResumeAt) {
