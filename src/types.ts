@@ -147,7 +147,7 @@ export interface ResearchCandidate { url: string; context?: ResearchEvidence; re
 export interface ResearchOutcome { at: string; query: string; created: number; reused: number; checked: number; reasons: Record<string,number>; }
 export interface ResearchState {
   month: string; day: string; requests: number; visited: string[];
-  blocked?: boolean; lastError?: string; lastSuccess?: string;
+  blocked?: boolean; blockedAt?: number; lastError?: string; lastSuccess?: string;
   fallbackBlocked?: boolean;
   primaryRetryAt?: number; fallbackRetryAt?: number; searchRetryAt?: number;
   pagesReviewed?: number; prospectsCreated?: number;

@@ -367,7 +367,7 @@ async function startIntelligence() {
   }
 }
 void startIntelligence();
-async function backup(){if(backingUp||stopping)return;backingUp=true;try{backupAt=await saveCheckpoint(config,runtimeDir);issues.delete('backup_failed');}catch{issues.add('backup_failed');console.log('Copia local pendiente de actualizar. Se conserva la última copia válida.');}finally{backingUp=false;}}
+async function backup(){if(backingUp||stopping)return;backingUp=true;try{backupAt=await saveCheckpoint(config,runtimeDir);issues.delete('backup_failed');}catch(error){issues.add('backup_failed');console.log('Copia local pendiente de actualizar. Se conserva la última copia válida.'+(error?.message?` (${error.message})`:''));}finally{backingUp=false;}}
 await backup();backupTimer=setInterval(()=>void backup(),60000);
 const compressRecords = promisify(gzip);
 let sharingRecords = false;

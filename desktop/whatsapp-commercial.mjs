@@ -61,7 +61,7 @@ export async function sendToChatWithAck(client,recipient,content,onChat,timeoutM
  let id,resolveAck;const observed=new Map();const confirmation=new Promise(resolve=>{resolveAck=resolve;});
  const listener=(message,ack)=>{const key=message?.id?._serialized;if(!key)return;observed.set(key,ack);if(key===id&&(ack>=1||ack===-1))resolveAck(ack);};client.on('message_ack',listener);
  let timer;
- try{const sent=await client.sendMessage(recipient,content);const chatId=typeof sent?.to==='string'&&/^[\w.-]+@(?:c\.us|lid)$/.test(sent.to)?sent.to:recipient;await onChat(chatId);id=sent?.id?._serialized;let ack=observed.get(id)??sent?.ack;if(!(ack>=1||ack===-1))ack=await Promise.race([confirmation,new Promise(resolve=>{timer=setTimeout(()=>resolve(0),timeoutMs);})]);return {outcome:ack>=1?'accepted':ack===-1?'rejected':'unknown',ack,providerId:id,chatId};}
+ try{const sent=await client.sendMessage(recipient,content,{sendSeen:false});const chatId=typeof sent?.to==='string'&&/^[\w.-]+@(?:c\.us|lid)$/.test(sent.to)?sent.to:recipient;await onChat(chatId);id=sent?.id?._serialized;let ack=observed.get(id)??sent?.ack;if(!(ack>=1||ack===-1))ack=await Promise.race([confirmation,new Promise(resolve=>{timer=setTimeout(()=>resolve(0),timeoutMs);})]);return {outcome:ack>=1?'accepted':ack===-1?'rejected':'unknown',ack,providerId:id,chatId};}
  finally{clearTimeout(timer);client.removeListener('message_ack',listener);}
 }
 export function commercialWhatsAppRunner({client,stateDir,call}){
@@ -89,7 +89,7 @@ export function commercialWhatsAppRunner({client,stateDir,call}){
   if(known){state.outcomes[job.messageId]={...job,...(known.fingerprint===fingerprint?known.result:{outcome:'unknown'})};save();await flush();return;}
   state.done[job.messageId]={fingerprint,result:{outcome:'unknown'}};state.outcomes[job.messageId]={...job,outcome:'unknown'};save();
   let result;
-  try{result=await sendWithAck(client,job,async chatId=>{state.routes[chatId]=true;state.outcomes[job.messageId].chatId=chatId;state.done[job.messageId].result.chatId=chatId;save();});}catch{result={...state.done[job.messageId].result,outcome:'unknown'};}
+  try{result=await sendWithAck(client,job,async chatId=>{state.routes[chatId]=true;state.outcomes[job.messageId].chatId=chatId;state.done[job.messageId].result.chatId=chatId;save();});}catch(error){console.error('[whatsapp] Error en envío comercial: '+(error?.message||error?.name||'error desconocido'));result={...state.done[job.messageId].result,outcome:'unknown'};}
   state.done[job.messageId]={fingerprint,result};state.outcomes[job.messageId]={...job,...result};save();await flush();
  }
  return {tick,close:()=>client.removeListener('message',inbound)};

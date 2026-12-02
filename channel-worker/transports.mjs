@@ -26,7 +26,7 @@ export async function sendWhatsAppTest(client, job, timeoutMs = 60000) {
   client.on('message_ack', listener);
   let timer;
   try {
-    const message = await client.sendMessage(chat._serialized, job.text);
+    const message = await client.sendMessage(chat._serialized, job.text, { sendSeen: false });
     messageId = message?.id?._serialized;
     if (!messageId) return { state: 'resultado_desconocido', evidence: 'WhatsApp no devolvió referencia del mensaje.' };
     const initialAck = observed.get(messageId) ?? message.ack;

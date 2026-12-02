@@ -123,4 +123,36 @@ test('a blocked search provider still allows queued prospect pages to be verifie
     return {url, text: '<rss><channel></channel></rss>'};
   });
   assert.equal(raw.researchState.fallbackBlocked, true);
+
+  for (const entry of raw.campaigns) {
+    entry.researchQueue = [];
+    delete entry.researchSearchFallbackQuery;
+  }
+  raw.researchState.blocked = true;
+  raw.researchState.blockedAt = Date.now() - 6 * 3600000 - 1000;
+  raw.researchState.lastError = 'Acceso bloqueado por el sitio (403). No se intentará evadirlo.';
+  let recoveredSearches = 0;
+  await researchGoalProspects(async url => {
+    assert.match(url, /^https:\/\/www\.bing\.com\/search/);
+    recoveredSearches++;
+    return {url, text: '<rss><channel></channel></rss>'};
+  });
+  assert.equal(recoveredSearches, 1);
+  assert.equal(raw.researchState.blocked, undefined);
+  assert.equal(raw.researchState.blockedAt, undefined);
+  assert.equal(raw.researchState.fallbackBlocked, undefined);
+
+  for (const entry of raw.campaigns) delete entry.researchSearchFallbackQuery;
+  raw.researchState.blocked = true;
+  raw.researchState.blockedAt = Date.now();
+  raw.researchState.day = '2020-01-01';
+  raw.researchState.lastError = 'El buscador requiere verificación humana. No se eludirá.';
+  await researchGoalProspects(async url => {
+    assert.match(url, /^https:\/\/www\.bing\.com\/search/);
+    recoveredSearches++;
+    return {url, text: '<rss><channel></channel></rss>'};
+  });
+  assert.equal(recoveredSearches, 2);
+  assert.equal(raw.researchState.blocked, undefined);
+  assert.equal(raw.researchState.day, day);
 });

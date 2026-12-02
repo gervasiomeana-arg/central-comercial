@@ -74,7 +74,15 @@ class PersistentSession extends LocalAuth {
 class SessionClient extends Client {
  async inject(){
   useWhatsAppSessionPolling(this.pupPage);
-  return super.inject();
+  const injected=await super.inject();
+  await this.pupPage?.evaluate(()=>{
+   const original=window.WWebJS?.sendSeen;
+   if(typeof original!=='function'||original.__centralSafe)return;
+   const wrapped=async function(...args){try{return await original.apply(this,args);}catch(error){if(/markedUnread/i.test(String(error?.message||error)))return false;throw error;}};
+   wrapped.__centralSafe=true;
+   window.WWebJS.sendSeen=wrapped;
+  }).catch(()=>{});
+  return injected;
  }
 }
 const client=new SessionClient({

@@ -301,19 +301,32 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
     const report=db.getSalesGoalProgress(), goal=report.goal, state=db.getResearchState(), day=accountingDay();
     if (!goal.enabled || report.paused) return;
     if (!report.remaining || !goal.discoverContacts) return;
-    if(state.month!==goal.month)Object.assign(state,{month:goal.month,day,requests:0,pagesReviewed:0,prospectsCreated:0,visited:[],status:'pending',detail:undefined,lastError:state.blocked?state.lastError:undefined});
+    const newPeriod = state.month !== goal.month || state.day !== day;
+    if(state.month!==goal.month)Object.assign(state,{month:goal.month,day,requests:0,pagesReviewed:0,prospectsCreated:0,visited:[],status:'pending',detail:undefined});
     if(state.day!==day)Object.assign(state,{day,requests:0,pagesReviewed:0,prospectsCreated:0,status:'pending',detail:undefined});
+    if(newPeriod){
+      if(state.blocked)delete state.lastError;
+      delete state.blocked;delete state.fallbackBlocked;delete state.blockedAt;
+      delete state.searchRetryAt;delete state.primaryRetryAt;delete state.fallbackRetryAt;
+    }
+    if(state.blocked){
+      if(!state.blockedAt)state.blockedAt=Date.now();
+      else if(Date.now()-state.blockedAt>=6*3600_000){
+        delete state.blocked;delete state.fallbackBlocked;delete state.blockedAt;delete state.lastError;
+      }
+    }
     // A spent quota is a scheduling condition, never a network failure.
     if(state.lastError==='Cupo diario de investigación alcanzado.')delete state.lastError;
     if (state.blocked && state.lastError === 'Acceso bloqueado por el sitio (429). No se intentará evadirlo.') {
       const limit = new PublicRateLimit();
       delete state.blocked;
+      delete state.blockedAt;
       state.lastError = limit.message;
       state.searchRetryAt = limit.retryAt;
       db.save();
     }
     if(state.blocked&&state.lastError==='El buscador no devolvió un listado público compatible. Requiere revisión.'){
-      delete state.blocked;delete state.lastError;
+      delete state.blocked;delete state.blockedAt;delete state.lastError;
     }
     
     const campaigns = db.getCampaigns().filter(c => {
@@ -439,7 +452,7 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
         }
         if(/bloqueado|verificación humana/i.test(state.lastError)){
           if (fallback) state.fallbackBlocked = true;
-          else state.blocked = true;
+          else { state.blocked = true; state.blockedAt = Date.now(); }
         }
         state.status=state.blocked?'error':remaining()<=0?'quota':'waiting';
         state.detail=state.blocked?state.lastError:remaining()<=0?'Cupo diario alcanzado. La cola se conserva para mañana.':'Una fuente no respondió. Se conservan las páginas pendientes.';
