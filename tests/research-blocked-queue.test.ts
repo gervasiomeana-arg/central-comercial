@@ -107,4 +107,20 @@ test('a blocked search provider still allows queued prospect pages to be verifie
   assert.deepEqual(requested.slice(0, 2), ['https://uno.test/', 'https://dos.test/']);
   assert.match(requested[2], /^https:\/\/www\.bing\.com\/search/);
   assert.equal(campaign.researchQueue.length, 1);
+
+  for (const entry of raw.campaigns) {
+    entry.researchQueue = [];
+    entry.researchSearchFallbackQuery = 'consulta de prueba';
+  }
+  await researchGoalProspects(async url => {
+    assert.match(url, /^https:\/\/html\.duckduckgo\.com\//);
+    return {url, text: '<form id="challenge-form"></form>'};
+  });
+  assert.equal(raw.researchState.blocked, undefined);
+  assert.equal(raw.researchState.fallbackBlocked, true);
+  await researchGoalProspects(async url => {
+    assert.match(url, /^https:\/\/www\.bing\.com\/search/);
+    return {url, text: '<rss><channel></channel></rss>'};
+  });
+  assert.equal(raw.researchState.fallbackBlocked, true);
 });

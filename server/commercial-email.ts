@@ -43,10 +43,34 @@ function worker(id: string) {
   return status;
 }
 export function claimCommercialEmail(id: string, now = new Date()) {
-  const status = worker(id), report = db.getSalesGoalProgress(), goal = report.goal;
+  const status = worker(id);
+  const job = selectCommercialEmail(status, now, true);
+  if (!job) return null;
+  const {conv, msg, recipient, campaign, replying, app, contact, discoveredPromotion} = job;
+  if (discoveredPromotion) msg.campaignRecipient = recipient;
+  const lease = randomUUID();
+  msg.sendLease = hash(lease); msg.sendWorker = id; msg.sendDeadline = now.getTime() + 120000;
+  msg.status = 'envio_intentado'; msg.attemptedAt = now.toISOString(); msg.approvedRecipient = recipient;
+  msg.providerMessageId = `<cc-${randomUUID()}@${status.sender!.split('@')[1]}>`;
+  if (campaign && !replying) campaign.status = 'activa';
+  if (msg.attemptedAt > conv.lastMessageAt) conv.lastMessageAt = msg.attemptedAt;
+  if (!campaignWhatsAppPaused && !replying && campaign?.autoSendWhatsApp && campaign.channels.includes('whatsapp') && !whatsappCampaignEligible(contact, now)) {
+    msg.whatsappInvitation = whatsappInvitations[marketLanguage(contact.country)];
+  }
+  msg.emailSubject ||= replying ? `Re: ${app.name} · Presentación` : `${app.name} · Presentación para ${contact.orgName}`;
+  db.save();
+  return { conversationId: conv.id, messageId: msg.id, lease, recipient, subject: msg.emailSubject.replace(/[\r\n]/g,' '), content: msg.whatsappInvitation ? msg.content + '\n\n' + msg.whatsappInvitation : msg.content, providerMessageId: msg.providerMessageId, inReplyTo: msg.replyToProviderId };
+}
+
+export function hasEligibleCommercialEmail(now: Date) {
+  return Boolean(selectCommercialEmail(db.getCommercialEmailStatus(), now, false));
+}
+
+function selectCommercialEmail(status: ReturnType<typeof db.getCommercialEmailStatus>, now: Date, claim: boolean) {
+  const report = db.getSalesGoalProgress(), goal = report.goal;
   if (!status.send || report.paused || !goal.enabled) return null;
   const all = db.getConversations().flatMap(c => c.messages);
-  const expired = all.filter(m => m.channel === 'email' && m.status === 'envio_intentado' && m.sendDeadline && m.sendDeadline < now.getTime());
+  const expired = claim ? all.filter(m => m.channel === 'email' && m.status === 'envio_intentado' && m.sendDeadline && m.sendDeadline < now.getTime()) : [];
   for (const m of expired) {
     m.status = 'resultado_desconocido';
     m.serviceError = 'El ejecutor no confirmó el resultado. Revisión manual, sin reenvío automático.';
@@ -71,9 +95,11 @@ export function claimCommercialEmail(id: string, now = new Date()) {
           (other.attemptedAt || other.sentAt || other.serviceConfirmationId))) {
         // Retire unsent second copies created by earlier releases. The explicit
         // replacement linked to a confirmed bounce stays eligible.
-        msg.reviewStatus = 'rejected';
-        msg.serviceError = 'Se omitió una copia de la promoción ya intentada en esta conversación.';
-        db.save();
+        if (claim) {
+          msg.reviewStatus = 'rejected';
+          msg.serviceError = 'Se omitió una copia de la promoción ya intentada en esta conversación.';
+          db.save();
+        }
         continue;
       }
       const approvedRecipient = msg.approvedRecipient && (replying ? normalizeContactEmail : campaignEmailAddress)(msg.approvedRecipient);
@@ -95,18 +121,7 @@ export function claimCommercialEmail(id: string, now = new Date()) {
       }
       if (!replying && conv.requiresHumanIntervention && db.getTasks().some(t => t.relatedId === conv.id && t.status === 'pendiente')) continue;
       if (approvedRecipient && approvedRecipient !== recipient) continue;
-      if (discoveredPromotion) msg.campaignRecipient = recipient;
-      const lease = randomUUID(); msg.sendLease = hash(lease); msg.sendWorker = id; msg.sendDeadline = now.getTime() + 120000;
-      msg.status = 'envio_intentado'; msg.attemptedAt = now.toISOString(); msg.approvedRecipient = recipient;
-      msg.providerMessageId = `<cc-${randomUUID()}@${status.sender!.split('@')[1]}>`;
-      if (campaign && !replying) campaign.status = 'activa';
-      if (msg.attemptedAt > conv.lastMessageAt) conv.lastMessageAt = msg.attemptedAt;
-      if (!campaignWhatsAppPaused && !replying && campaign?.autoSendWhatsApp && campaign.channels.includes('whatsapp') && !whatsappCampaignEligible(contact, now)) {
-        msg.whatsappInvitation = whatsappInvitations[marketLanguage(contact.country)];
-      }
-      msg.emailSubject ||= replying ? `Re: ${app.name} · Presentación` : `${app.name} · Presentación para ${contact.orgName}`;
-      db.save();
-      return { conversationId: conv.id, messageId: msg.id, lease, recipient: msg.approvedRecipient, subject: msg.emailSubject.replace(/[\r\n]/g,' '), content: msg.whatsappInvitation ? msg.content + '\n\n' + msg.whatsappInvitation : msg.content, providerMessageId: msg.providerMessageId, inReplyTo: msg.replyToProviderId };
+      return {conv, msg, recipient, campaign, replying, app, contact, discoveredPromotion};
     }
   }
   return null;

@@ -271,7 +271,8 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
         return true;
       }
       if (state.blocked || (state.searchRetryAt || 0) > Date.now()) return false;
-      return ((c.researchSearchFallbackQuery?state.fallbackRetryAt:state.primaryRetryAt)||0)<=Date.now();
+      const useFallback = !state.fallbackBlocked && c.researchSearchFallbackQuery;
+      return ((useFallback?state.fallbackRetryAt:state.primaryRetryAt)||0)<=Date.now();
     }).sort((a,b)=>(lastAppResearch.get(a.appId)||'').localeCompare(lastAppResearch.get(b.appId)||'')
       || (a.lastResearchAt||'').localeCompare(b.lastResearchAt||''));
     // Finish known leads promptly and keep a turn for fresh discovery.
@@ -326,7 +327,7 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
     };
     let index=queue.findIndex(item=>(item.retryAt||0)<=Date.now());
     if(index<0){
-      const fallback=campaign.researchSearchFallbackQuery;
+      const fallback=state.fallbackBlocked ? undefined : campaign.researchSearchFallbackQuery;
       const searchIndex=campaign.researchQueryIndex||0;
       // Send only canonical catalog searches to Gemini. Custom or local AI queries may contain private data.
       const canonical = researchQueriesFor(app, country);
@@ -345,12 +346,12 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
       if(!fallback){campaign.researchQueryIndex=(campaign.researchQueryIndex||0)+1;campaign.researchQueriesToday=(campaign.researchQueriesToday||0)+1;}
       try{
         const rss=await fetchPage(searchRequest(query,country,Boolean(fallback)), 'search');
-        if(/anomaly-modal|challenge-form|<title>[^<]*captcha/i.test(rss.text)){state.blocked=true;throw new Error('El buscador requiere verificación humana. No se eludirá.');}
+        if(/anomaly-modal|challenge-form|<title>[^<]*captcha/i.test(rss.text))throw new Error('El buscador requiere verificación humana. No se eludirá.');
         if(!fallback&&!/<rss|<feed/i.test(rss.text))throw new Error('El buscador no devolvió un listado público compatible.');
         const links=relevantSearchLinks(rss.text,app,country,Boolean(fallback));const previous=queue.length;links.forEach(url=>enqueue({url}));const added=queue.length-previous;
-        if(!fallback&&!links.length)campaign.researchSearchFallbackQuery=query;else delete campaign.researchSearchFallbackQuery;
         // A search that returns only previously seen URLs is also exhausted.
-        if(!added && !fallback && links.length){campaign.researchSearchFallbackQuery=query;}
+        if(!added && !fallback && !state.fallbackBlocked)campaign.researchSearchFallbackQuery=query;
+        else delete campaign.researchSearchFallbackQuery;
         db.addLog('info','contactos',`Consulta pública para ${app.name}: ${links.length} resultados, ${added} enlaces nuevos para revisar; ${links.length-added} repetidos.`,{campaignId:campaign.id,query,provider:fallback?'DuckDuckGo HTML':'Bing RSS'}, false);
         state.lastSuccess=new Date().toISOString();delete state.lastError;delete state.searchRetryAt;
         reason(outcome,added?'Enlaces nuevos pendientes de verificación':links.length?'Resultados repetidos, sin enlaces nuevos':'Consulta sin páginas nuevas de organizaciones');
@@ -364,10 +365,13 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
           db.addLog('warning', 'contactos', error.message, {campaignId:campaign.id, retryAt:error.retryAt});
           return;
         }
-        if(/bloqueado|verificación humana/i.test(state.lastError))state.blocked=true;
+        if(/bloqueado|verificación humana/i.test(state.lastError)){
+          if (fallback) state.fallbackBlocked = true;
+          else state.blocked = true;
+        }
         state.status=state.blocked?'error':remaining()<=0?'quota':'waiting';
         state.detail=state.blocked?state.lastError:remaining()<=0?'Cupo diario alcanzado. La cola se conserva para mañana.':'Una fuente no respondió. Se conservan las páginas pendientes.';
-        if(!state.blocked && !fallback)campaign.researchSearchFallbackQuery=query;
+        if(!state.blocked && !state.fallbackBlocked && !fallback)campaign.researchSearchFallbackQuery=query;
         if(fallback)delete campaign.researchSearchFallbackQuery;
         // Back off the failed provider across campaigns. Existing candidate pages can still be reviewed.
         const retryField=fallback?'fallbackRetryAt':'primaryRetryAt';

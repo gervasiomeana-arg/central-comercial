@@ -95,6 +95,15 @@ test('unclaimable queued drafts do not exhaust per-app email preparation capacit
       createdAt: now.toISOString(),
     }],
   }));
+  const readyContacts = [readyContact, ...Array.from({ length: 14 }, (_, i) => ({
+    ...readyContact,
+    id: `ready-extra-${i}`,
+    orgName: `Club de Voley Listo ${i}`,
+    email: `dt${i}@clublisto${i}.test`,
+    website: `https://clublisto${i}.test`,
+    source: `https://clublisto${i}.test/voley`,
+    volleyballSource: `https://clublisto${i}.test/voley`,
+  }))];
 
   await fs.writeFile(
     path.join(directory, 'central_comercial_db.json'),
@@ -102,7 +111,7 @@ test('unclaimable queued drafts do not exhaust per-app email preparation capacit
       monthlySalesGoals: [goal],
       applications: apps,
       campaigns: [campaign],
-      contacts: [...unclaimableContacts, readyContact],
+      contacts: [...unclaimableContacts, ...readyContacts],
       conversations: staleDrafts,
       clients: [],
       subscriptions: [],
@@ -120,4 +129,6 @@ test('unclaimable queued drafts do not exhaust per-app email preparation capacit
   assert.ok(readyThread, 'Expected ready contact to receive an email draft despite 14 unclaimable drafts');
   assert.equal(readyThread.messages[0]?.channel, 'email');
   assert.equal(readyThread.messages[0]?.status, 'preparado');
+  const readyIds = new Set(readyContacts.map(c => c.id));
+  assert.equal(db.getConversations().filter(c => readyIds.has(c.contactId)).length, 15);
 });

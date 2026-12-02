@@ -18,7 +18,7 @@ test('commercial email lifecycle persists attempts, stops repeats, routes verifi
     await fs.copyFile(new URL('../src/email-policy.ts',import.meta.url),path.join(directory,'src','email-policy.ts'));
     await fs.copyFile(new URL('../src/ledger.ts',import.meta.url),path.join(directory,'src','ledger.ts'));
     const {db}=await import(pathToFileURL(path.join(directory,'server','db.ts')).href);
-    const {claimCommercialEmail,completeCommercialEmail,recordCommercialBounce,importCommercialReply,replyDecision,currentReplyText}=await import(pathToFileURL(path.join(directory,'server','commercial-email.ts')).href);
+    const {claimCommercialEmail,hasEligibleCommercialEmail,completeCommercialEmail,recordCommercialBounce,importCommercialReply,replyDecision,currentReplyText}=await import(pathToFileURL(path.join(directory,'server','commercial-email.ts')).href);
     const app=db.getApplications().find((a:any)=>/voley/i.test(a.name)), now=new Date();
     db.setAutomationsPaused(false);db.saveMonthlyGoal({...db.getMonthlyGoal(),enabled:true,targetClients:5});
     const campaign=db.getCampaigns().find((c:any)=>c.goalMonth&&c.appId===app.id);campaign.sendWindowStart='00:00';campaign.sendWindowEnd='23:59';campaign.startDate='2026-11-01';
@@ -27,7 +27,10 @@ test('commercial email lifecycle persists attempts, stops repeats, routes verifi
     assert.throws(()=>claimCommercialEmail('another-worker'));
     const originalContact=db.getContactById('research-contact');db.saveContact({...originalContact,email:'tu@email.com',emailPublications:[{url:'https://club.test/contacto',email:'tu@email.com'}]});
     assert.equal(claimCommercialEmail('test-worker',now),null,'Existing prepared drafts cannot be sent to form examples');
+    assert.equal(hasEligibleCommercialEmail(now),false);
     db.saveContact({...originalContact,email:'info@club.test',emailPublications:[{url:'https://club.test/contacto',email:'info@club.test'},{url:'https://club.test/',email:'info@club.test'}]});
+    assert.equal(hasEligibleCommercialEmail(now),true);
+    assert.equal(hasEligibleCommercialEmail(now),true,'Eligibility checks never claim the draft');
     const job=claimCommercialEmail('test-worker',now);assert.ok(job);assert.equal(job.recipient,'info@club.test');
     assert.equal(claimCommercialEmail('test-worker',now),null,'never leases same draft twice');
     assert.throws(()=>completeCommercialEmail({...job,workerId:'test-worker',lease:'wrong',outcome:'accepted',response:'250 OK'}));

@@ -1,6 +1,6 @@
 import { db } from './db.js';
 import { getPublicConsultation } from './prospect-research.js';
-import { getInboxReview } from './commercial-email.js';
+import { getInboxReview, hasEligibleCommercialEmail } from './commercial-email.js';
 import { whatsappAppForDay, whatsappDailyLimit, whatsappStatus } from './commercial-whatsapp.js';
 import { campaignWhatsAppPaused } from '../src/whatsapp-policy.js';
 import { emailPromotionHold } from '../src/email-policy.js';
@@ -116,7 +116,8 @@ export function liveWork(now: Date): WorkActivity {
   else if (!goal.sendEmail) set('email', 'paused', 'Promociones por correo desactivadas.');
   else if (!mail.send) set('email', 'blocked', 'El ejecutor de correo no confirma conexión de envío.');
   else if (hold) set('email', 'waiting', 'Pausa temporal por fallos de envío hasta las ' + localTime.format(hold) + '.');
-  else set('email', 'waiting', queued.email ? `${queued.email} en cola, incluidos los que todavía requieren revisión.` : 'Sin promociones de correo en cola.');
+  else if (hasEligibleCommercialEmail(now)) set('email', 'waiting', 'Hay correo habilitado para el próximo turno del ejecutor.');
+  else set('email', 'waiting', queued.email ? `${queued.email} pendientes. Ninguno habilitado para salir en este ciclo.` : 'Sin promociones de correo pendientes.');
 
   const countText = `${waAttempts} de ${whatsappDailyLimit} intentos hoy` + (waApp ? ' · ' + waApp : '');
   if (inFlight.whatsapp) set('whatsapp', 'working', 'Intento iniciado · ' + inFlight.whatsapp.detail, inFlight.whatsapp.at);

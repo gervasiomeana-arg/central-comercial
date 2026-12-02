@@ -1,7 +1,7 @@
 import { campaignEmailAddress, campaignEmailDeliveryHolds } from '../src/email-policy.js';
 import { campaignWhatsAppPaused, whatsappCampaignEligible, whatsappPhone } from '../src/whatsapp-policy.js';
 import { campaignAudienceAllowed } from './campaign-audience.js';
-import { campaignStrategyReady, normalize } from './sales-director.js';
+import { campaignStrategyReady, normalize, unlimitedDirectorOutreach } from './sales-director.js';
 import { maintainCampaignContacts, researchGoalProspects } from './prospect-research.js';
 import { db } from './db.js';
 import { whatsappDispatchApp } from './commercial-whatsapp.js';
@@ -123,8 +123,9 @@ class CommercialScheduler {
       const active = new Map(campaigns.filter(c => db.campaignInActiveRun(c.id) &&
         !['pausada', 'finalizada'].includes(c.status)).map(c => [c.id, c]));
       const contactById = new Map(contacts.map(c => [c.id, c]));
+      const emailCapacity = unlimitedDirectorOutreach(goal.goal) ? Infinity : 12;
       const capacities = new Map(db.getApplications().map(app => [
-        app.id, { email: 12, 'email-review': 8, whatsapp: 10 } satisfies PromotionCapacity,
+        app.id, { email: emailCapacity, 'email-review': 8, whatsapp: 10 } satisfies PromotionCapacity,
       ]));
       const conversations = db.getConversations();
       const deliveryHolds = campaignEmailDeliveryHolds(conversations, now.getTime());
