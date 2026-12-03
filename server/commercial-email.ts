@@ -1,3 +1,4 @@
+import { promotionReceipt, recordedDay } from './daily-statistics.js';
 import { campaignAudienceAllowed } from './campaign-audience.js';
 import { campaignWhatsAppPaused, whatsappAuthorized, whatsappCampaignEligible, whatsappPhone } from '../src/whatsapp-policy.js';
 import { marketLanguage } from './campaign-markets.js';
@@ -306,21 +307,34 @@ export function dailyCommercialDigest(day: string, sender: string) {
     return Number.isNaN(d.getTime()) ? '' : accountingDay(d);
   };
   const apps = db.getApplications(), contacts = db.getContacts(), conversations = db.getConversations();
-  const lines = ['CENTRAL COMERCIAL — INFORME DIARIO ' + day, '', 'Registro de actividad comprobable. Aceptación SMTP no equivale a entrega o lectura.', ''];
+  const lines = ['CENTRAL COMERCIAL — INFORME DIARIO ' + day, '', 'Registro de actividad comprobable. La aceptación del proveedor y la entrega se registran por separado.', ''];
   for (const app of apps) {
     const related = conversations.filter(c => c.appId === app.id);
     const found = contacts.filter(c => c.interestedAppIds?.includes(app.id) && localDay(c.createdAt) === day);
-    const sent = related.flatMap(c => c.messages.filter(m => m.direction === 'outbound' && ['aceptado_proveedor','entrega_confirmada'].includes(m.status) && localDay(m.acceptedAt || m.deliveredAt || m.sentAt || '') === day).map(m => ({c,m})));
+    const promotions = new Map<string, {contactId: string; message: typeof related[number]['messages'][number]}>();
+    let replies = 0;
+    for (const thread of related) for (const message of thread.messages) {
+      if (message.replyToProviderId && message.direction === 'outbound' && message.serviceConfirmationId?.trim() &&
+          ['aceptado_proveedor','entrega_confirmada'].includes(message.status) &&
+          recordedDay(message.acceptedAt ?? message.sentAt ?? message.deliveredAt) === day) replies++;
+      if (!thread.campaignId) continue;
+      const receipt = promotionReceipt(message);
+      if (receipt?.day === day && !promotions.has(receipt.key)) {
+        promotions.set(receipt.key, {contactId: thread.contactId, message});
+      }
+    }
     const received = related.flatMap(c => c.messages.filter(m => m.direction === 'inbound' && localDay(m.createdAt) === day));
     const pending = related.filter(c => c.requiresHumanIntervention);
     lines.push(app.name.toUpperCase(), 'Contactos registrados hoy: ' + found.length);
     for (const c of found) lines.push('  - ' + c.orgName + ' | ' + (c.contactPerson || 'Sin persona') + ' | ' + (c.email || 'Sin email') + ' | ' + c.country);
-    lines.push('Mensajes con aceptación confirmada hoy: ' + sent.length);
-    for (const {c,m} of sent) {
-      const contact = contacts.find(x => x.id === c.contactId);
-      lines.push('  - ' + (contact?.orgName || 'Contacto') + ' | ' + (contact?.email || 'Sin email') + ' | ' + m.channel + ' | ' + (m.emailSubject || m.content.slice(0,100)));
+    lines.push('Promociones con aceptación confirmada hoy: ' + promotions.size);
+    for (const {contactId, message} of promotions.values()) {
+      const contact = contacts.find(entry => entry.id === contactId);
+      const recipient = message.approvedRecipient || message.campaignRecipient || 'Destinatario sin registro';
+      lines.push('  - ' + (contact?.orgName || 'Contacto') + ' | ' + recipient + ' | ' + message.channel + ' | ' + (message.emailSubject || message.content.slice(0,100)));
     }
-    lines.push('Respuestas registradas hoy: ' + received.length, 'Conversaciones que requieren intervención: ' + pending.length, '');
+    lines.push('Respuestas enviadas con aceptación confirmada hoy: ' + replies,
+      'Respuestas recibidas hoy: ' + received.length, 'Conversaciones que requieren intervención: ' + pending.length, '');
   }
   lines.push('Este informe se genera con datos guardados en Central Comercial. No incluye envíos sin confirmación.');
   return {recipient:sender,subject:'Central Comercial | Resumen diario ' + day,content:lines.join('\n'),day};

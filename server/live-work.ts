@@ -1,7 +1,7 @@
 import { db } from './db.js';
 import { emailPublicationRetryAt, getPublicConsultation, isEmailPublicationReviewRunning } from './prospect-research.js';
 import { getCommercialEmailDispatch, getInboxReview, hasEligibleCommercialEmail } from './commercial-email.js';
-import { dailyWhatsAppRecipients, whatsappAppForDay, whatsappDailyLimit, whatsappStatus } from './commercial-whatsapp.js';
+import { countEligibleWhatsAppPromotions, dailyWhatsAppRecipients, whatsappAppForDay, whatsappDailyLimit, whatsappStatus } from './commercial-whatsapp.js';
 import { campaignWhatsAppPaused } from '../src/whatsapp-policy.js';
 import { campaignAudienceAllowed } from './campaign-audience.js';
 import { campaignEmailRecipients } from './campaign-preparation.js';
@@ -55,7 +55,7 @@ export function liveWork(now: Date): WorkActivity {
   const waAppsToday = new Set<string>();
   const waRecipients = dailyWhatsAppRecipients(now).recipients.size;
   let waUnconfirmed = 0;
-  const queued = {email:0, whatsapp:0};
+  let queuedEmail = 0;
   const emailWaitReasons = { verifyEmail: 0, audience: 0, hold: 0, manual: 0, paused: 0, other: 0 };
   const pendingVerification = new Set<string>();
   const inFlight: Partial<Record<'email' | 'whatsapp', WorkEvent>> = {};
@@ -79,30 +79,28 @@ export function liveWork(now: Date): WorkActivity {
         waAppsToday.add(thread.appId);
       }
       if (campaign && activeCampaigns.has(campaign.id) &&
-          (lane === 'email' || app?.slug === waSlug) &&
+          lane === 'email' &&
           ['preparado', 'pendiente'].includes(message.status) && !message.attemptedAt &&
           !message.replacementMessageId && message.reviewStatus !== 'rejected') {
-        queued[lane]++;
-        if (lane === 'email') {
-          if (message.replyToProviderId) {
-            if (message.reviewStatus !== 'approved') emailWaitReasons.manual++;
-            else emailWaitReasons.other++;
-          } else if (!contact || !app || contact.status === 'baja_solicitada' || contact.status === 'descartado' ||
-              contact.status === 'cliente' || contact.permission === 'revocado') {
-            emailWaitReasons.other++;
-          } else if (!campaign.autoSendEmail || !campaign.channels.includes('email') || !campaignStrategyReady(campaign, app)) {
-            emailWaitReasons.paused++;
-          } else {
-            const recipientInfo = campaignEmailRecipients(thread.appId, contact, deliveryHolds, message);
-            if (recipientInfo.needsVerification) {
-              emailWaitReasons.verifyEmail++;
-              pendingVerification.add(contact.id);
-            }
-            else if (!recipientInfo.recipients.length) emailWaitReasons.hold++;
-            else if (!campaignAudienceAllowed(app, contact, recipientInfo.recipients[0])) emailWaitReasons.audience++;
-            else if (campaign.mode !== 'automatico' && message.reviewStatus !== 'approved') emailWaitReasons.manual++;
-            else emailWaitReasons.other++;
+        queuedEmail++;
+        if (message.replyToProviderId) {
+          if (message.reviewStatus !== 'approved') emailWaitReasons.manual++;
+          else emailWaitReasons.other++;
+        } else if (!contact || !app || contact.status === 'baja_solicitada' || contact.status === 'descartado' ||
+            contact.status === 'cliente' || contact.permission === 'revocado') {
+          emailWaitReasons.other++;
+        } else if (!campaign.autoSendEmail || !campaign.channels.includes('email') || !campaignStrategyReady(campaign, app)) {
+          emailWaitReasons.paused++;
+        } else {
+          const recipientInfo = campaignEmailRecipients(thread.appId, contact, deliveryHolds, message);
+          if (recipientInfo.needsVerification) {
+            emailWaitReasons.verifyEmail++;
+            pendingVerification.add(contact.id);
           }
+          else if (!recipientInfo.recipients.length) emailWaitReasons.hold++;
+          else if (!campaignAudienceAllowed(app, contact, recipientInfo.recipients[0])) emailWaitReasons.audience++;
+          else if (campaign.mode !== 'automatico' && message.reviewStatus !== 'approved') emailWaitReasons.manual++;
+          else emailWaitReasons.other++;
         }
       }
       if (attemptedAt && message.status === 'envio_intentado' &&
@@ -233,7 +231,7 @@ export function liveWork(now: Date): WorkActivity {
   else if (hold) set('email', 'waiting', 'Pausa temporal por rechazos de política del proveedor hasta las ' + localTime.format(hold) + '.');
   else if (eligibleEmail === undefined) set('email', 'blocked', 'Central no pudo revisar la cola de envío.');
   else if (eligibleEmail) set('email', 'waiting', 'Hay correo habilitado para el próximo turno del ejecutor.');
-  else if (queued.email) {
+  else if (queuedEmail) {
     const parts = [
       emailWaitReasons.verifyEmail ? `${emailWaitReasons.verifyEmail} por verificar sitio` : '',
       emailWaitReasons.audience ? `${emailWaitReasons.audience} por validar rubro` : '',
@@ -242,7 +240,7 @@ export function liveWork(now: Date): WorkActivity {
       emailWaitReasons.paused ? `${emailWaitReasons.paused} sin autoenvío` : '',
       emailWaitReasons.other ? `${emailWaitReasons.other} en revisión` : '',
     ].filter(Boolean);
-    set('email', 'waiting', `${queued.email} pendientes no habilitados${parts.length ? ` (${parts.join(', ')})` : ''}.`);
+    set('email', 'waiting', `${queuedEmail} pendientes no habilitados${parts.length ? ` (${parts.join(', ')})` : ''}.`);
   } else set('email', 'waiting', 'Sin promociones de correo pendientes.');
 
   const countText = `${waRecipients} de ${whatsappDailyLimit} destinatarios hoy` + (waApp ? ' · ' + waApp : '');
@@ -254,7 +252,7 @@ export function liveWork(now: Date): WorkActivity {
   else if (!wa.ready) set('whatsapp', 'blocked', 'WhatsApp no confirma conexión. ' + countText);
   else if (waAppsToday.size && [...waAppsToday].some(id => apps.get(id)?.slug !== waSlug)) {
     set('whatsapp', 'waiting', 'La rotación de hoy ya tiene intentos de otra aplicación. ' + countText);
-  } else set('whatsapp', 'waiting', `${countText} · ${queued.whatsapp} en cola para la app del día.`);
+  } else set('whatsapp', 'waiting', `${countText} · ${countEligibleWhatsAppPromotions(now)} en cola para la app del día.`);
 
   if (inbox.startedAt) set('inbox', 'working', 'Revisando el buzón de correo.', inbox.startedAt);
   else if (!mail.read) set('inbox', 'blocked', 'El ejecutor de correo no confirma conexión de lectura.');
