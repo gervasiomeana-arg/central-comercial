@@ -89,6 +89,7 @@ export interface ContactHistoryItem {
 export interface Contact {
   audienceSources?: Record<string, string>;
   audienceCheckedAt?: Record<string, string>;
+  whatsappCheckedAt?: Record<string, string>;
   volleyballSource?: string;
   volleyballCheckedAt?: string;
   volleyballCoach?: boolean;

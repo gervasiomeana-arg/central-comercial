@@ -221,7 +221,11 @@ class CommercialScheduler {
       if (!phase || phase === 'buscar') {
         if (!phase) {
           void this.runLocalResearchCycle();
-          void maintainCampaignContacts().catch(error => {
+          void maintainCampaignContacts().then(changed => {
+            if (changed && !db.getSchedulerState().automationsPaused && !this.isProcessing) {
+              this.prepareEligibleCampaigns();
+            }
+          }).catch(error => {
             db.addLog('error', 'contactos', 'Falló la revisión de contactos y rebotes.', {error: String(error)});
           });
         }

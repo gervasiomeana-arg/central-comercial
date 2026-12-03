@@ -56,7 +56,7 @@ async function fetchPublicPage(value: string, signal: AbortSignal, redirects: nu
   if (!addresses.length || addresses.some(a => !publicAddress(a.address))) throw new Error('Dirección de red no pública.');
   const address = addresses[0].address;
   return new Promise((resolve, reject) => {
-    const request = https.get(url, { headers: { 'User-Agent': 'CentralComercial/1.0 (public business contact research)', Accept: 'text/html,application/rss+xml,application/xml,text/xml' }, family: 4, lookup: (_host, _options, callback) => callback(null, address, 4), signal, timeout: 8000 }, response => {
+    const request = https.get(url, { headers: { 'User-Agent': 'CentralComercial/1.0 (public business contact research)', Accept: 'text/html,application/xhtml+xml,application/rss+xml,application/xml;q=0.9,*/*;q=0.8', 'Accept-Language': 'es-419,es;q=0.9,en;q=0.8' }, family: 4, lookup: (_host, _options, callback) => callback(null, address, 4), signal, timeout: 8000 }, response => {
       const status = response.statusCode || 0;
       if ([301, 302, 303, 307, 308].includes(status)) {
         response.resume();
@@ -164,10 +164,17 @@ export function reviewContactPage(html: string, url: string, app: Application, c
   const channelHtml = profile === 'coach' ? main ||
     clean.replace(/<(?:header|footer|nav)\b[^>]*>[\s\S]*?<\/(?:header|footer|nav)>/gi, '') : clean;
   const channelText = profile === 'coach' ? decode(channelHtml.replace(/<[^>]+>/g, ' ')) : text;
-  const whatsappLink = channelHtml.match(/href\s*=\s*["']https?:\/\/wa\.me\/(\+?\d{10,15})(?=[?/"'#])/i)?.[1] ||
-    channelHtml.match(/href\s*=\s*["']https?:\/\/(?:api|web)\.whatsapp\.com\/send\?[^"'<>]*?\bphone=(?:%2B|\+)?(\d{10,15})(?=[&#"'])/i)?.[1];
-  const displayedWhatsApp = channelText.match(/\bwhats\s*app\s*(?:[:·-]\s*)?(\+[1-9][\d ().-]{8,24}\d)/i)?.[1];
-  const candidatePhone = (whatsappLink || displayedWhatsApp || '').replace(/\D/g, '');
+  const whatsappLink = channelHtml.match(/href\s*=\s*["']https?:\/\/wa\.me\/(?:%2B|\+)?(\d{10,15})(?=[?/"'#])/i)?.[1] ||
+    channelHtml.match(/href\s*=\s*["'](?:https?:\/\/(?:api|web)\.whatsapp\.com|whatsapp:)\/\/?send\/?\?[^"'<>]*?\bphone=(?:%2B|\+)?(\d{10,15})(?=[&#"'])/i)?.[1];
+  const explicitWhatsApp = channelText.match(/\bwhats\s*app\s*(?:[:·-]\s*)?(\+?[1-9][\d ().-]{8,24}\d)/i)?.[1] || '';
+  const explicitDigits = explicitWhatsApp.trim().startsWith('+') ? explicitWhatsApp.replace(/\D/g, '') : (() => {
+    const rawDigits = explicitWhatsApp.replace(/\D/g, '');
+    if (!rawDigits) return '';
+    if (rule?.prefix && rawDigits.startsWith(rule.prefix) && /^[1-9]\d{9,14}$/.test(rawDigits)) return rawDigits;
+    if (rule?.iso === 'MX' && /^\d{10}$/.test(rawDigits)) return `52${rawDigits}`;
+    return '';
+  })();
+  const candidatePhone = (whatsappLink || '').replace(/\D/g, '') || explicitDigits;
   const phone = /^[1-9]\d{9,14}$/.test(candidatePhone) ? candidatePhone : '';
   const telephone=channelHtml.match(/href\s*=\s*["']tel:\s*(\+[^"']+)["']/i)?.[1].replace(/\D/g,'')||'';
   const volleyballSource = profile ? url : !editorial && !volleyballMediaPage(page) ? inherited?.volleyballSource : undefined;

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { commercialCatalog } from '../server/commercial-catalog.js';
-import { defaultGoal, goalCampaigns } from '../server/sales-director.js';
+import { defaultGoal, goalCampaigns, playbook } from '../server/sales-director.js';
 
 test('scheduler prepares more than twelve eligible emails without the monthly director', async t => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'central-sched-cap-'));
@@ -372,4 +372,154 @@ test('maintainCampaignContacts recovers WhatsApp across month rollover and liveW
   });
   assert.equal(result.status, 0, result.stderr + '\n' + result.stdout);
 });
+
+test('maintainCampaignContacts verifies single-page Gmail queued email and recovers Funeraria Control WhatsApp on its rotation day', async t => {
+  const { spawnSync } = await import('node:child_process');
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'central-funeraria-wa-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+
+  const apps = commercialCatalog();
+  const funeraria = apps.find(a => a.slug === 'funeraria')!;
+  const day = new Date('2026-12-03T15:00:00Z'); // 2026-12-03 ART = Funeraria Control rotation day
+  const goal = {
+    ...defaultGoal('2026-12'),
+    enabled: true,
+    targetClients: 5,
+    directorEnabled: true,
+    countries: ['México'],
+    sendEmail: true,
+    discoverContacts: true,
+  };
+  const [campaign] = goalCampaigns(goal, [funeraria], [], day);
+  Object.assign(campaign, {
+    status: 'activa',
+    autoPrepare: true,
+    autoSendEmail: true,
+    autoSendWhatsApp: true,
+    allowPublicEmail: true,
+    channels: ['email', 'whatsapp'],
+    catalogStrategy: { version: 1, appId: funeraria.id, country: 'México' },
+  });
+
+  const ts = '2026-12-02T15:00:00Z';
+  const gmailLead = {
+    id: 'mx-gmail-lead',
+    orgName: 'Funeraria Luz México',
+    contactPerson: '',
+    role: 'Contacto institucional público',
+    orgType: playbook(funeraria).audience,
+    country: 'México',
+    language: 'es',
+    timezone: 'America/Argentina/Buenos_Aires',
+    email: 'funerarialuzmx@gmail.com',
+    phone: '',
+    website: 'https://funerarialuz.mx',
+    source: 'https://funerarialuz.mx/contacto',
+    sourceReviewDate: ts,
+    audienceSources: { [funeraria.id]: 'https://funerarialuz.mx/' },
+    emailPublications: [{ url: 'https://funerarialuz.mx/contacto', email: 'funerarialuzmx@gmail.com' }],
+    interestedAppIds: [funeraria.id],
+    permission: 'desconocido' as const,
+    outreachBasis: 'public_business_contact' as const,
+    status: 'prospecto' as const,
+    preferredChannel: 'email' as const,
+    assignedTo: 'Central Comercial',
+    notes: '',
+    nextFollowUpDate: null,
+    createdAt: ts,
+    updatedAt: ts,
+    history: [],
+  };
+
+  const waRecoveryLead = {
+    ...gmailLead,
+    id: 'mx-wa-lead',
+    orgName: 'Funeraria Paz México',
+    email: '',
+    emailPublications: undefined,
+    website: 'https://funerariapaz.mx',
+    source: 'https://funerariapaz.mx/contacto',
+    audienceSources: { [funeraria.id]: 'https://funerariapaz.mx/' },
+  };
+
+  const pendingEmailThread = {
+    id: 'conv-mx-gmail',
+    contactId: gmailLead.id,
+    appId: funeraria.id,
+    campaignId: campaign.id,
+    channel: 'email' as const,
+    classification: 'sin_clasificar' as const,
+    requiresHumanIntervention: false,
+    createdAt: ts,
+    lastMessageAt: ts,
+    messages: [{
+      id: 'msg-mx-gmail',
+      conversationId: 'conv-mx-gmail',
+      direction: 'outbound' as const,
+      channel: 'email' as const,
+      content: 'Presentación',
+      status: 'preparado' as const,
+      createdAt: ts,
+    }],
+  };
+
+  await fs.writeFile(
+    path.join(directory, 'central_comercial_db.json'),
+    JSON.stringify({
+      monthlySalesGoals: [goal],
+      applications: apps,
+      campaigns: [campaign],
+      contacts: [gmailLead, waRecoveryLead],
+      conversations: [pendingEmailThread],
+      clients: [],
+      subscriptions: [],
+      payments: [],
+    }),
+  );
+
+  const script = `
+    import assert from 'node:assert/strict';
+    import { db } from './server/db.ts';
+    import { whatsappHeartbeat } from './server/commercial-whatsapp.ts';
+    import { TEST_RECIPIENTS } from './server/channelTests.ts';
+    import { maintainCampaignContacts } from './server/prospect-research.ts';
+    import { hasEligibleCommercialEmail } from './server/commercial-email.ts';
+    const day = new Date('2026-12-03T15:00:00Z');
+    const origNow = Date.now;
+    Date.now = () => day.getTime();
+    try {
+      db.commercialEmailHeartbeat('email-test', true, true, 'sender@example.org');
+      whatsappHeartbeat('wa-test', true, TEST_RECIPIENTS.whatsapp);
+      assert.equal(hasEligibleCommercialEmail(day), false);
+      const changed = await maintainCampaignContacts(async url => {
+        if (url.startsWith('https://funerarialuz.mx')) {
+          return {
+            url,
+            text: '<title>Funeraria Luz</title><h1>Funeraria Luz</h1><p>Servicios funerarios y cremación en México.</p>' +
+              (url.endsWith('/contacto') ? '<a href="mailto:funerarialuzmx@gmail.com">Correo</a>' : ''),
+          };
+        }
+        return {
+          url,
+          text: '<title>Funeraria Paz</title><h1>Funeraria Paz</h1><p>Velatorios y traslados en Monterrey, México.</p>' +
+            (url.endsWith('/contacto') ? '<a href="https://api.whatsapp.com/send/?phone=5218112345678&text=Hola">WhatsApp</a>' : ''),
+        };
+      });
+      assert.equal(changed, true);
+      assert.equal(db.getContactById('mx-gmail-lead')?.emailPublicationReview?.result, 'verified');
+      assert.equal(hasEligibleCommercialEmail(day), true);
+      assert.equal(db.getContactById('mx-wa-lead')?.publishedWhatsApp?.number, '5218112345678');
+    } finally {
+      Date.now = origNow;
+    }
+  `;
+  const result = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], {
+    cwd: process.cwd(),
+    env: { ...process.env, CENTRAL_LOCAL_MODE: 'true', CENTRAL_DATA_DIR: directory },
+    encoding: 'utf8',
+    timeout: 15000,
+  });
+  assert.equal(result.status, 0, result.stderr + '\n' + result.stdout);
+});
+
 

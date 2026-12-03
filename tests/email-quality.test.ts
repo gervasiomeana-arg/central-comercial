@@ -139,3 +139,29 @@ test('el ejecutor conserva pausas del proveedor y continúa después de un recha
  assert.equal(smtpNeedsQueuePause({responseCode:452, command:'DATA'}, '452 4.2.2 Try again later'), true);
  assert.equal(smtpNeedsQueuePause({responseCode:550, command:'DATA'}, '550 5.4.5 Daily sending quota exceeded'), true);
 });
+
+test('extrae enlaces api.whatsapp.com/send/?phone= y números locales etiquetados en México, y habilita correos compartidos tras recheck oficial', async () => {
+ const { publishedCampaignRecipients, campaignEmailDeliveryHolds } = await import('../src/email-policy.js');
+ const { campaignEmailRecipients } = await import('../server/campaign-preparation.js');
+ const funeraria = commercialCatalog().find(a => a.slug === 'funeraria')!;
+ const htmlSendSlash = '<title>Funeraria San José México</title><h1>Funeraria San José</h1><p>Servicios funerarios y cremación en CDMX, México.</p><a href="https://api.whatsapp.com/send/?phone=5215512345678&text=Hola">WhatsApp</a>';
+ const waSlash = reviewContactPage(htmlSendSlash, 'https://funerariasanjose.mx/contacto', funeraria, 'México');
+ assert.equal(waSlash.contact?.phone, '5215512345678');
+ assert.equal(waSlash.contact?.publishedWhatsApp?.number, '5215512345678');
+
+ const htmlLocalMx = '<title>Funeraria Del Valle México</title><h1>Funeraria Del Valle</h1><p>Velatorios y traslados en Guadalajara, México. WhatsApp: 33 1234 5678</p>';
+ const waLocal = reviewContactPage(htmlLocalMx, 'https://funerariadelvalle.mx/', funeraria, 'México');
+ assert.equal(waLocal.contact?.phone, '523312345678');
+
+ const gmailUrl = 'https://pyme-local.com.ar/contacto';
+ const gmailContact = reviewContactPage(
+  '<title>Agencia digital Argentina</title><h1>Agencia digital Argentina</h1><p>Nuestros servicios de marketing en Argentina.</p><a href="mailto:pymelocal@gmail.com">Contacto</a>',
+  gmailUrl, app, 'Argentina',
+ ).contact!;
+ const holds = campaignEmailDeliveryHolds([]);
+ assert.deepEqual(publishedCampaignRecipients(gmailContact, true), []);
+ assert.deepEqual(campaignEmailRecipients(app.id, {
+  ...gmailContact,
+  emailPublicationReview: { at: '2026-12-03T13:00:00.000Z', officialSourceRechecked: true, result: 'insufficient' },
+ }, holds).recipients, ['pymelocal@gmail.com']);
+});
