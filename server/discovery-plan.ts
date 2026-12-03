@@ -15,6 +15,7 @@ export function repairDiscoveryPlan(c:Campaign,app:Application){
     c.researchQueries = [...new Set([...canonical, ...additional])];
     c.researchQueryIndex = 0;
     c.researchDiscoveryVersion = 4;
+    delete c.researchNextAttemptAt;
     delete c.researchSearchFallbackQuery;
     return true;
   }

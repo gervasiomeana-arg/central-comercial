@@ -201,12 +201,13 @@ export function publishedCampaignRecipients(contact: Contact, allowOfficialFirst
       const domain = email.split('@')[1];
       const hostname = website.hostname.replace(/^www\./, '');
       const path = source.pathname.replace(/\/+$/, '') || '/';
-      const sameSource = website.protocol === 'https:' && source.protocol === 'https:' &&
-        organizationSourceKey(source) === organizationSourceKey(website) &&
-        pages.get(path) === email && normalizeContactEmail(contact.email) === email;
       const rechecked = Boolean(contact.emailPublicationReview?.officialSourceRechecked &&
         contact.emailPublicationReview.result !== 'invalid_source' &&
         contact.emailPublicationReview.result !== 'unavailable');
+      const matchedPublishedPage = pages.get(path) === email || (rechecked && [...pages.values()][0] === email);
+      const sameSource = website.protocol === 'https:' && source.protocol === 'https:' &&
+        organizationSourceKey(source) === organizationSourceKey(website) &&
+        matchedPublishedPage && normalizeContactEmail(contact.email) === email;
       // A verified publication on the organization's own domain is enough for first contact,
       // and a live official recheck confirms single-page shared/subdomain business addresses.
       if (sameSource && ((domain === hostname && !sharedMailboxDomains.has(domain)) || rechecked)) return [email];

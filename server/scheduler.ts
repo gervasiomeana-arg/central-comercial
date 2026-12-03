@@ -142,6 +142,7 @@ class CommercialScheduler {
     try {
       const deadline = Date.now() + 12_000;
       let createdOrReused = 0;
+      let emptySearches = 0;
       for (let stepIndex = 0; stepIndex < 6; stepIndex++) {
         if (Date.now() >= deadline || db.getSchedulerState().automationsPaused) break;
         // Let the research worker roll the accounting day forward before it checks the quota.
@@ -152,7 +153,16 @@ class CommercialScheduler {
         if (!step) break;
         createdOrReused += step.created + step.reused;
         if (createdOrReused >= 2) break;
-        if (step.checked === 0 && step.created === 0 && step.reused === 0) break;
+        if (step.checked === 0 && step.created === 0 && step.reused === 0) {
+          const research = db.getResearchState();
+          const now = Date.now();
+          const healthyPrimary = !research.blocked && (research.primaryRetryAt || 0) <= now && (research.searchRetryAt || 0) <= now;
+          const healthyFallback = !research.fallbackBlocked && (research.fallbackRetryAt || 0) <= now;
+          emptySearches++;
+          if (emptySearches >= 2 || (!healthyPrimary && !healthyFallback)) break;
+        } else {
+          emptySearches = 0;
+        }
       }
       if (createdOrReused > 0 &&
           !db.getSchedulerState().automationsPaused && !this.isProcessing) {

@@ -164,4 +164,24 @@ test('extrae enlaces api.whatsapp.com/send/?phone= y números locales etiquetado
   ...gmailContact,
   emailPublicationReview: { at: '2026-12-03T13:00:00.000Z', officialSourceRechecked: true, result: 'insufficient' },
  }, holds).recipients, ['pymelocal@gmail.com']);
+
+ const { relevantSearchLinks } = await import('../server/public-web.js');
+ const rssMx = '<rss><channel><item><title>Funeraria del Norte Monterrey</title><description>Servicios funerarios 24 horas en Monterrey</description><link>https://funerarianorte.com/contacto</link></item></channel></rss>';
+ assert.deepEqual(relevantSearchLinks(rssMx, funeraria, 'México'), ['https://funerarianorte.com/contacto']);
+
+ const cfHex = '1a7975746e7b796e755a7c6f747f687b68737b34797577'; // key=0x1a -> contacto@funeraria.com
+ const cfHtml = '<title>Funeraria del Norte</title><h1>Funeraria del Norte</h1><p>Servicios funerarios en Monterrey.</p><a href="/cdn-cgi/l/email-protection#' + cfHex + '"><span data-cfemail="' + cfHex + '">[email&#160;protected]</span></a>';
+ const cfReviewed = reviewContactPage(cfHtml, 'https://funerarianorte.com/contacto', funeraria, 'México');
+ assert.equal(cfReviewed.contact?.email, 'contacto@funeraria.com');
+
+ const plainPreferred = reviewContactPage(
+  '<title>Funeraria Sol</title><h1>Funeraria Sol</h1><p>Velatorios en CDMX.</p><p>Escríbenos a funerariasolcdmx@gmail.com</p>',
+  'https://funerariasol.com/contacto', funeraria, 'México', undefined, undefined, undefined, undefined, 'funerariasolcdmx@gmail.com',
+ );
+ assert.equal(plainPreferred.contact?.email, 'funerariasolcdmx@gmail.com');
+ assert.deepEqual(publishedCampaignRecipients({
+  ...plainPreferred.contact!,
+  source: 'https://funerariasol.com/',
+  emailPublicationReview: { at: '2026-12-03T13:00:00.000Z', officialSourceRechecked: true, result: 'insufficient' },
+ }, true), ['funerariasolcdmx@gmail.com']);
 });

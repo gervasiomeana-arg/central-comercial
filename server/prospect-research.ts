@@ -199,7 +199,8 @@ async function recheckCampaignContacts(fetcher: typeof fetchPublicText, verifyEm
   for (const thread of db.getConversations()) {
     if (!thread.campaignId || !activeIds.has(thread.campaignId)) continue;
     if (thread.messages.some(m => m.direction === 'inbound' || (m.direction === 'outbound' &&
-        !m.replyToProviderId && !m.replacementMessageId && m.reviewStatus !== 'rejected'))) {
+        !m.replyToProviderId && !m.replacementMessageId && m.reviewStatus !== 'rejected' &&
+        (m.attemptedAt || m.sentAt || m.serviceConfirmationId)))) {
       activeAppActivity.add(`${thread.contactId}:${thread.appId}`);
     }
     const pendingEmail = thread.messages.find(m =>
@@ -241,7 +242,7 @@ async function recheckCampaignContacts(fetcher: typeof fetchPublicText, verifyEm
       const retryAt = emailPending ? emailPublicationRetryAt(contact, queued) :
         (Number.isFinite(Date.parse(checkedAt || '')) ? Date.parse(checkedAt || '') + verificationInterval : 0);
       if ((!audiencePending && !emailPending && !whatsappPending) || retryAt > now) return [];
-      return [{contact, app, queued, emailPending, whatsappPending, checkedAt}];
+      return [{contact, app, queued, audiencePending, emailPending, whatsappPending, checkedAt}];
     });
   }).sort((a, b) => Number(b.queued && b.emailPending) - Number(a.queued && a.emailPending) ||
     Number(b.queued) - Number(a.queued) ||
@@ -252,11 +253,11 @@ async function recheckCampaignContacts(fetcher: typeof fetchPublicText, verifyEm
     if (reviewed.has(contact.id)) return false;
     reviewed.add(contact.id);
     return true;
-  }).slice(0, 8).map(({contact, app, emailPending, whatsappPending}) => recheckCampaignContact(contact, app, now, emailPending, fetcher, whatsappPending)));
+  }).slice(0, 8).map(({contact, app, emailPending, whatsappPending, audiencePending}) => recheckCampaignContact(contact, app, now, emailPending, fetcher, whatsappPending, audiencePending)));
   return results.some(result => result.status === 'fulfilled' && result.value === true);
 }
 
-async function recheckCampaignContact(contact: Contact, app: Application, now: number, emailPending: boolean, fetcher: typeof fetchPublicText, whatsappPending = false) {
+async function recheckCampaignContact(contact: Contact, app: Application, now: number, emailPending: boolean, fetcher: typeof fetchPublicText, whatsappPending = false, audiencePending = !campaignAudienceAllowed(app, contact)) {
   const checkedAt = new Date(now).toISOString();
   contact.audienceCheckedAt = { ...contact.audienceCheckedAt, [app.id]: checkedAt };
   if (emailPending) contact.emailPublicationCheckedAt = checkedAt;
@@ -276,7 +277,19 @@ async function recheckCampaignContact(contact: Contact, app: Application, now: n
     const home = organizationSourceHome(site);
     // Establish the organization's activity and country before reviewing its contact page.
     const pages = [...new Set(emailPending ? [home, source.href] : [source.href, home])];
-    let context: ResearchCandidate['context'];
+    let context: ResearchCandidate['context'] = !audiencePending ? {
+      url: site.href,
+      appId: app.id,
+      country: contact.country,
+      title: contact.orgName,
+      countryVerified: true,
+      topicVerified: true,
+      audienceSource: contact.audienceSources?.[app.id],
+      ...(isOpenVoley(app) && contact.volleyballSource ? { volleyballSource: contact.volleyballSource } : {}),
+    } : undefined;
+    const provisionalVerified: NonNullable<Contact['emailPublicationReview']> = {
+      at: checkedAt, officialSourceRechecked: true, result: 'verified',
+    };
     let sourceCheckedWithoutTopic = false;
     let sourceRetriedWithTopic = false;
     for (let i = 0; i < Math.min(pages.length, 6); i++) {
@@ -290,7 +303,7 @@ async function recheckCampaignContact(contact: Contact, app: Application, now: n
       anyFetched = true;
       const hadTopicBefore = Boolean(context?.topicVerified);
       const result = reviewContactPage(page.text, page.url, app, contact.country, new Date(now), context,
-        undefined, undefined, emailPending ? normalizeContactEmail(contact.email) : undefined);
+        undefined, undefined, emailPending ? (normalizeContactEmail(contact.email || '') || undefined) : undefined);
       if (!context?.topicVerified || result.evidence.topicVerified) context = result.evidence;
       if (pages[i] === source.href && !hadTopicBefore && !context?.topicVerified) sourceCheckedWithoutTopic = true;
       if (sourceCheckedWithoutTopic && !sourceRetriedWithTopic && context?.topicVerified) {
@@ -331,8 +344,10 @@ async function recheckCampaignContact(contact: Contact, app: Application, now: n
         const priorCount = latest.emailPublications?.length || 0;
         latest.emailPublications = [...(latest.emailPublications || []).filter(item => item.url !== entry.url), entry].slice(-12);
         if (latest.emailPublications.length !== priorCount) updated = true;
-        if (sameEmail && !publishedCampaignRecipients(latest, true).length &&
-            publishedCampaignRecipients({ ...latest, source: entry.url }, true).includes(entry.email)) {
+        const hasEmailAtCurrentSource = latest.emailPublications?.some(item =>
+          item.url === latest.source && normalizeContactEmail(item.email) === entry.email);
+        if (sameEmail && latest.source !== entry.url && !hasEmailAtCurrentSource &&
+            publishedCampaignRecipients({ ...latest, source: entry.url, emailPublicationReview: provisionalVerified }, true).includes(entry.email)) {
           latest.source = entry.url;
           reviewedSource = entry.url;
           latest.sourceReviewDate = checkedAt;
@@ -349,9 +364,54 @@ async function recheckCampaignContact(contact: Contact, app: Application, now: n
       const undeliverable = normalizeContactEmail(latest.undeliverableEmail || '');
       const waitMoreForWhatsApp = Boolean(whatsappPending && !latest.publishedWhatsApp && i + 1 < Math.min(pages.length, 6));
       if (!waitMoreForWhatsApp && campaignAudienceAllowed(app, latest) &&
-          (!emailPending || publishedCampaignRecipients(latest, true).some(email => email !== undeliverable))) {
+          (!emailPending || publishedCampaignRecipients({ ...latest, emailPublicationReview: provisionalVerified }, true).some(email => email !== undeliverable))) {
         reviewResult = 'verified';
         return updated;
+      }
+    }
+    const latestAfter = db.getContactById(contact.id);
+    if (emailPending && anyFetched && latestAfter && latestAfter.website === originalWebsite &&
+        latestAfter.source === reviewedSource && !latestAfter.volleyballCoach &&
+        latestAfter.permission !== 'revocado' && !['cliente', 'baja_solicitada', 'descartado'].includes(latestAfter.status)) {
+      const undeliverable = normalizeContactEmail(latestAfter.undeliverableEmail || '');
+      const currentOk = publishedCampaignRecipients({ ...latestAfter, emailPublicationReview: provisionalVerified }, true)
+        .some(email => email !== undeliverable);
+      const neverAttemptedEmail = !db.getConversations().some(conv => conv.contactId === latestAfter.id &&
+        conv.messages.some(m => m.channel === 'email' && m.direction === 'outbound' && (m.attemptedAt || m.sentAt || m.serviceConfirmationId)));
+      if (!currentOk && neverAttemptedEmail) {
+        const replacement = (latestAfter.emailPublications || []).slice().reverse().find(pub => {
+          const addr = normalizeContactEmail(pub.email);
+          return addr && addr !== undeliverable && publishedCampaignRecipients({
+            ...latestAfter, email: addr, source: pub.url, emailPublicationReview: provisionalVerified,
+          }, true).includes(addr);
+        });
+        if (replacement) {
+          const nextEmail = normalizeContactEmail(replacement.email);
+          latestAfter.history ||= [];
+          latestAfter.history.push({
+            id: `recheck-email-${Date.now()}`, timestamp: checkedAt, type: 'nota', author: 'Central Comercial',
+            description: `Correo actualizado a ${nextEmail} según publicación oficial en ${replacement.url}.`,
+          });
+          latestAfter.email = nextEmail;
+          latestAfter.source = replacement.url;
+          reviewedSource = replacement.url;
+          latestAfter.sourceReviewDate = checkedAt;
+          for (const conv of db.getConversations()) {
+            if (conv.contactId !== latestAfter.id) continue;
+            for (const msg of conv.messages) {
+              if (msg.channel === 'email' && msg.direction === 'outbound' && !msg.attemptedAt && !msg.sentAt &&
+                  msg.reviewStatus !== 'rejected' && ['preparado', 'pendiente'].includes(msg.status)) {
+                msg.campaignRecipient = nextEmail;
+              }
+            }
+          }
+          updated = true;
+          db.save();
+          if (campaignAudienceAllowed(app, latestAfter)) {
+            reviewResult = 'verified';
+            return updated;
+          }
+        }
       }
     }
     if (!anyFetched || sourceRetryAt > now + verificationInterval) {
@@ -559,7 +619,8 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
       const regions=normalize(country)==='argentina'?['Córdoba','Rosario','Mendoza','Tucumán','Mar del Plata','La Plata','Salta','Neuquén','Bahía Blanca','Santa Fe']:normalize(country)==='brasil'?['São Paulo','Rio de Janeiro','Campinas','Curitiba','Belo Horizonte','Porto Alegre','Recife','Santos']:normalize(country)==='mexico'?mexicoRegions:[];
       const round=Math.floor(searchIndex/queries.length);
       const regionIndex = normalize(country)==='mexico' ? searchIndex - queries.length : round - 1;
-      const region=round>0&&regions.length?regions[regionIndex%regions.length]:'';
+      const hasRegion = regions.some(r => normalize(base).includes(normalize(r)));
+      const region=round>0&&regions.length&&!hasRegion?regions[regionIndex%regions.length]:'';
       const intent=round>regions.length+1?['contacto institucional','email comercial','sitio oficial','asociación regional'][Math.floor(round/Math.max(1,regions.length))%4]:'';
       const query=fallbackQuery||[base,region,intent].filter(Boolean).join(' ');outcome.query=query;
       // Advance once per search, including failures; never repeat a single daily query forever.

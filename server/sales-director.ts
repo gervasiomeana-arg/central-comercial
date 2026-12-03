@@ -99,9 +99,16 @@ export function researchQueriesFor(app: Application, country: string) {
     return translatedProspecting[language as keyof typeof translatedProspecting][key].map(segment => `${segment} contact ${market}`);
   }
   if (app.slug === 'funeraria' && normalize(country) === 'mexico') {
-    const segments = playbook(app).segments;
-    return [...segments.map(segment => `${segment} ${market}`),
-      ...mexicoRegions.map((region, i) => `${segments[i % segments.length]} ${region}, ${market}`)];
+    const topCities = ['CDMX', 'Monterrey', 'Guadalajara', 'Puebla', 'Tijuana', 'Querétaro', 'Mérida', 'Cancún', 'Toluca', 'Hermosillo'];
+    return [
+      'funeraria whatsapp contacto México',
+      'funeraria contacto México',
+      'servicios funerarios whatsapp México',
+      'velatorio servicios funebres contacto México',
+      ...topCities.map(city => `funeraria whatsapp contacto ${city} México`),
+      ...topCities.map(city => `funeraria contacto ${city} México`),
+      ...mexicoRegions.map((region, i) => `${i % 2 === 0 ? 'funeraria whatsapp contacto' : 'funeraria servicios funerarios contacto'} ${region}, México`),
+    ];
   }
   if (language !== 'pt-BR') return playbook(app).segments.map(segment => `${segment} ${market}`);
   const name=normalize(`${app.slug} ${app.name}`);
@@ -111,6 +118,7 @@ export function researchQueriesFor(app: Application, country: string) {
 // Catalog execution is explicit and distinct from a completed AI proposal.
 export function campaignStrategyReady(c: Campaign, app: Application | undefined) {
   if (!c.intelligenceEnabled || c.intelligencePlanId) return true;
+  if (c.funeralShiftPilot && c.researchQueries?.length && c.researchQueries.every(q => funeralShiftQueries.includes(q))) return true;
   const base = c.catalogStrategy;
   if (!app || app.status !== 'lista' || !app.campaignsAllowed || !base || base.version !== 1 || base.appId !== app.id || base.country !== c.country) return false;
   const canonical = researchQueriesFor(app, c.country);
@@ -175,7 +183,12 @@ export function goalCampaigns(goal: MonthlySalesGoal, apps: Application[], exist
   return result;
 }
 
-export const funeralShiftQueries = ['funeraria servicio 24 horas contacto México', 'funeraria nuestras sucursales contacto México'];
+export const funeralShiftQueries = [
+  'funeraria servicio 24 horas whatsapp México',
+  'funeraria servicio 24 horas contacto México',
+  'funeraria nuestras sucursales contacto México',
+  'funeraria sucursales whatsapp México',
+];
 
 export function createFuneralShiftPilot(goal: MonthlySalesGoal, apps: Application[], existing: Campaign[], now = new Date()) {
   if (!goal.directorEnabled || existing.some(c => c.funeralShiftPilot && c.goalMonth === goal.month)) return undefined;

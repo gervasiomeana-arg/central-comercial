@@ -51,3 +51,9 @@ export const mexicoRegions = [
   'Querétaro', 'Quintana Roo', 'San Luis Potosí', 'Sinaloa', 'Sonora', 'Tabasco', 'Tamaulipas',
   'Tlaxcala', 'Veracruz', 'Yucatán', 'Zacatecas',
 ];
+
+export const mexicoCities = [
+  'CDMX', 'Guadalajara', 'Monterrey', 'Tijuana', 'Zapopan', 'Mérida', 'Cancún',
+  'Toluca', 'Hermosillo', 'Culiacán', 'Morelia', 'Mexicali', 'Torreón', 'Saltillo',
+  'Mazatlán', 'Cuernavaca', 'Acapulco', 'Ciudad Juárez', 'Reynosa', 'Tampico', 'Xalapa', 'Irapuato', 'Celaya',
+];

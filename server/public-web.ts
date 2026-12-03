@@ -6,9 +6,19 @@ import https from 'node:https';
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import type { Application, Contact, ResearchEvidence } from '../src/types.js';
-import { spanishAudienceRequired, marketFor, marketLanguage, mexicoRegions } from './campaign-markets.js';
+import { spanishAudienceRequired, marketFor, marketLanguage, mexicoCities, mexicoRegions } from './campaign-markets.js';
 import { playbook, normalize, prospectingTerms } from './sales-director.js';
 import { randomUUID } from 'node:crypto';
+
+function decodeCfEmail(hex: string): string {
+  if (!/^[0-9a-f]{4,256}$/i.test(hex) || hex.length % 2 !== 0) return '';
+  const key = parseInt(hex.slice(0, 2), 16);
+  let out = '';
+  for (let i = 2; i < hex.length; i += 2) {
+    out += String.fromCharCode(parseInt(hex.slice(i, i + 2), 16) ^ key);
+  }
+  return out;
+}
 
 export function publicAddress(address: string) {
   if (net.isIP(address) !== 4) return false;
@@ -181,9 +191,12 @@ export function reviewContactPage(html: string, url: string, app: Application, c
   const countryText = rule?.iso === 'MX' ? profileText.replace(/\b(?:new|nuevo) m[eé]xico\b/gi, '') : profileText;
   const structuredCountry = structured.countries.some(name =>
     (rule?.aliases || [country]).some(alias => normalize(alias) === normalize(name)) || rule?.iso === name.toUpperCase());
-  const mexicanRegion = rule?.iso === 'MX' && new URL(url).hostname.endsWith('.mx') &&
-    mexicoRegions.some(region => word(countryText, region));
-  const countryClue = mexicanRegion || (rule?.aliases || [country]).some(alias => word(countryText,alias)) ||
+  const cctld = Boolean(rule && rule.iso !== 'CO' && page.hostname.toLowerCase().endsWith('.' + rule.iso.toLowerCase()));
+  const spanishGuadalajara = word(countryText, 'guadalajara') && (word(countryText, 'espana') || word(countryText, 'castilla'));
+  const mexicanCity = rule?.iso === 'MX' && mexicoCities.some(city =>
+    word(countryText, city) && !(normalize(city) === 'guadalajara' && spanishGuadalajara));
+  const mexicanRegion = rule?.iso === 'MX' && (mexicoRegions.some(region => word(countryText, region)) || mexicanCity);
+  const countryClue = cctld || mexicanRegion || (rule?.aliases || [country]).some(alias => word(countryText,alias)) ||
     Boolean(rule?.prefix && (phone.startsWith(rule.prefix) || telephone.startsWith(rule.prefix)));
   const countryVerified = Boolean(structuredCountry || (!structured.countries.length && (inherited?.countryVerified || countryClue)));
   const funeralShiftEvidence = app.slug === 'funeraria' && !/directorio|ranking|\blista de\b|\bmejores funerarias\b/i.test(title) &&
@@ -199,24 +212,38 @@ export function reviewContactPage(html: string, url: string, app: Application, c
   if (spanishAudienceRequired(country) && !/<html\b[^>]*\blang\s*=\s*["']es(?:[-_][^"']*)?["']/i.test(html) &&
       !/\b(?:hablamos espa[ñn]ol|atenci[oó]n en espa[ñn]ol|se habla espa[ñn]ol|servicios en espa[ñn]ol)\b/i.test(text))
     return {contact:null,evidence,reason:'Sin evidencia de atención en español'};
-  const visibleEmailText=decode(channelHtml.replace(/<textarea\b[^>]*>[\s\S]*?<\/textarea>/gi,'').replace(/<[^>]+>/g,' '));
+  const htmlWithCfDecoded = channelHtml
+    .replace(/<(a|span)\b([^>]*)\bdata-cfemail=["']([0-9a-f]+)["']([^>]*)>([\s\S]*?)<\/\1>/gi, (full, _tag, _before, hex) => {
+      const decoded = decodeCfEmail(hex);
+      return decoded.includes('@') ? ` ${decoded} ` : full;
+    });
+  const visibleEmailText=decode(htmlWithCfDecoded.replace(/<textarea\b[^>]*>[\s\S]*?<\/textarea>/gi,'').replace(/<[^>]+>/g,' '));
   const emails:string[]=visibleEmailText.match(/[A-Z0-9.!#$%&'*+\/=?^_`{|}~-]+@[\p{L}\p{M}\p{N}.-]+\.[A-Z]{2,}/giu)||[];
   for(const link of channelHtml.matchAll(/href\s*=\s*["']mailto:([^"'?]+)(?:\?[^"']*)?["']/gi)) {try{emails.push(decodeURIComponent(decode(link[1])));}catch{/* Malformed mail links are ignored. */}}
+  for (const cf of channelHtml.matchAll(/data-cfemail=["']([0-9a-f]+)["']|\/cdn-cgi\/l\/email-protection#([0-9a-f]+)/gi)) {
+    const decoded = decodeCfEmail(cf[1] || cf[2] || '');
+    if (decoded.includes('@')) emails.push(decoded);
+  }
   if (profile !== 'coach') emails.push(...structured.emails);
   const emailHost = page.hostname.replace(/^www\./, '');
   const declared = new Set(profile === 'coach' ? [] : structured.emails.map(normalizeContactEmail));
   for (const link of channelHtml.matchAll(/href\s*=\s*["']mailto:([^"'?]+)(?:\?[^"']*)?["']/gi)) {
     try { declared.add(normalizeContactEmail(decodeURIComponent(decode(link[1])))); } catch {}
   }
+  for (const cf of channelHtml.matchAll(/data-cfemail=["']([0-9a-f]+)["']|\/cdn-cgi\/l\/email-protection#([0-9a-f]+)/gi)) {
+    const decoded = decodeCfEmail(cf[1] || cf[2] || '');
+    if (profile !== 'coach' && decoded.includes('@')) declared.add(normalizeContactEmail(decoded));
+  }
   const illustrativeEmails = new Set([...visibleEmailText.matchAll(
     /(?:\b(?:ej(?:emplo)?|p\.\s*ej|por ejemplo|exemplo|for example|e\.g)\.?\s*[:：]?\s*)([\w.!#$%&'*+/=?^_`{|}~-]+@[\w.-]+\.[a-z]{2,})/gi
   )].map(match => normalizeContactEmail(match[1])));
+  const preferredNormalized = preferredEmail ? normalizeContactEmail(preferredEmail) : '';
   const valid=[...new Set(emails.map(normalizeContactEmail))].filter(email => !illustrativeEmails.has(email) && usableContactEmail(email, page.origin) && !excludedEmails.has(email) && !excludedMailDomains.has(email.split('@')[1]) && !isGovernmentAudience({email}) &&
     !/^(?:filler@|[^@]+@(?:empresa\.mx|tumarca\.com|mailservice\.com)$)/i.test(email) &&
-    (declared.has(email) || (!socialProfile && email.split('@')[1] === emailHost) || (profile === 'coach' && Boolean(main))) &&
+    (declared.has(email) || (!socialProfile && (email.split('@')[1] === emailHost || (preferredNormalized && email === preferredNormalized))) || (profile === 'coach' && Boolean(main))) &&
     (profile !== 'coach' || !/^(?:info|contacto?|contato|administracion|secretaria|hola)@/.test(email)));
   const institutional = /^(?:info|contacto|contact|administracion|secretaria|hola|contato)@/;
-  const email = preferredEmail && valid.includes(preferredEmail) ? preferredEmail :
+  const email = preferredNormalized && valid.includes(preferredNormalized) ? preferredNormalized :
     valid.sort((a, b) => Number(declared.has(b)) - Number(declared.has(a)) ||
       Number(institutional.test(b)) - Number(institutional.test(a)))[0] || '';
   if (profile === 'coach' && !email && !phone) return {contact:null,evidence:{...evidence,volleyballSource:undefined,topicVerified:false},reason:'Perfil técnico sin contacto profesional publicado'};
@@ -260,7 +287,10 @@ export function relevantSearchLinks(document:string,app:Application,country:stri
  const rule=marketFor(country);
  return [...new Set(entries.flatMap(item=>{try{const u=publicUrl(item.url),text=item.text+' '+u.hostname+u.pathname;
   const topic=prospectingTerms(app,country).some(t=>word(text,t));
-  const place=(rule?.aliases||[country]).some(t=>word(text,t))||Boolean(rule && u.hostname.endsWith('.'+rule.iso.toLowerCase()));
+  const spanishGuadalajara = word(text, 'guadalajara') && (word(text, 'espana') || word(text, 'castilla'));
+  const mexicanPlace = rule?.iso === 'MX' && (mexicoRegions.some(region => word(text, region)) ||
+    mexicoCities.some(city => word(text, city) && !(normalize(city) === 'guadalajara' && spanishGuadalajara)));
+  const place=mexicanPlace||(rule?.aliases||[country]).some(t=>word(text,t))||Boolean(rule && u.hostname.endsWith('.'+rule.iso.toLowerCase()));
   return (!excluded.test(u.hostname) || app.slug === 'visibility-ai' && socialBusinessProfile(u))&&!isGovernmentAudience({urls:[u.href]})&&(!isOpenVoley(app)||!volleyballMediaPage(u))&&topic&&place?[u.href]:[];
  }catch{return [];}}))].slice(0,10);
 }

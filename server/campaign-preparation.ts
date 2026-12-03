@@ -127,6 +127,34 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
   }
   const responded = new Set(conversations.filter(c => c.appId === app.id &&
     c.messages.some(m => m.direction === 'inbound')).map(c => c.contactId));
+  for (const thread of previous) {
+    const contact = contactMap.get(thread.contactId);
+    const deadReason = !contact || ['cliente', 'descartado', 'baja_solicitada'].includes(contact.status) || contact.permission === 'revocado'
+      ? 'Contacto fuera de prospección o revocado.'
+      : responded.has(thread.contactId) ? 'Contacto ya respondió.' : undefined;
+    for (const message of thread.messages) {
+      if (message.direction !== 'outbound' || message.replyToProviderId ||
+          !['preparado', 'pendiente'].includes(message.status) || message.attemptedAt || message.sentAt ||
+          message.serviceConfirmationId || message.replacementMessageId || message.campaignRouteClosed ||
+          message.reviewStatus === 'rejected') continue;
+      if (deadReason) {
+        closed.push({ message, reason: deadReason });
+        continue;
+      }
+      if (message.channel === 'email' && thread.messages.some(other => other !== message &&
+          other.direction === 'outbound' && other.channel === 'email' && !other.replyToProviderId &&
+          other.replacementMessageId !== message.id && other.reviewStatus !== 'rejected' &&
+          (other.attemptedAt || other.sentAt || other.serviceConfirmationId))) {
+        closed.push({ message, reason: 'Copia duplicada de correo ya intentado.' });
+        continue;
+      }
+      if ((message.channel === 'email' || message.channel === 'whatsapp') && contact &&
+          alreadyPromoted(app.id, contact.id, message.channel,
+            message.approvedRecipient || message.campaignRecipient || (message.channel === 'whatsapp' ? contact.phone : contact.email) || '')) {
+        closed.push({ message, reason: 'Contacto ya promovido en una campaña anterior.' });
+      }
+    }
+  }
   const countries = campaign.country.split(',').map(normalized);
   const recipientKeyFor = (contact: Contact, channel: PromotionChannel) =>
     channel === 'whatsapp' ? `whatsapp:${whatsappPhone(contact.phone)}` : `email:${contact.email.trim().toLowerCase()}`;

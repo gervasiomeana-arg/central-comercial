@@ -522,4 +522,163 @@ test('maintainCampaignContacts verifies single-page Gmail queued email and recov
   assert.equal(result.status, 0, result.stderr + '\n' + result.stdout);
 });
 
+test('maintainCampaignContacts replaces removed stale email with live published email and closes orphan dead drafts', async t => {
+  const { spawnSync } = await import('node:child_process');
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'central-stale-swap-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+
+  const apps = commercialCatalog();
+  const funeraria = apps.find(a => a.slug === 'funeraria')!;
+  const day = new Date('2026-12-03T16:00:00Z');
+  const goal = {
+    ...defaultGoal('2026-12'),
+    enabled: true,
+    targetClients: 5,
+    directorEnabled: true,
+    countries: ['México'],
+    sendEmail: true,
+    discoverContacts: true,
+  };
+  const [campaign] = goalCampaigns(goal, [funeraria], [], day);
+  Object.assign(campaign, {
+    status: 'activa',
+    autoPrepare: true,
+    autoSendEmail: true,
+    allowPublicEmail: true,
+    channels: ['email'],
+    catalogStrategy: { version: 1, appId: funeraria.id, country: 'México' },
+  });
+
+  const ts = '2026-12-02T15:00:00Z';
+  const staleContact = {
+    id: 'mx-stale-email',
+    orgName: 'Funeraria Centro',
+    contactPerson: '',
+    role: 'Contacto institucional público',
+    orgType: playbook(funeraria).audience,
+    country: 'México',
+    language: 'es',
+    timezone: 'America/Argentina/Buenos_Aires',
+    email: 'viejo@otra.com',
+    phone: '',
+    website: 'https://funerariacentro.com',
+    source: 'https://funerariacentro.com/',
+    sourceReviewDate: ts,
+    audienceSources: { [funeraria.id]: 'https://funerariacentro.com/' },
+    interestedAppIds: [funeraria.id],
+    permission: 'desconocido' as const,
+    outreachBasis: 'public_business_contact' as const,
+    status: 'prospecto' as const,
+    preferredChannel: 'email' as const,
+    assignedTo: 'Central Comercial',
+    notes: '',
+    nextFollowUpDate: null,
+    createdAt: ts,
+    updatedAt: ts,
+    history: [],
+  };
+
+  const discardedContact = {
+    ...staleContact,
+    id: 'mx-discarded-orphan',
+    email: 'baja@descartado.mx',
+    website: 'https://descartado.mx',
+    source: 'https://descartado.mx/',
+    status: 'descartado' as const,
+  };
+
+  const conversations = [
+    {
+      id: 'conv-stale-email',
+      contactId: staleContact.id,
+      appId: funeraria.id,
+      campaignId: campaign.id,
+      channel: 'email' as const,
+      classification: 'sin_clasificar' as const,
+      requiresHumanIntervention: false,
+      createdAt: ts,
+      lastMessageAt: ts,
+      messages: [{
+        id: 'msg-stale-email',
+        conversationId: 'conv-stale-email',
+        direction: 'outbound' as const,
+        channel: 'email' as const,
+        content: 'Hola',
+        campaignRecipient: 'viejo@otra.com',
+        status: 'preparado' as const,
+        createdAt: ts,
+      }],
+    },
+    {
+      id: 'conv-discarded-orphan',
+      contactId: discardedContact.id,
+      appId: funeraria.id,
+      campaignId: campaign.id,
+      channel: 'email' as const,
+      classification: 'sin_clasificar' as const,
+      requiresHumanIntervention: false,
+      createdAt: ts,
+      lastMessageAt: ts,
+      messages: [{
+        id: 'msg-discarded-orphan',
+        conversationId: 'conv-discarded-orphan',
+        direction: 'outbound' as const,
+        channel: 'email' as const,
+        content: 'Hola',
+        status: 'preparado' as const,
+        createdAt: ts,
+      }],
+    },
+  ];
+
+  await fs.writeFile(
+    path.join(directory, 'central_comercial_db.json'),
+    JSON.stringify({
+      monthlySalesGoals: [goal],
+      applications: apps,
+      campaigns: [campaign],
+      contacts: [staleContact, discardedContact],
+      conversations,
+      clients: [],
+      subscriptions: [],
+      payments: [],
+    }),
+  );
+
+  const script = `
+    import assert from 'node:assert/strict';
+    import { db } from './server/db.ts';
+    import { maintainCampaignContacts } from './server/prospect-research.ts';
+    import { hasEligibleCommercialEmail } from './server/commercial-email.ts';
+    import { liveWork } from './server/live-work.ts';
+    const day = new Date('2026-12-03T16:00:00Z');
+    const origNow = Date.now;
+    Date.now = () => day.getTime();
+    try {
+      db.commercialEmailHeartbeat('email-test', true, true, 'sender@example.org');
+      db.prepareCampaignDrafts('${campaign.id}');
+      assert.equal(db.getConversationById('conv-discarded-orphan')?.messages[0]?.reviewStatus, 'rejected');
+      const changed = await maintainCampaignContacts(async url => ({
+        url,
+        text: '<title>Funeraria Centro</title><p>Velatorios en CDMX.</p><a href="mailto:contacto@funerariacentro.com">Correo</a>',
+      }));
+      assert.equal(changed, true);
+      assert.equal(db.getContactById('mx-stale-email')?.email, 'contacto@funerariacentro.com');
+      assert.equal(hasEligibleCommercialEmail(day), true);
+      const emailTask = liveWork(day).tasks.find(t => t.lane === 'email');
+      assert.match(emailTask?.detail || '', /Hay correo habilitado/);
+    } finally {
+      Date.now = origNow;
+    }
+  `;
+  const result = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], {
+    cwd: process.cwd(),
+    env: { ...process.env, CENTRAL_LOCAL_MODE: 'true', CENTRAL_DATA_DIR: directory },
+    encoding: 'utf8',
+    timeout: 15000,
+  });
+  assert.equal(result.status, 0, result.stderr + '\n' + result.stdout);
+});
+
+
 

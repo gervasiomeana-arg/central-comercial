@@ -959,6 +959,8 @@ class DatabaseManager {
           campaign.researchQueries = [...funeralShiftQueries];
           campaign.researchQueryVersion = 2;
           campaign.researchQueryIndex = 0;
+          delete campaign.researchNextAttemptAt;
+          delete campaign.researchSearchFallbackQuery;
           changed = true;
         }
         if (campaign.maxContacts !== undefined || campaign.dailyLimit !== dailyLimit ||
@@ -992,6 +994,13 @@ class DatabaseManager {
           changed = true;
         }
         if(app && repairDiscoveryPlan(c,app)){changed=true;this.addLog('info','contactos','Búsqueda reparada: consultas de prospectos y cola anterior archivada; el cupo global consumido se conserva.',{campaignId:c.id});}
+        if (!c.intelligencePlanId && app?.slug === 'funeraria' && c.researchQueries?.some(q => q.includes('crematorio privado'))) {
+          c.researchQueries = researchQueriesFor(app, c.country);
+          c.researchQueryIndex = 0;
+          delete c.researchNextAttemptAt;
+          delete c.researchSearchFallbackQuery;
+          changed = true;
+        }
         if (!c.intelligencePlanId && app && !campaignStrategyReady({...c,intelligenceEnabled:true},app)) {
           const queries = researchQueriesFor(app,c.country);
           if (queries.length) {
