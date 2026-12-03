@@ -249,4 +249,24 @@ test('a blocked search provider still allows queued prospect pages to be verifie
   });
   assert.deepEqual(contextualReads, [contactPage, root, contactPage]);
   assert.ok(db.getContacts().some(contact => contact.email === 'info@club-con-inicio.test'));
+
+  const throttled = 'https://institucion-temporal.test/';
+  const followUp = 'https://institucion-disponible.test/';
+  campaign.researchQueue = [{url:throttled, attempts:1}, {url:followUp}];
+  const waitForSite = new PublicRateLimit('600', Date.now());
+  await researchGoalProspects(async url => {
+    assert.equal(url, throttled);
+    throw waitForSite;
+  });
+  assert.deepEqual(campaign.researchQueue, [{url:followUp}, {url:throttled, attempts:1, retryAt:waitForSite.retryAt}]);
+  await researchGoalProspects(async url => {
+    assert.equal(url, followUp);
+    return {url, text:'<title>Sitio institucional</title>'};
+  });
+  t.mock.timers.tick(waitForSite.retryAt - Date.now());
+  await researchGoalProspects(async url => {
+    assert.equal(url, throttled);
+    return {url, text:'<title>Sitio institucional</title>'};
+  });
+  assert.equal(campaign.researchQueue.length, 0);
 });

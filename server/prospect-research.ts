@@ -615,8 +615,9 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
         if(error instanceof ResearchQuota){state.status='quota';state.detail='Cupo alcanzado. La página pendiente no se descarta.';}
         else{
           outcome.checked++;reason(outcome,`Página no accesible: ${String(error.message).slice(0,180)}`);queue.splice(index,1);
-          if (error instanceof PublicRateLimit && (candidate.attempts || 0) < 1) {
-            queue.push({...candidate, attempts:1, retryAt:error.retryAt});
+          if (error instanceof PublicRateLimit) {
+            // A provider's retry window is a deferral, even when the page had already been retried.
+            queue.push({...candidate, retryAt:error.retryAt});
           } else if(!/bloqueado/i.test(error.message)&&(candidate.attempts||0)<1)queue.push({...candidate,attempts:1,retryAt:Date.now()+6*60*60*1000});
           else{seenCanonical.add(candidateKey(candidate));campaign.researchSeenUrls=[...seenCanonical].slice(-5000);}
           state.status='waiting';state.detail='Una página no pudo verificarse; se continúa con las demás sin inventar contactos.';
