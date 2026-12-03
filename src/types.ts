@@ -253,6 +253,7 @@ export interface Message {
   providerMessageId?: string;
   replyToProviderId?: string;
   replacementMessageId?: string;
+  whatsappRetryAfter?: number;
   whatsappInvitation?: string;
   campaignRecipient?: string;
   emailFailureAt?: string;

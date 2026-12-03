@@ -26,16 +26,23 @@ export function whatsappAppForDay(now: Date) {
  return offset >= 0 ? whatsappRotation[offset % whatsappRotation.length] : undefined;
 }
 
-export function whatsappDispatchApp(now: Date) {
+export function dailyWhatsAppRecipients(now:Date) {
+ const day = accountingDay(now);
+ const recipients = new Set<string>(), apps = new Set<string>();
+ for (const thread of db.getConversations()) for (const message of thread.messages) {
+  if (message.channel !== 'whatsapp' || message.direction !== 'outbound' || !message.attemptedAt ||
+      !Number.isFinite(Date.parse(message.attemptedAt)) || accountingDay(new Date(message.attemptedAt)) !== day) continue;
+  recipients.add(canonical(message.approvedRecipient || message.campaignRecipient || '') || 'unknown:'+message.id);
+  apps.add(thread.appId);
+ }
+ return {recipients,apps};
+}
+
+export function whatsappDispatchApp(now: Date, allowExisting = false, activity = dailyWhatsAppRecipients(now)) {
  if (!whatsappStatus().ready) return undefined;
  const scheduledApp = whatsappAppForDay(now);
- if (!scheduledApp) return undefined;
- const dayForRotation = accountingDay(now);
- const attemptedThreads = db.getConversations().flatMap(thread => thread.messages.filter(message =>
-  message.channel === 'whatsapp' && message.direction === 'outbound' && message.attemptedAt &&
-  Number.isFinite(Date.parse(message.attemptedAt)) && accountingDay(new Date(message.attemptedAt)) === dayForRotation).map(() => thread));
- if (attemptedThreads.length >= whatsappDailyLimit ||
-     attemptedThreads.some(thread => db.getApplicationById(thread.appId)?.slug !== scheduledApp)) return undefined;
+ if (!scheduledApp || (!allowExisting && activity.recipients.size >= whatsappDailyLimit) ||
+     [...activity.apps].some(id => db.getApplicationById(id)?.slug !== scheduledApp)) return undefined;
  return scheduledApp;
 }
 
@@ -54,7 +61,8 @@ export function claimWhatsApp(id:string,now=new Date()){
  if (!candidates.length) return null;
  const history = db.getConversations();
  const alreadyPromoted = priorMonthlyPromotions(history, report.goal.month);
- const scheduledApp = whatsappDispatchApp(now);
+ const activity = dailyWhatsAppRecipients(now);
+ const scheduledApp = whatsappDispatchApp(now, true, activity);
  if (!scheduledApp) return null;
  const directorUnlimited=unlimitedDirectorOutreach(report.goal);
  const conversations = report.goal.directorEnabled ? orderCommercialConversations(candidates, now, history, 'whatsapp', c => Number(Boolean(db.getContactById(c.contactId)?.volleyballCoach))) : candidates;
@@ -93,6 +101,10 @@ export function claimWhatsApp(id:string,now=new Date()){
    }
    if(!reply&&db.getTasks().some(t=>t.relatedId===conv.id&&t.status==='pendiente'))continue;
    const recipient=whatsappPhone(contact.phone);if(msg.approvedRecipient&&msg.approvedRecipient!==recipient)continue;
+   const previouslyReserved = activity.recipients.has(canonical(recipient));
+   if (activity.recipients.size >= whatsappDailyLimit && !previouslyReserved) continue;
+   if (!reply && previouslyReserved && !msg.whatsappRetryAfter) continue;
+   if (msg.whatsappRetryAfter && now.getTime() < msg.whatsappRetryAfter) continue;
    if (!reply && campaign?.goalMonth && alreadyPromoted(app.id, contact.id, 'whatsapp', recipient)) continue;
    const lease=randomUUID();Object.assign(msg,{sendLease:hash(lease),sendWorker:id,sendDeadline:now.getTime()+120000,status:'envio_intentado',attemptedAt:now.toISOString(),approvedRecipient:recipient});
    if(msg.attemptedAt!>conv.lastMessageAt)conv.lastMessageAt=msg.attemptedAt!;
@@ -111,12 +123,24 @@ export function completeWhatsApp(input:any){
  const providerId = typeof input.providerId === 'string' && input.providerId.trim() && input.providerId.length < 500 ? input.providerId : undefined;
  if (msg.status === 'resultado_desconocido' && msg.providerEvidence &&
      (!accepted || msg.providerMessageId !== providerId)) return {success:true};
- const rejected=input.outcome==='rejected';
+ const unsent = input.outcome === 'lookup_failed_before_send' && !input.providerId && !input.chatId && !msg.providerMessageId && !msg.providerChatId;
+ const rejected=input.outcome==='rejected' || unsent;
  msg.status=accepted?'aceptado_proveedor':rejected?'fallido':'resultado_desconocido';
  msg.providerEvidence=accepted?'WhatsApp confirmó recepción por su servidor (ACK >= 1). No confirma lectura.':
   rejected?'WhatsApp rechazó el envío o el número no tiene cuenta registrada.':'No hubo confirmación de aceptación; no se repite automáticamente.';
  if(typeof input.chatId==='string'&&/^[\w.-]+@(?:c\.us|lid)$/.test(input.chatId))msg.providerChatId=input.chatId;
  if (!accepted && !rejected && providerId) msg.providerMessageId = providerId;
+ if (unsent) {
+  msg.providerEvidence = 'La consulta del número falló antes de solicitar el envío a WhatsApp.';
+  if (!msg.whatsappRetryAfter && !msg.replacementMessageId && !msg.replyToProviderId) {
+   const retryId = randomUUID();
+   conv.messages.push({id:retryId, conversationId:conv.id, channel:'whatsapp', direction:'outbound',
+    content:msg.content, status:'preparado', createdAt:new Date().toISOString(), approvedRecipient:msg.approvedRecipient,
+    reviewStatus:msg.reviewStatus, reviewedAt:msg.reviewedAt, reviewedBy:msg.reviewedBy,
+    whatsappRetryAfter:Date.now()+60000});
+   msg.replacementMessageId = retryId;
+  }
+ }
  const campaign = conv.campaignId ? db.getCampaignById(conv.campaignId) : undefined;
  if (accepted) {
   msg.providerMessageId = msg.serviceConfirmationId = input.providerId;

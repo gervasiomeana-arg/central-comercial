@@ -1,7 +1,7 @@
 import { db } from './db.js';
 import { emailPublicationRetryAt, getPublicConsultation, isEmailPublicationReviewRunning } from './prospect-research.js';
 import { getCommercialEmailDispatch, getInboxReview, hasEligibleCommercialEmail } from './commercial-email.js';
-import { whatsappAppForDay, whatsappDailyLimit, whatsappStatus } from './commercial-whatsapp.js';
+import { dailyWhatsAppRecipients, whatsappAppForDay, whatsappDailyLimit, whatsappStatus } from './commercial-whatsapp.js';
 import { campaignWhatsAppPaused } from '../src/whatsapp-policy.js';
 import { campaignAudienceAllowed } from './campaign-audience.js';
 import { campaignEmailRecipients } from './campaign-preparation.js';
@@ -53,7 +53,7 @@ export function liveWork(now: Date): WorkActivity {
   const waApp = raw.applications.find(app => app.slug === waSlug)?.name;
   const day = accountingDay(now);
   const waAppsToday = new Set<string>();
-  let waAttempts = 0;
+  const waRecipients = dailyWhatsAppRecipients(now).recipients.size;
   let waUnconfirmed = 0;
   const queued = {email:0, whatsapp:0};
   const emailWaitReasons = { verifyEmail: 0, audience: 0, hold: 0, manual: 0, paused: 0, other: 0 };
@@ -75,7 +75,6 @@ export function liveWork(now: Date): WorkActivity {
       const attemptedAt = message.attemptedAt;
       if (lane === 'whatsapp' && attemptedAt && Number.isFinite(Date.parse(attemptedAt)) &&
           accountingDay(new Date(attemptedAt)) === day) {
-        waAttempts++;
         if (message.status === 'resultado_desconocido') waUnconfirmed++;
         waAppsToday.add(thread.appId);
       }
@@ -226,12 +225,12 @@ export function liveWork(now: Date): WorkActivity {
     set('email', 'waiting', `${queued.email} pendientes no habilitados${parts.length ? ` (${parts.join(', ')})` : ''}.`);
   } else set('email', 'waiting', 'Sin promociones de correo pendientes.');
 
-  const countText = `${waAttempts} de ${whatsappDailyLimit} intentos hoy` + (waApp ? ' · ' + waApp : '');
+  const countText = `${waRecipients} de ${whatsappDailyLimit} destinatarios hoy` + (waApp ? ' · ' + waApp : '');
   if (inFlight.whatsapp) set('whatsapp', 'working', 'Intento iniciado · ' + inFlight.whatsapp.detail, inFlight.whatsapp.at);
   else if (campaignWhatsAppPaused) set('whatsapp', 'paused', 'Promociones por WhatsApp pausadas.');
-  else if (waAttempts >= whatsappDailyLimit && waUnconfirmed) {
+  else if (waRecipients >= whatsappDailyLimit && waUnconfirmed) {
     set('whatsapp', 'stalled', `${countText} · ${waUnconfirmed} sin confirmación de WhatsApp.`);
-  } else if (waAttempts >= whatsappDailyLimit) set('whatsapp', 'complete', countText);
+  } else if (waRecipients >= whatsappDailyLimit) set('whatsapp', 'complete', countText);
   else if (!wa.ready) set('whatsapp', 'blocked', 'WhatsApp no confirma conexión. ' + countText);
   else if (waAppsToday.size && [...waAppsToday].some(id => apps.get(id)?.slug !== waSlug)) {
     set('whatsapp', 'waiting', 'La rotación de hoy ya tiene intentos de otra aplicación. ' + countText);

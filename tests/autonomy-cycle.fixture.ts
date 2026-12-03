@@ -8,7 +8,7 @@ import {JarvisQueue} from '../server/openjarvis.js';
 import {configureIntelligence,intelligenceCycle} from '../server/intelligence-cycle.js';
 import {researchGoalProspects} from '../server/prospect-research.js';
 import {claimCommercialEmail,completeCommercialEmail,importCommercialReply} from '../server/commercial-email.js';
-import {whatsappHeartbeat,claimWhatsApp,completeWhatsApp,whatsappRouting,importWhatsAppReply} from '../server/commercial-whatsapp.js';
+import {whatsappHeartbeat,claimWhatsApp,dailyWhatsAppRecipients,completeWhatsApp,whatsappRouting,importWhatsAppReply} from '../server/commercial-whatsapp.js';
 import {commercialWhatsAppRunner} from '../desktop/whatsapp-commercial.mjs';
 import {accountingDay} from '../src/ledger.js';
 import express from 'express';
@@ -45,10 +45,20 @@ contact.whatsappConsent={granted:true,at:now.toISOString(),evidence:'Consentimie
 whatsappHeartbeat('wa',true,'5492235802743');
 assert.equal(db.saveCampaign(campaign,true).campaign.status,'activa');
 const stateDir=path.join(process.env.CENTRAL_DATA_DIR!,'wa-fixture');fs.mkdirSync(stateDir);
-class FakeClient extends EventEmitter{sent=0;async getNumberId(){return {_serialized:'5491100000001@c.us'};}async sendMessage(){this.sent++;const id='wa-simulated-'+this.sent;this.emit('message_ack',{id:{_serialized:id}},1);return {id:{_serialized:id},ack:1};}}
+class FakeClient extends EventEmitter{sent=0;lookups=0;async getNumberId(){if(++this.lookups===1)throw new Error('temporary lookup failure');return {_serialized:'5491100000001@c.us'};}async sendMessage(){this.sent++;const id='wa-simulated-'+this.sent;this.emit('message_ack',{id:{_serialized:id}},1);return {id:{_serialized:id},ack:1};}}
 const transport=new FakeClient();
 const runner=commercialWhatsAppRunner({client:transport,stateDir,call:async(action:string,input:any={})=>{switch(action){case'claim':return {job:claimWhatsApp('wa')};case'complete':return completeWhatsApp({...input,workerId:'wa'});case'routing':return {routes:whatsappRouting()};case'inbound':return importWhatsAppReply(input);default:throw new Error('Unexpected simulated operation');}}});
-await runner.tick();assert.equal(transport.sent,1);
+await runner.tick();assert.equal(transport.sent,0);
+const waThread=db.getConversations().find(c=>c.contactId==='wa-contact')!;
+assert.ok(waThread.messages[0].replacementMessageId);
+for(let i=0;i<10;i++)waThread.messages.push({...waThread.messages[0],id:'reserved-'+i,approvedRecipient:'54911000001'+String(i%9).padStart(2,'0')});
+assert.equal(dailyWhatsAppRecipients(new Date()).recipients.size,10);
+assert.equal(claimWhatsApp('wa'),null);
+mock.timers.tick(60001);
+whatsappHeartbeat('wa',true,'5492235802743');
+await runner.tick();
+assert.equal(transport.sent,1);
+assert.equal(dailyWhatsAppRecipients(new Date()).recipients.size,10);
 const route=whatsappRouting().find(r=>r.conversationId===db.getConversations().find(c=>c.contactId==='wa-contact')!.id)!;
 transport.emit('message',{from:route.chatId,id:{_serialized:'wa-inquiry-fixture'},body:'Quiero información de los servicios',fromMe:false});
 await runner.tick();assert.equal(transport.sent,2);await runner.tick();assert.equal(transport.sent,2);

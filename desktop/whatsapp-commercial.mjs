@@ -62,8 +62,11 @@ async function boundedWhatsAppOperation(operation, timeoutMs, message) {
 }
 
 export async function sendWithAck(client,job,onChat,timeoutMs=60000){
- const chat = await boundedWhatsAppOperation(() => client.getNumberId(job.recipient), 10_000,
+ let chat;
+ try {
+  chat = await boundedWhatsAppOperation(() => client.getNumberId(job.recipient), 10_000,
   'WhatsApp no terminó de resolver el destinatario.');
+ } catch { return {outcome:'lookup_failed_before_send'}; }
  if(!chat)return {outcome:'rejected'};
  return sendToChatWithAck(client,chat._serialized,job.content,onChat,timeoutMs,15_000);
 }
