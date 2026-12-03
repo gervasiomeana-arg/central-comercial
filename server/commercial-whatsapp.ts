@@ -85,8 +85,8 @@ export function claimWhatsApp(id:string,now=new Date()){
     if(campaign.mode!=='automatico'&&msg.reviewStatus!=='approved')continue;
     const unlimited=directorUnlimited&&unlimitedCampaignOutreach(campaign);
     if(!unlimited&&campaign.dailyLimit<1)continue;
-    const day=new Intl.DateTimeFormat('en-CA',{timeZone:campaign.timezone}).format(now),time=new Intl.DateTimeFormat('en-GB',{timeZone:campaign.timezone,hour:'2-digit',minute:'2-digit',hour12:false}).format(now);
-    if(day<campaign.startDate||day>campaign.endDate||(!unlimited&&(time<campaign.sendWindowStart||time>=campaign.sendWindowEnd)))continue;
+    const day = new Intl.DateTimeFormat('en-CA', {timeZone:campaign.timezone}).format(now);
+    if (day < campaign.startDate || day > campaign.endDate) continue;
     // The global 10-attempt rotation applies before any job is claimed.
     // Existing campaign-specific WhatsApp safeguards can only reduce that ceiling.
     if (campaign.maxContacts !== undefined) {

@@ -550,11 +550,10 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
     // Finish known leads promptly and keep a turn for fresh discovery.
     const queuedCampaign = eligible.find(c => readyForReview.has(c.id));
     const searchCampaign = eligible.find(c => !readyForReview.has(c.id));
-    const campaign = prioritizeWaApp && !eligible.some(c => readyForReview.has(c.id) && db.getApplicationById(c.appId)?.slug === prioritizeWaApp)
-      ? eligible[0]
-      : consecutiveQueueReviews < 2
-        ? queuedCampaign || searchCampaign
-        : searchCampaign || queuedCampaign;
+    // WhatsApp priority orders each group, but must not suppress the other group's turn.
+    const campaign = consecutiveQueueReviews < 2
+      ? queuedCampaign || searchCampaign
+      : searchCampaign || queuedCampaign;
     if (campaign) consecutiveQueueReviews = readyForReview.has(campaign.id) ? consecutiveQueueReviews + 1 : 0;
     if(!campaign){
       const searchBlocked = Boolean(state.blocked && state.fallbackBlocked);

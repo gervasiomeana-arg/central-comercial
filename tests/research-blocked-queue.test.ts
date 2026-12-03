@@ -333,4 +333,25 @@ test('a blocked search provider still allows queued prospect pages to be verifie
   assert.equal(recoveredAfterDdg202, 1);
   assert.equal(raw.researchState.fallbackBlocked, undefined);
   assert.equal(raw.researchState.fallbackBlockedAt, undefined);
+
+  // An empty WhatsApp queue must not starve ready pages for other apps.
+  const { whatsappAppForDay, whatsappHeartbeat } = await import('../server/commercial-whatsapp.js');
+  const { TEST_RECIPIENTS } = await import('../server/channelTests.js');
+  const appOfDay = whatsappAppForDay(new Date());
+  assert.ok(appOfDay);
+  whatsappHeartbeat('research-fixture', true, TEST_RECIPIENTS.whatsapp);
+  goal.countries = ['Argentina', 'México'];
+  raw.monthlySalesGoals = [goal];
+  raw.conversations = [];
+  raw.campaigns = goalCampaigns(goal, db.getApplications(), []);
+  const ready = raw.campaigns.find(entry => db.getApplicationById(entry.appId)?.slug !== appOfDay)!;
+  assert.ok(raw.campaigns.some(entry => db.getApplicationById(entry.appId)?.slug === appOfDay));
+  ready.researchQueue = [{ url: 'https://pagina-oficial-en-cola.test/contacto' }];
+  const checkedWithWhatsApp: string[] = [];
+  await researchGoalProspects(async url => {
+    checkedWithWhatsApp.push(url);
+    return {url, text: '<rss><channel></channel></rss>'};
+  });
+  assert.deepEqual(checkedWithWhatsApp, ['https://pagina-oficial-en-cola.test/contacto']);
+
 });
