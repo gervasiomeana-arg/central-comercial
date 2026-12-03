@@ -30,14 +30,16 @@ export function publicUrl(value: string) {
   if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443') || net.isIP(url.hostname) || !url.hostname.includes('.') || /\.(local|internal|localhost)$/i.test(url.hostname)) throw new Error('Solo se investigan sitios públicos HTTPS.');
   url.hash = ''; return url;
 }
+export const searchRetryInterval = 5 * 60_000;
+
 export class PublicRateLimit extends Error {
   readonly retryAt: number;
 
-  constructor(retryAfter?: string, now = Date.now()) {
+  constructor(retryAfter?: string, now = Date.now(), defaultInterval = 30 * 60_000) {
     super('La fuente pública pidió esperar antes de volver a consultar (HTTP 429).');
     const requested = retryAfter && /^\d+$/.test(retryAfter)
       ? now + Number(retryAfter) * 1000 : Date.parse(retryAfter || '');
-    this.retryAt = Math.max(now + 30 * 60_000, Number.isFinite(requested) ? requested : 0);
+    this.retryAt = Math.max(now + defaultInterval, Number.isFinite(requested) ? requested : 0);
   }
 }
 
@@ -74,7 +76,10 @@ async function fetchPublicPage(value: string, signal: AbortSignal, redirects: nu
         fetchPublicPage(new URL(response.headers.location, url).href, signal, redirects + 1).then(resolve, reject); return;
       }
       if (status === 429) {
-        const limit = new PublicRateLimit(response.headers['retry-after']);
+        const isSearch = (url.hostname === 'www.bing.com' && url.pathname === '/search') ||
+          (url.hostname === 'html.duckduckgo.com' && url.pathname === '/html/');
+        const limit = new PublicRateLimit(response.headers['retry-after'], Date.now(),
+          isSearch ? searchRetryInterval : undefined);
         for (const [host, previous] of publicRateLimits) {
           if (previous.retryAt <= Date.now()) publicRateLimits.delete(host);
         }

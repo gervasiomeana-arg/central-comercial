@@ -152,6 +152,9 @@ test('a blocked search provider still allows queued prospect pages to be verifie
   assert.equal(raw.researchState.primaryRetryAt, Date.now() + 5 * 60_000);
   assert.ok(raw.researchState.fallbackRetryAt! > Date.now() + 5 * 60_000);
   delete raw.researchState.primaryRetryAt;
+  await researchGoalProspects(async () => { throw new Error('socket hang up'); });
+  assert.equal(raw.researchState.primaryRetryAt, Date.now() + 5 * 60_000);
+  delete raw.researchState.primaryRetryAt;
 
   for (const entry of raw.campaigns) {
     entry.researchQueue = [];

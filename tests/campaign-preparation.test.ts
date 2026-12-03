@@ -156,6 +156,19 @@ test('prioriza WhatsApp y conserva el lugar del borrador reasignado', () => {
   assert.equal(prepareCampaign(oneRecipient, app, [granted], [emailDraft], now).drafts.length, 0);
 });
 
+test('keeps WhatsApp drafts when the dispatcher is temporarily unavailable', () => {
+  const lead = contact('one', optIn);
+  const [draft] = prepareCampaign(whatsappCampaign, app, [lead], [], now).drafts;
+  assert.equal(draft.channel, 'whatsapp');
+
+  const offline = prepareCampaign(whatsappCampaign, app, [lead], [draft], now, undefined, false);
+  assert.equal(offline.moves.length, 0);
+  assert.equal(offline.drafts.length, 0);
+
+  const disabled = prepareCampaign({...whatsappCampaign, autoSendWhatsApp: false}, app, [lead], [draft], now, undefined, false);
+  assert.equal(disabled.moves[0]?.channel, 'email');
+});
+
 test('reintenta un error temporal 4xx una sola vez y cierra ante rebote definitivo sin reenviar', () => {
   const originalContact = contact('one');
   const emailCampaign = { ...campaign, autoSendEmail: true };

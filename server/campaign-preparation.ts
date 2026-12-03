@@ -265,8 +265,9 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
       if (campaign.mode === 'automatico' && !thread.requiresHumanIntervention && !message.reviewStatus &&
           ['preparado', 'pendiente'].includes(message.status) && !message.attemptedAt &&
           !message.sentAt && !message.serviceConfirmationId) {
+        // The daily rotation and worker readiness determine dispatch, not whether a WhatsApp draft stays in its queue.
         const channel = message.channel === 'email' && preferWhatsApp && whatsappSlot && whatsappAllowed && campaign.autoSendWhatsApp
-          ? 'whatsapp' : message.channel === 'whatsapp' && (!whatsappAllowed || !preferWhatsApp) && emailUsable && campaign.autoSendEmail
+          ? 'whatsapp' : message.channel === 'whatsapp' && (!whatsappAllowed || campaign.autoSendWhatsApp === false) && emailUsable && campaign.autoSendEmail
             ? 'email' : undefined;
         if (channel) {
           const key = recipientKeyFor(contact, channel);

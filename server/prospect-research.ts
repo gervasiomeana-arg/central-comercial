@@ -11,7 +11,7 @@ import {searchRequest} from './discovery-plan.js';
 import {campaignStrategyReady} from './sales-director.js';
 import { db } from './db.js';
 import { accountingDay } from '../src/ledger.js';
-import { fetchPublicText, relevantSearchLinks, contactLinks, reviewContactPage, publicUrl, PublicRateLimit } from './public-web.js';
+import { fetchPublicText, relevantSearchLinks, contactLinks, reviewContactPage, publicUrl, PublicRateLimit, searchRetryInterval } from './public-web.js';
 import { normalize, researchQueriesFor } from './sales-director.js';
 import type { Application, Contact, ResearchCandidate, ResearchOutcome } from '../src/types.js';
 
@@ -495,7 +495,7 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
     // A spent quota is a scheduling condition, never a network failure.
     if(state.lastError==='Cupo diario de investigación alcanzado.')delete state.lastError;
     if (state.blocked && state.lastError === 'Acceso bloqueado por el sitio (429). No se intentará evadirlo.') {
-      const limit = new PublicRateLimit();
+      const limit = new PublicRateLimit(undefined, Date.now(), searchRetryInterval);
       delete state.blocked;
       delete state.blockedAt;
       state.lastError = limit.message;
@@ -657,8 +657,7 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
         // Back off the failed provider across campaigns. Existing candidate pages can still be reviewed.
         const retryField=useAlternate?'fallbackRetryAt':'primaryRetryAt';
         if (!(useAlternate ? state.fallbackBlocked : state.blocked)) {
-          const temporaryConnectionError = /tiempo de consulta agotado|interrumpió la consulta|ETIMEDOUT|ECONNRESET|EAI_AGAIN|Sitio no disponible \(5\d\d\)|listado público compatible/i.test(state.lastError);
-          state[retryField] = Date.now() + (temporaryConnectionError ? 5 : 30) * 60_000;
+          state[retryField] = Date.now() + searchRetryInterval;
         }
         db.addLog('warning','contactos','La consulta pública no pudo completarse.',{campaignId:campaign.id,query,reason:state.lastError});
         return;
