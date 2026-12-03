@@ -126,7 +126,7 @@ function organizationData(html:string) {
   }
   return found;
 }
-export function reviewContactPage(html: string, url: string, app: Application, country: string, now=new Date(), context?:ResearchEvidence, excludedEmails: ReadonlySet<string> = new Set(), excludedMailDomains: ReadonlySet<string> = new Set()) {
+export function reviewContactPage(html: string, url: string, app: Application, country: string, now=new Date(), context?:ResearchEvidence, excludedEmails: ReadonlySet<string> = new Set(), excludedMailDomains: ReadonlySet<string> = new Set(), preferredEmail?: string) {
   const clean=html.replace(/<!--[\s\S]*?-->/g,'').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'').replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi,'');
   const text=decode(clean.replace(/<[^>]+>/g,' ')).replace(/\s+/g,' ');
   const hostname = hostKey(url);
@@ -204,8 +204,9 @@ export function reviewContactPage(html: string, url: string, app: Application, c
     (declared.has(email) || (!socialProfile && email.split('@')[1] === emailHost) || (profile === 'coach' && Boolean(main))) &&
     (profile !== 'coach' || !/^(?:info|contacto?|contato|administracion|secretaria|hola)@/.test(email)));
   const institutional = /^(?:info|contacto|contact|administracion|secretaria|hola|contato)@/;
-  const email = valid.sort((a, b) => Number(declared.has(b)) - Number(declared.has(a)) ||
-    Number(institutional.test(b)) - Number(institutional.test(a)))[0] || '';
+  const email = preferredEmail && valid.includes(preferredEmail) ? preferredEmail :
+    valid.sort((a, b) => Number(declared.has(b)) - Number(declared.has(a)) ||
+      Number(institutional.test(b)) - Number(institutional.test(a)))[0] || '';
   if (profile === 'coach' && !email && !phone) return {contact:null,evidence:{...evidence,volleyballSource:undefined,topicVerified:false},reason:'Perfil técnico sin contacto profesional publicado'};
   if(!email&&!phone)return {contact:null,evidence,reason:'Sin email ni enlace de WhatsApp publicados'};
   const additional=inherited?` Actividad y país contrastados también en ${inherited.url}.`:'';

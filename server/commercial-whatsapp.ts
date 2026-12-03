@@ -105,14 +105,18 @@ export function claimWhatsApp(id:string,now=new Date()){
 export function completeWhatsApp(input:any){
  const conv=db.getConversationById(input.conversationId),msg=conv?.messages.find(m=>m.id===input.messageId);
  if(!conv||!msg||msg.channel!=='whatsapp'||typeof input.lease!=='string'||msg.sendLease!==hash(input.lease)||msg.sendWorker!==input.workerId)throw new Error('Intento WhatsApp no válido.');
- if(['aceptado_proveedor','fallido','resultado_desconocido'].includes(msg.status)&&msg.providerEvidence)return {success:true};
+ if(['aceptado_proveedor','fallido'].includes(msg.status)&&msg.providerEvidence)return {success:true};
  if(!['envio_intentado','resultado_desconocido'].includes(msg.status))throw new Error('El intento ya terminó.');
  const accepted=input.outcome==='accepted'&&Number.isInteger(input.ack)&&input.ack>=1&&typeof input.providerId==='string'&&input.providerId.trim().length>0&&input.providerId.length<500&&typeof input.chatId==='string'&&/^[\w.-]+@(?:c\.us|lid)$/.test(input.chatId);
+ const providerId = typeof input.providerId === 'string' && input.providerId.trim() && input.providerId.length < 500 ? input.providerId : undefined;
+ if (msg.status === 'resultado_desconocido' && msg.providerEvidence &&
+     (!accepted || msg.providerMessageId !== providerId)) return {success:true};
  const rejected=input.outcome==='rejected';
  msg.status=accepted?'aceptado_proveedor':rejected?'fallido':'resultado_desconocido';
  msg.providerEvidence=accepted?'WhatsApp confirmó recepción por su servidor (ACK >= 1). No confirma lectura.':
   rejected?'WhatsApp rechazó el envío o el número no tiene cuenta registrada.':'No hubo confirmación de aceptación; no se repite automáticamente.';
  if(typeof input.chatId==='string'&&/^[\w.-]+@(?:c\.us|lid)$/.test(input.chatId))msg.providerChatId=input.chatId;
+ if (!accepted && !rejected && providerId) msg.providerMessageId = providerId;
  const campaign = conv.campaignId ? db.getCampaignById(conv.campaignId) : undefined;
  if (accepted) {
   msg.providerMessageId = msg.serviceConfirmationId = input.providerId;

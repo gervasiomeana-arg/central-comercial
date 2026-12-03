@@ -16,6 +16,8 @@ test('a blocked search provider still allows queued prospect pages to be verifie
   const {db} = await import('../server/db.js');
   const {maintainCampaignContacts, researchGoalProspects} = await import('../server/prospect-research.js');
   const raw = db.getRaw();
+  const before = new Date(accountingDay() + 'T12:00:00-03:00').getTime();
+  t.mock.timers.enable({apis: ['Date'], now: before});
   const day = accountingDay(), month = day.slice(0, 7);
   const goal = {...defaultGoal(month), enabled: true, directorEnabled: true, targetClients: 5, countries: ['Argentina']};
   raw.monthlySalesGoals = [goal];
@@ -37,6 +39,10 @@ test('a blocked search provider still allows queued prospect pages to be verifie
   const campaign = raw.campaigns.find(c => c.appId === 'app-open-voley')!;
   const page = 'https://club-simulado.test/contacto';
   campaign.researchQueue = [{url: page}];
+  const savedStrategy = campaign.catalogStrategy;
+  campaign.intelligenceEnabled = true;
+  delete campaign.intelligencePlanId;
+  delete campaign.catalogStrategy;
   const visited: string[] = [];
   const fetcher = async (url: string) => {
     visited.push(url);
@@ -65,14 +71,14 @@ test('a blocked search provider still allows queued prospect pages to be verifie
   assert.equal(raw.researchState.pagesReviewed, 2);
   assert.equal(raw.researchState.prospectsCreated, 1);
   assert.equal(db.getAutonomousRunReport().research?.prospectsCreated, 1);
+  campaign.catalogStrategy = savedStrategy;
 
   const { PublicRateLimit } = await import('../server/public-web.js');
   delete raw.researchState.blocked;
   for (const entry of raw.campaigns) entry.researchQueue = [];
   raw.researchState.fallbackBlocked = true;
-  const before = Date.now();
-  t.mock.timers.enable({apis: ['Date'], now: before});
-  const limit = new PublicRateLimit('7200', before);
+  const searchStarted = Date.now();
+  const limit = new PublicRateLimit('7200', searchStarted);
   let searches = 0;
   const provider = async (url: string) => {
     assert.match(url, /^https:\/\/www\.bing\.com\/search/);
@@ -82,7 +88,7 @@ test('a blocked search provider still allows queued prospect pages to be verifie
   };
   await researchGoalProspects(provider);
   assert.equal(raw.researchState.blocked, undefined);
-  assert.equal(raw.researchState.searchRetryAt, before + 2 * 3600000);
+  assert.equal(raw.researchState.searchRetryAt, searchStarted + 2 * 3600000);
   await researchGoalProspects(provider);
   assert.equal(searches, 1);
   campaign.researchQueue = [{ url: 'https://otro-club-simulado.test/' }];
@@ -221,10 +227,26 @@ test('a blocked search provider still allows queued prospect pages to be verifie
   await maintainCampaignContacts(async url => ({
     url,
     text: '<title>Club de Voleibol Argentina</title><h1>Club de Voleibol Argentina</h1>' +
-      (url.endsWith('/contacto-nuevo') ? '<a href="mailto:info@club-anterior.test">Correo</a>' :
+      (url.endsWith('/contacto-nuevo') ? '<a href="mailto:contacto@club-anterior.test">Otra casilla</a><a href="mailto:info@club-anterior.test">Correo verificado</a>' :
         '<a href="/contacto-nuevo">Contacto actualizado</a>'),
   }));
   assert.equal(coach.source, 'https://club-anterior.test/contacto-nuevo');
   assert.equal(coach.email, 'info@club-anterior.test');
   assert.equal(db.getContactById(coach.id)?.emailPublicationReview?.result, 'verified');
+
+  for (const entry of raw.campaigns) entry.researchQueue = [];
+  raw.researchState.blocked = true;
+  raw.researchState.fallbackBlocked = true;
+  const root = 'https://club-con-inicio.test/';
+  const contactPage = root + 'contacto';
+  campaign.researchQueue = [{url:contactPage}];
+  const contextualReads: string[] = [];
+  for (let step = 0; step < 3; step++) await researchGoalProspects(async url => {
+    contextualReads.push(url);
+    return {url, text:url === root ?
+      '<title>Club de Voleibol Argentina</title><h1>Club de Voleibol Argentina</h1>' :
+      '<title>Contacto</title><a href="mailto:info@club-con-inicio.test">Correo institucional</a>'};
+  });
+  assert.deepEqual(contextualReads, [contactPage, root, contactPage]);
+  assert.ok(db.getContacts().some(contact => contact.email === 'info@club-con-inicio.test'));
 });

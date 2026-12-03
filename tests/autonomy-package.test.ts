@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {EventEmitter} from 'node:events';
+import {createHash} from 'node:crypto';
 import {commercialWhatsAppRunner,sendWithAck} from '../desktop/whatsapp-commercial.mjs';
 import {localRequestAllowed} from '../server/local-boundary.js';
 test('ciclo aislado completo: estrategia, investigación, email, WhatsApp autorizado, consulta, cliente y cuenta corriente',()=>{
@@ -33,4 +34,58 @@ test('un intento WhatsApp incierto no se repite después de reiniciar y no se le
   recovered.getMessageById = async () => ({id:{_serialized:'different'}, ack:1});
   assert.equal((await sendWithAck(recovered,job,async()=>{},1)).outcome,'unknown');
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+
+test('una confirmación tardía de WhatsApp actualiza el mismo intento sin reenviarlo', async t => {
+ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'central-wa-late-ack-'));
+ const previousDataDir = process.env.CENTRAL_DATA_DIR;
+ process.env.CENTRAL_DATA_DIR = dir;
+ t.after(() => {
+  if (previousDataDir === undefined) delete process.env.CENTRAL_DATA_DIR;
+  else process.env.CENTRAL_DATA_DIR = previousDataDir;
+  fs.rmSync(dir, {recursive:true, force:true});
+ });
+ const {db} = await import('../server/db.js');
+ const {completeWhatsApp} = await import('../server/commercial-whatsapp.js');
+ const job = {conversationId:'late-chat', messageId:'late-message', lease:'intento-1', recipient:'5491100000001', content:'Simulación'};
+ const at = new Date().toISOString();
+ const message = {id:job.messageId, conversationId:job.conversationId, channel:'whatsapp', direction:'outbound',
+  content:job.content, createdAt:at, attemptedAt:at, status:'envio_intentado',
+  sendLease:createHash('sha256').update(job.lease).digest('hex'), sendWorker:'fixture'};
+ db.getRaw().conversations.push({id:job.conversationId, appId:'app-open-voley', contactId:'simulado',
+  channel:'whatsapp', classification:'sin_clasificar', requiresHumanIntervention:false,
+  createdAt:at, lastMessageAt:at, messages:[message]} as ReturnType<typeof db.getRaw>['conversations'][number]);
+ let sends = 0, pending = true;
+ const providerId = 'id-del-mensaje-original';
+ const client = Object.assign(new EventEmitter(), {
+  getNumberId: async () => ({_serialized:'5491100000001@c.us'}),
+  sendMessage: async () => { sends++; return {id:{_serialized:providerId}, ack:0}; },
+ });
+ const api = async (action:string, input?:object) => {
+  if (action === 'claim') {
+   const next = pending ? job : null;
+   pending = false;
+   return {job:next};
+  }
+  if (action === 'routing') return {routes:[]};
+  return completeWhatsApp({...input, workerId:'fixture'});
+ };
+ const current = () => db.getConversationById(job.conversationId)!.messages[0];
+ const start = () => commercialWhatsAppRunner({client,stateDir:dir,call:api,ackTimeoutMs:1});
+ let runner = start();
+ await runner.tick();
+ assert.equal(current().status, 'resultado_desconocido');
+ assert.equal(current().providerMessageId, providerId);
+ runner.close();
+ runner = start();
+ t.after(() => runner.close());
+ client.emit('message_ack', {id:{_serialized:'otro-mensaje'}}, 1);
+ await runner.tick();
+ assert.equal(current().status, 'resultado_desconocido');
+ client.emit('message_ack', {id:{_serialized:providerId}}, 1);
+ await runner.tick();
+ assert.equal(current().status, 'aceptado_proveedor');
+ assert.equal(current().serviceConfirmationId, providerId);
+ assert.equal(sends, 1);
 });

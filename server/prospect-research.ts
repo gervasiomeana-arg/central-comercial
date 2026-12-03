@@ -243,7 +243,8 @@ async function recheckCampaignContact(contact: Contact, app: Application, now: n
       if (db.getSchedulerState().automationsPaused) return updated;
       if (!page || host(page.url) !== host(site.href)) continue;
       anyFetched = true;
-      const result = reviewContactPage(page.text, page.url, app, contact.country, new Date(now), context);
+      const result = reviewContactPage(page.text, page.url, app, contact.country, new Date(now), context,
+        undefined, undefined, emailPending ? normalizeContactEmail(contact.email) : undefined);
       if (!context?.topicVerified || result.evidence.topicVerified) context = result.evidence;
       if (emailPending || !isOpenVoley(app) || !contact.volleyballCoach) {
         for (const link of contactLinks(page.text, page.url, isOpenVoley(app))) if (!pages.includes(link)) pages.push(link);
@@ -399,13 +400,13 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
     const now = Date.now();
     const readyForReview = new Set<string>();
     const eligible=campaigns.filter(c=>{
-      if(!campaignStrategyReady(c,db.getApplicationById(c.appId)))return false;
       if(c.researchDay!==day){c.researchDay=day;c.researchCount=0;c.researchQueriesToday=0;}
       if(c.researchQueue?.some(item=>(item.retryAt||0)<=now)) {
         readyForReview.add(c.id);
         return true;
       }
-      return (c.researchNextAttemptAt||0)<=now && (primaryAvailable || fallbackAvailable);
+      return (c.researchNextAttemptAt||0)<=now && (primaryAvailable || fallbackAvailable) &&
+        campaignStrategyReady(c,db.getApplicationById(c.appId));
     }).sort((a,b)=>(lastAppResearch.get(a.appId)||'').localeCompare(lastAppResearch.get(b.appId)||'')
       || (a.lastResearchAt||'').localeCompare(b.lastResearchAt||''));
     // Finish known leads promptly and keep a turn for fresh discovery.
@@ -453,10 +454,10 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
       finally { publicConsultation = undefined; }
     };
     const outcome:ResearchOutcome={at:new Date().toISOString(),query:'',created:0,reused:0,checked:0,reasons:{}};
-    const enqueue=(candidate:ResearchCandidate,priority=false)=>{
+    const enqueue=(candidate:ResearchCandidate,priority=false,withNewEvidence=false)=>{
       try{candidate.url=publicUrl(candidate.url).href;}catch{return;}
       const key=candidateKey(candidate);
-      if(!seenCanonical.has(key)&&!queue.some(item=>candidateKey(item)===key)){if(priority)queue.unshift(candidate);else queue.push(candidate);}
+      if((withNewEvidence||!seenCanonical.has(key))&&!queue.some(item=>candidateKey(item)===key)){if(priority)queue.unshift(candidate);else queue.push(candidate);}
     };
     let index=queue.findIndex(item=>(item.retryAt||0)<=Date.now());
     if(index<0){
@@ -599,9 +600,14 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
           if(context.topicVerified && !reviewed.contact?.volleyballCoach){
           for(const url of contactLinks(page.text,page.url,isOpenVoley(app)).reverse())if(url!==page.url)enqueue({url,context},true);
           const root=organizationSourceHome(new URL(page.url));
-          if(page.url!==root && !candidate.context)enqueue({url:root,context,returnTo:page.url},true);
-          if(candidate.returnTo&&context.topicVerified&&context.countryVerified)enqueue({url:candidate.returnTo,context},true);
+          if(page.url!==root && !candidate.context)enqueue({url:root,context,
+            returnTo: context.countryVerified ? undefined : page.url},true);
           }
+        }
+        // A contact page first read without enough context can be reviewed once with
+        // the activity and country established by its official homepage.
+        if (candidate.returnTo && reviewed.evidence.topicVerified && reviewed.evidence.countryVerified) {
+          enqueue({url:candidate.returnTo, context:reviewed.evidence}, true, true);
         }
         state.status=outcome.created||outcome.reused?'ready':'waiting';
         state.detail=`${outcome.checked} página revisada; ${outcome.created} contactos nuevos. Pendientes: ${queue.length}.`;
