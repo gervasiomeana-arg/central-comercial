@@ -354,4 +354,22 @@ test('a blocked search provider still allows queued prospect pages to be verifie
   });
   assert.deepEqual(checkedWithWhatsApp, ['https://pagina-oficial-en-cola.test/contacto']);
 
+  // When searches return nothing, rotate all apps even if WhatsApp is still empty.
+  for (const entry of raw.campaigns) {
+    entry.researchQueue = [];
+    delete entry.lastResearchAt;
+  }
+  raw.researchState.fallbackBlocked = true;
+  const searchedApps: string[] = [];
+  for (let cycle = 0; cycle < 4; cycle++) {
+    t.mock.timers.tick(1000);
+    const result = await researchGoalProspects(async url => ({url, text: '<rss><channel></channel></rss>'}));
+    assert.equal(result?.checked, 0);
+    const searched = raw.campaigns.find(entry => entry.lastResearchAt === new Date().toISOString());
+    assert.ok(searched);
+    searchedApps.push(db.getApplicationById(searched.appId)!.slug);
+  }
+  assert.equal(searchedApps[0], appOfDay);
+  assert.equal(new Set(searchedApps).size, 4);
+
 });

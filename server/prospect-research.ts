@@ -543,14 +543,14 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
     }).sort((a,b)=>{
       const aWa = prioritizeWaApp && db.getApplicationById(a.appId)?.slug === prioritizeWaApp ? 1 : 0;
       const bWa = prioritizeWaApp && db.getApplicationById(b.appId)?.slug === prioritizeWaApp ? 1 : 0;
-      return bWa - aWa ||
-        (lastAppResearch.get(a.appId)||'').localeCompare(lastAppResearch.get(b.appId)||'') ||
+      return (lastAppResearch.get(a.appId) || '').localeCompare(lastAppResearch.get(b.appId) || '') ||
+        bWa - aWa ||
         (a.lastResearchAt||'').localeCompare(b.lastResearchAt||'');
     });
     // Finish known leads promptly and keep a turn for fresh discovery.
     const queuedCampaign = eligible.find(c => readyForReview.has(c.id));
     const searchCampaign = eligible.find(c => !readyForReview.has(c.id));
-    // WhatsApp priority orders each group, but must not suppress the other group's turn.
+    // WhatsApp breaks ties between apps that have waited equally long.
     const campaign = consecutiveQueueReviews < 2
       ? queuedCampaign || searchCampaign
       : searchCampaign || queuedCampaign;
