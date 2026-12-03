@@ -97,6 +97,7 @@ export interface Contact {
   emailPublicationReview?: {
     at: string;
     officialSourceRechecked?: true;
+    retryAfter?: number;
     result: 'verified' | 'insufficient' | 'unavailable' | 'invalid_source' | 'interrupted' | 'error';
   };
   emailPublications?: { url: string; email: string }[];

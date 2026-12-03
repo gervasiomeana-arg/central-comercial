@@ -14,7 +14,7 @@ test('a blocked search provider still allows queued prospect pages to be verifie
     await fs.rm(directory, {recursive: true, force: true});
   });
   const {db} = await import('../server/db.js');
-  const {maintainCampaignContacts, researchGoalProspects} = await import('../server/prospect-research.js');
+  const {emailPublicationRetryAt, maintainCampaignContacts, researchGoalProspects} = await import('../server/prospect-research.js');
   const raw = db.getRaw();
   const before = new Date(accountingDay() + 'T12:00:00-03:00').getTime();
   t.mock.timers.enable({apis: ['Date'], now: before});
@@ -222,7 +222,11 @@ test('a blocked search provider still allows queued prospect pages to be verifie
 
   coach.volleyballCoach = false;
   coach.emailPublicationCheckedAt = new Date(Date.now() - 2 * 60 * 60_000).toISOString();
-  coach.emailPublicationReview = {at: coach.emailPublicationCheckedAt, result: 'insufficient'};
+  coach.emailPublicationReview = {at: coach.emailPublicationCheckedAt, result: 'insufficient', officialSourceRechecked: true};
+  const providerDeadline = Date.now() + 3 * 60 * 60_000;
+  assert.equal(emailPublicationRetryAt({...coach, emailPublicationReview: {
+    ...coach.emailPublicationReview, retryAfter: providerDeadline,
+  }}, true), providerDeadline);
   t.mock.timers.tick(31_000);
   await maintainCampaignContacts(async url => ({
     url,

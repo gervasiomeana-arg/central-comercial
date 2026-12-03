@@ -24,11 +24,14 @@ const emailReviewsInProgress = new Set<string>();
 export const isEmailPublicationReviewRunning = (contactId: string) => emailReviewsInProgress.has(contactId);
 const verificationInterval = 24 * 60 * 60_000;
 export function emailPublicationRetryAt(contact: Pick<Contact, 'emailPublicationCheckedAt' | 'emailPublicationReview'>, queued: boolean) {
-  // Give drafts with incomplete or older verifications a turn with the updated source check.
+  // Pending campaigns revisit insufficient evidence hourly. Keep provider retry deadlines.
   const review = contact.emailPublicationReview;
-  const needsRecheck = !review || (review.result === 'insufficient' && !review.officialSourceRechecked);
+  const needsRecheck = !review || review.result === 'insufficient';
   const interval = queued && needsRecheck ? 60 * 60_000 : verificationInterval;
-  return Date.parse(contact.emailPublicationCheckedAt || '') + interval;
+  const checked = Date.parse(contact.emailPublicationCheckedAt || '');
+  // Older workers encoded a provider deadline by moving the check timestamp forward.
+  const adjusted = review && checked > Date.parse(review.at);
+  return Math.max(review?.retryAfter || 0, (Number.isFinite(checked) ? checked : 0) + (adjusted ? verificationInterval : interval));
 }
 class ResearchQuota extends Error {}
 const host = (url: string) => organizationSourceKey(new URL(url));
@@ -315,7 +318,7 @@ async function recheckCampaignContact(contact: Contact, app: Application, now: n
       const latest = db.getContactById(contact.id);
       if (latest && latest.website === originalWebsite && latest.source === reviewedSource) {
         const verified = publishedCampaignRecipients(latest, true).some(email => email !== latest.undeliverableEmail);
-        latest.emailPublicationReview = { at: checkedAt, officialSourceRechecked: true, result: verified ? 'verified' : reviewResult };
+        latest.emailPublicationReview = { at: checkedAt, officialSourceRechecked: true, ...(sourceRetryAt ? {retryAfter: sourceRetryAt} : {}), result: verified ? 'verified' : reviewResult };
         db.save();
       }
     }
