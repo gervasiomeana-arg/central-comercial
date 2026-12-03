@@ -73,7 +73,7 @@ function selectCommercialEmail(status: ReturnType<typeof db.getCommercialEmailSt
   const expired = claim ? all.filter(m => m.channel === 'email' && m.status === 'envio_intentado' && m.sendDeadline && m.sendDeadline < now.getTime()) : [];
   for (const m of expired) {
     m.status = 'resultado_desconocido';
-    m.serviceError = 'El ejecutor no confirmó el resultado. Revisión manual, sin reenvío automático.';
+    m.serviceError = 'El ejecutor no confirmó el resultado. Pasará a nuevo intento.';
   }
   if (expired.length) db.save();
   const promotionHold = emailPromotionHold(all, now.getTime());
@@ -142,10 +142,12 @@ export function completeCommercialEmail(input: any) {
     contact.history.push({ id: randomUUID(), type:'mensaje_enviado', timestamp:msg.acceptedAt, description:'Correo aceptado por SMTP. No confirma entrega ni lectura.', author:'Central Comercial' });
     if (conv.campaignId) { const c = db.getCampaignById(conv.campaignId); if(c) c.stats.messagesSent++; }
   } else {
+    const at = new Date().toISOString();
     msg.serviceError = String(input.response || 'Sin confirmación del proveedor').slice(0,500);
-    if (msg.status === 'fallido' && (/^5\d{2}(?:[ -]|$)/.test(msg.serviceError) || msg.serviceError.startsWith('Dominio descartado antes de enviar:'))) {
-      if (!msg.serviceError.startsWith('Dominio descartado antes de enviar:')) msg.emailFailureAt = new Date().toISOString();
+    if (msg.status === 'fallido' && (/^5\d{2}(?:[ -]|$)/.test(msg.serviceError) || msg.serviceError.startsWith('Dominio descartado antes de enviar:') || msg.serviceError.startsWith('Dirección descartada antes de SMTP:'))) {
+      if (!msg.serviceError.startsWith('Dominio descartado antes de enviar:') && !msg.serviceError.startsWith('Dirección descartada antes de SMTP:')) msg.emailFailureAt = at;
       if (msg.approvedRecipient) suppressInvalidEmail(msg.approvedRecipient, msg.serviceError);
+      if (!msg.replyToProviderId) discardBouncedContact(conv.contactId, msg.approvedRecipient, msg.serviceError, at);
     }
   }
   db.addLog(accepted ? 'info' : 'warning', 'conversaciones', `Correo ${msg.status}`, { conversationId:conv.id, messageId:msg.id }); db.save(); return { success:true };
@@ -154,6 +156,35 @@ function suppressInvalidEmail(recipient: string, diagnostic: string, status?: st
   if (!invalidEmailDestination(diagnostic, status)) return;
   for (const contact of db.getContacts().filter(c => c.email?.trim().toLowerCase() === recipient)) {
     contact.undeliverableEmail = recipient;
+  }
+}
+
+function discardBouncedContact(contactId: string, recipient: string | undefined, reason: string, at: string) {
+  const contact = db.getContactById(contactId);
+  if (!contact) return;
+  const normalizedRecipient = normalizeContactEmail(recipient || contact.email || '');
+  if (normalizedRecipient && !contact.undeliverableEmail) contact.undeliverableEmail = normalizedRecipient;
+  if (!['cliente', 'baja_solicitada', 'descartado'].includes(contact.status)) {
+    contact.status = 'descartado';
+    contact.nextFollowUpDate = null;
+    contact.updatedAt = at;
+    contact.history ||= [];
+    contact.history.push({
+      id: randomUUID(),
+      timestamp: at,
+      type: 'cambio_estado',
+      author: 'Central Comercial',
+      description: `Correo rebotado (${normalizedRecipient || 'sin dirección'}). Contacto descartado: ${reason.slice(0, 180)}`,
+    });
+  }
+  for (const thread of db.getConversations()) {
+    if (thread.contactId !== contactId) continue;
+    for (const draft of thread.messages) {
+      if (draft.direction !== 'outbound' || draft.replyToProviderId || !['pendiente', 'preparado'].includes(draft.status) ||
+          draft.attemptedAt || draft.sentAt || draft.serviceConfirmationId || draft.reviewStatus === 'rejected') continue;
+      draft.reviewStatus = 'rejected';
+      draft.campaignRouteClosed = 'Correo rebotado. Contacto descartado.';
+    }
   }
 }
 
@@ -193,6 +224,7 @@ export function recordCommercialBounce(input: { references?: unknown; recipient?
     if (recoverableEmailFailure(diagnostic, input.status) && (!input.status.startsWith('4.') || input.status === '4.1.1')) {
       for (const contact of db.getContacts().filter(c => c.email?.trim().toLowerCase() === recipient)) contact.undeliverableEmail = recipient;
     }
+    if (!message.replyToProviderId) discardBouncedContact(conversation.contactId, recipient, message.serviceError, at);
     const campaign = conversation.campaignId ? db.getCampaignById(conversation.campaignId) : undefined;
     if (campaign && !wasAlreadyFailed) {
       campaign.stats.messagesSent = Math.max(0, campaign.stats.messagesSent - 1);

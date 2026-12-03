@@ -17,6 +17,12 @@ const entries: [string, string, MarketLanguage, string?][] = [
 ];
 
 export const northAmericanMarkets = ['México', 'Estados Unidos', 'Canadá'];
+export const hispanicMarkets = [
+  'México', 'Estados Unidos', 'Canadá',
+  'Argentina', 'Colombia', 'Chile', 'Perú', 'Uruguay', 'Paraguay', 'Bolivia',
+  'Ecuador', 'Venezuela', 'Costa Rica', 'El Salvador', 'Guatemala', 'Honduras',
+  'Nicaragua', 'Panamá', 'Cuba', 'República Dominicana', 'España',
+];
 export const spanishAudienceRequired = (country: string) => ['US', 'CA'].includes(marketFor(country)?.iso || '');
 export const americanMarkets = entries.map(([name]) => name);
 const englishNames = new Intl.DisplayNames('en', { type: 'region' });
@@ -35,7 +41,7 @@ export const campaignCountryAllowed = (app: string | { id: string; slug: string 
   const key = typeof app === 'string' ? app.replace(/^app-/, '') : app.slug;
   const market = marketFor(country);
   if (key === 'funeraria') return market?.iso === 'MX';
-  return !generalApps.has(key) || Boolean(market && market.iso !== 'ES');
+  return !generalApps.has(key) || Boolean(market);
 };
 
 export const mexicoRegions = [

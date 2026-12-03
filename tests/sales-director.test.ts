@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import dns from 'node:dns/promises';
 import path from 'node:path';
-import { americanMarkets, mexicoRegions } from '../server/campaign-markets.js';
+import { americanMarkets, hispanicMarkets, mexicoRegions } from '../server/campaign-markets.js';
 import { accountingDay } from '../src/ledger.js';
 import { createFuneralShiftPilot, defaultGoal, goalProgress, goalCampaigns, validateGoal } from '../server/sales-director.js';
 import { commercialCatalog } from '../server/commercial-catalog.js';
@@ -41,8 +41,8 @@ test('el alcance cubre América y reserva Funeraria Control exclusivamente para 
     assert.deepEqual(countries, app.slug === 'funeraria' ? ['México'] : americanMarkets);
   }
   const canada = campaigns.find(c => c.appId === apps[0].id && c.country === 'Canadá')!;
-  assert.equal(canada.language, 'en');
-  assert.ok(canada.researchQueries?.every(query => query.includes('Canada')));
+  assert.equal(canada.language, 'es');
+  assert.ok(canada.researchQueries?.every(query => query.includes('en español Canadá')));
   const funeraria = apps.find(app => app.slug === 'funeraria')!;
   assert.equal(extractContact('<h1>Funeraria en New Mexico</h1>info@fixture.test', 'https://fixture.test', funeraria, 'México', now), null);
   assert.equal(extractContact('<h1>Funeraria en Sonora</h1>Ofrecemos servicios funerarios y cremación. info@fixture.mx', 'https://fixture.mx', funeraria, 'México', now)?.country, 'México');
@@ -99,7 +99,7 @@ test('el iniciador retoma la cola con una base que ya consumió las 24 consultas
 
   const { db } = await import('../server/db.js');
   const { researchGoalProspects } = await import('../server/prospect-research.js');
-  assert.deepEqual(db.getMonthlyGoal().countries, americanMarkets);
+  assert.deepEqual(db.getMonthlyGoal().countries, hispanicMarkets);
   assert.equal(db.getCampaignById(funeralOutsideMexico.id)?.status, 'pausada');
   assert.equal(db.campaignInActiveRun(funeralOutsideMexico.id), false);
   assert.equal(db.getMonthlyGoal().dailyResearchLimit, 0);
@@ -130,7 +130,7 @@ test('el iniciador retoma la cola con una base que ya consumió las 24 consultas
   assert.notEqual(db.getResearchState().status, 'quota');
   db.processSalesDirector();
   const scheduled = db.getCampaigns().filter(item => db.campaignInActiveRun(item.id));
-  assert.equal(scheduled.length, 107);
+  assert.equal(scheduled.length, 65);
   assert.deepEqual(scheduled.filter(item => item.appId === 'app-funeraria').map(item => item.country), ['México', 'México']);
   assert.equal(db.getCampaignById(funeralOutsideMexico.id)?.status, 'pausada');
 

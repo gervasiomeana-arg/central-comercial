@@ -28,9 +28,10 @@ test('the local December goal rolls forward once and continues verified November
   }));
 
   t.mock.timers.enable({apis: ['Date'], now: new Date('2026-12-01T02:59:59Z')});
+  const {hispanicMarkets} = await import('../server/campaign-markets.js');
   const {db} = await import('../server/db.js');
   const goal = db.getMonthlyGoal('2026-12');
-  assert.deepEqual(goal.countries, ['México','Estados Unidos','Canadá']);
+  assert.deepEqual(goal.countries, hispanicMarkets);
   assert.equal(goal.targetClients, 10);
   assert.equal(goal.directorEnabled, true);
   assert.equal(goal.dailyResearchLimit, 0);

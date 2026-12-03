@@ -5,7 +5,7 @@ import { accountingDay, validDay } from '../src/ledger.js';
 import {usableContactEmail} from '../src/email-policy.js';
 import {whatsappCampaignEligible} from '../src/whatsapp-policy.js';
 
-import { americanMarkets, northAmericanMarkets, spanishAudienceRequired, campaignCountryAllowed, marketLanguage, marketSearchName, mexicoRegions, normalize } from './campaign-markets.js';
+import { americanMarkets, hispanicMarkets, spanishAudienceRequired, campaignCountryAllowed, marketLanguage, marketSearchName, mexicoRegions, normalize } from './campaign-markets.js';
 export { normalize } from './campaign-markets.js';
 
 // Give each application an opportunity before one with more drafts takes another turn.
@@ -42,7 +42,7 @@ export function configureDecemberGoal(goals: MonthlySalesGoal[]) {
     enabled: true,
     directorEnabled: true,
     directorChannels: november?.directorChannels || ['email', 'whatsapp'],
-    countries: [...northAmericanMarkets],
+    countries: [...hispanicMarkets],
   });
   return true;
 }

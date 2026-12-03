@@ -94,7 +94,7 @@ test('commercial email lifecycle persists attempts, stops repeats, routes verifi
       assert.ok(firstAttempt, 'director claims promotions beyond the internal daily limit and outside the former send window');
       assert.equal(firstAttempt.recipient,'fallback@club.test');
       completeCommercialEmail({...firstAttempt,workerId:'test-worker',outcome:'rejected',response:'550 5.1.1 Unknown mailbox'});
-      db.prepareCampaignDrafts(campaign.id);
+      assert.equal(db.getContactById('fallback-contact').status, 'descartado');
       db.prepareCampaignDrafts(campaign.id);
 
       const {TEST_RECIPIENTS} = await import(pathToFileURL(path.join(directory,'server','channelTests.ts')).href);
@@ -103,9 +103,27 @@ test('commercial email lifecycle persists attempts, stops repeats, routes verifi
       assert.equal(claimWhatsApp('test-wa',early),null);
       assert.equal(db.getConversationById(firstAttempt.conversationId).messages[0].replacementMessageId,undefined);
 
+      db.saveContact({
+        ...originalContact, id:'uncertain-contact', orgName:'Club resultado incierto', email:'incierto@club.test',
+        phone:'', permission:'autorizado', sourceReviewDate:reviewed,
+        emailPublications:[{url:'https://club.test/contacto',email:'incierto@club.test'},{url:'https://club.test/',email:'incierto@club.test'}],
+      });
+      db.prepareCampaignDrafts(campaign.id);
+      const uncertainAttempt = claimCommercialEmail('test-worker', early);
+      assert.equal(uncertainAttempt?.recipient, 'incierto@club.test');
+      completeCommercialEmail({...uncertainAttempt, workerId:'test-worker', outcome:'unknown', response:'connection dropped'});
+      db.prepareCampaignDrafts(campaign.id);
+      const uncertainRetry = claimCommercialEmail('test-worker', early);
+      assert.equal(uncertainRetry?.recipient, 'incierto@club.test');
+      completeCommercialEmail({...uncertainRetry, workerId:'test-worker', outcome:'accepted', response:'250 OK', providerMessageId:uncertainRetry.providerMessageId});
+
       db.startMonthlyDirector('email');
       assert.deepEqual(campaign.channels,['email','whatsapp']);
-      db.getContactById('fallback-contact').emailRecoveryCheckedAt = reviewed;
+      db.saveContact({
+        ...originalContact, id:'wa-only-contact', orgName:'Club solo WhatsApp', email:'bad-mail', phone:'+54 911 5555-2222',
+        permission:'autorizado', sourceReviewDate:reviewed, history:[],
+        whatsappConsent:{granted:true,evidence:'Pidió promociones por WhatsApp',at:reviewed},
+      });
       db.saveContact({
         ...originalContact, id:'campaign-email', email:'alternate@club.test', phone:'+5491155559876',
         permission:'autorizado', sourceReviewDate:reviewed, history:[],
@@ -126,19 +144,19 @@ test('commercial email lifecycle persists attempts, stops repeats, routes verifi
       assert.equal(claimCommercialEmail('test-worker',early),null);
       assert.equal(promotion.messages[1].reviewStatus,'rejected');
       assert.equal(promotion.messages[1].attemptedAt,undefined);
-      const fallback = db.getConversations().find((c: import('../src/types.js').Conversation) => c.contactId === 'fallback-contact' && c.channel === 'whatsapp');
-      assert.ok(fallback);
+      const waThread = db.getConversations().find((c: import('../src/types.js').Conversation) => c.contactId === 'wa-only-contact' && c.channel === 'whatsapp');
+      assert.ok(waThread);
       const history = db.getConversations();
       const previouslyAttempted = Array.from({length:10}, (_, index) => ({
-        ...fallback, id: `cap-thread-${index}`, messages: [{
-          ...fallback.messages[0], id: `cap-message-${index}`, status:'fallido', attemptedAt:early.toISOString(),
+        ...waThread, id: `cap-thread-${index}`, messages: [{
+          ...waThread.messages[0], id: `cap-message-${index}`, status:'fallido', attemptedAt:early.toISOString(),
         }],
       }));
       history.push(...previouslyAttempted);
       assert.equal(claimWhatsApp('test-wa',early),null);
       history.splice(-1,1);
       const tenth = claimWhatsApp('test-wa',early);
-      if (whatsappAppForDay(early) === app.slug) assert.equal(tenth?.recipient,'5491155551234');
+      if (whatsappAppForDay(early) === app.slug) assert.equal(tenth?.recipient,'5491155552222');
       else assert.equal(tenth,null);
     } finally {
       if (oldLocalMode === undefined) delete process.env.CENTRAL_LOCAL_MODE;

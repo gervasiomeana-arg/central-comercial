@@ -69,21 +69,32 @@ test('selects WhatsApp when email is unusable, only with recorded permission', (
   assert.equal(prepareCampaign(whatsappCampaign, app, [{...allowed, email:'info@club.test'}], [], now).drafts[0]?.channel, 'whatsapp');
 });
 
-test('replaces definitely bounced email once and never switches on uncertain or refused delivery', () => {
+test('retries an uncertain email outcome once and never prepares email or WhatsApp fallback after a bounce', () => {
   const lead = contact('one', optIn);
   const original = prepareCampaign(campaign, app, [lead], [], now).drafts[0];
   const [email] = original.messages;
   email.attemptedAt = now.toISOString();
   email.status = 'resultado_desconocido';
-  assert.equal(prepareCampaign(whatsappCampaign, app, [lead], [original], now).drafts.length, 0);
-  email.status = 'fallido'; email.serviceError = '550 5.7.1 Rejected by policy';
-  assert.equal(prepareCampaign(whatsappCampaign, app, [lead], [original], now).drafts.length, 0);
+  const uncertainRetry = prepareCampaign(whatsappCampaign, app, [lead], [original], now);
+  assert.equal(uncertainRetry.drafts[0]?.channel, 'email');
+  assert.equal(uncertainRetry.replacements[0]?.original.id, email.id);
+  assert.equal(uncertainRetry.replacements[0]?.replacementId, uncertainRetry.drafts[0]?.messages[0].id);
+  email.replacementMessageId = uncertainRetry.replacements[0].replacementId;
+  uncertainRetry.drafts[0].messages[0].attemptedAt = now.toISOString();
+  uncertainRetry.drafts[0].messages[0].status = 'resultado_desconocido';
+  assert.equal(prepareCampaign(whatsappCampaign, app, [lead], [original, ...uncertainRetry.drafts], now).drafts.length, 0);
+
+  delete email.replacementMessageId;
+  email.status = 'fallido';
+  email.serviceError = '550 5.7.1 Rejected by policy';
+  const policyBounce = prepareCampaign(whatsappCampaign, app, [lead], [original], now);
+  assert.equal(policyBounce.drafts.length, 0);
+  assert.equal(policyBounce.closed[0]?.message.id, email.id);
+
   email.serviceError = 'Rebote permanente confirmado: 5.1.1';
-  const alternate = prepareCampaign(whatsappCampaign, app, [lead], [original], now);
-  assert.equal(alternate.drafts[0]?.channel, 'whatsapp');
-  assert.equal(alternate.replacements[0]?.original.id, email.id);
-  assert.equal(alternate.replacements[0]?.replacementId, alternate.drafts[0]?.messages[0].id);
-  assert.equal(prepareCampaign(whatsappCampaign, app, [lead], [original, ...alternate.drafts], now).drafts.length, 0);
+  const permanentBounce = prepareCampaign(whatsappCampaign, app, [lead], [original], now);
+  assert.equal(permanentBounce.drafts.length, 0);
+  assert.equal(permanentBounce.closed[0]?.message.id, email.id);
 });
 
 test('prepares beyond the usual daily limit for an uncapped director campaign', () => {
@@ -140,27 +151,32 @@ test('prioriza WhatsApp y conserva el lugar del borrador reasignado', () => {
   assert.equal(prepareCampaign(oneRecipient, app, [granted], [], now, undefined, false).drafts[0]?.channel, 'email');
   assert.equal(prepareCampaign(oneRecipient, app, [granted], [emailDraft], now, undefined, false).moves.length, 0);
 
-  emailDraft.messages[0].status = 'resultado_desconocido';
+  emailDraft.messages[0].status = 'aceptado_proveedor';
   emailDraft.messages[0].attemptedAt = now.toISOString();
   assert.equal(prepareCampaign(oneRecipient, app, [granted], [emailDraft], now).drafts.length, 0);
 });
 
-test('reintenta un rebote definitivo una sola vez a la dirección corregida y conserva el intento original', () => {
+test('reintenta un error temporal 4xx una sola vez y cierra ante rebote definitivo sin reenviar', () => {
   const originalContact = contact('one');
   const emailCampaign = { ...campaign, autoSendEmail: true };
   const [original] = prepareCampaign(emailCampaign, app, [originalContact], [], now).drafts;
   const [message] = original.messages;
   Object.assign(message, {
     status: 'fallido',
+    attemptedAt: now.toISOString(),
     approvedRecipient: originalContact.email,
-    serviceError: 'Rebote permanente confirmado: 5.0.0 · DNS Error: NXDOMAIN',
+    serviceError: '451 Temporary failure',
   });
-  assert.equal(prepareCampaign(emailCampaign, app, [originalContact], [original], now).drafts.length, 0);
-  const corrected = { ...originalContact, email: 'info@nuevo.test' };
-  const result = prepareCampaign(emailCampaign, app, [corrected], [original], now);
-  assert.equal(result.drafts[0]?.channel, 'email');
-  assert.equal(result.replacements[0]?.original.id, message.id);
-  assert.equal(prepareCampaign(emailCampaign, app, [corrected], [original, ...result.drafts], now).drafts.length, 0);
+  const temporaryRetry = prepareCampaign(emailCampaign, app, [originalContact], [original], now);
+  assert.equal(temporaryRetry.drafts[0]?.channel, 'email');
+  assert.equal(temporaryRetry.replacements[0]?.original.id, message.id);
+  message.replacementMessageId = temporaryRetry.replacements[0].replacementId;
+  temporaryRetry.drafts[0].messages[0].attemptedAt = now.toISOString();
+  temporaryRetry.drafts[0].messages[0].status = 'fallido';
+  temporaryRetry.drafts[0].messages[0].serviceError = 'Rebote permanente confirmado: 5.0.0 · DNS Error: NXDOMAIN';
+  const afterBounce = prepareCampaign(emailCampaign, app, [originalContact], [original, ...temporaryRetry.drafts], now);
+  assert.equal(afterBounce.drafts.length, 0);
+  assert.equal(afterBounce.closed[0]?.message.id, temporaryRetry.drafts[0].messages[0].id);
 });
 
 test('a pending draft held for delivery does not consume space for a sendable draft', () => {
@@ -214,31 +230,7 @@ test('falls back to WhatsApp when email is temporarily unusable due to delivery 
   assert.deepEqual(result.drafts.map(d => d.channel), ['whatsapp']);
 });
 
-test('falls back to WhatsApp when both original email and corrected email bounce', () => {
-  const lead = contact('two-bounces', { ...optIn, email: 'bad1@club.test' });
-  const emailOnlyCampaign = { ...campaign, autoSendEmail: true };
-  const first = prepareCampaign(emailOnlyCampaign, app, [lead], [], now).drafts[0];
-  Object.assign(first.messages[0], {
-    status: 'fallido',
-    approvedRecipient: 'bad1@club.test',
-    serviceError: 'Rebote permanente confirmado: 5.1.1',
-  });
-  const secondContact = { ...lead, email: 'bad2@club.test', undeliverableEmail: 'bad1@club.test' };
-  const second = prepareCampaign(emailOnlyCampaign, app, [secondContact], [first], now).drafts[0];
-  assert.equal(second.channel, 'email');
-  Object.assign(second.messages[0], {
-    status: 'fallido',
-    approvedRecipient: 'bad2@club.test',
-    serviceError: 'Rebote permanente confirmado: 5.1.1',
-  });
-  const afterSecondBounce = { ...secondContact, undeliverableEmail: 'bad2@club.test' };
-  const waResult = prepareCampaign(whatsappCampaign, app, [afterSecondBounce], [first, second], now, undefined, false);
-  assert.deepEqual(waResult.drafts.map(d => d.channel), ['whatsapp']);
-  assert.equal(waResult.replacements.length, 1);
-  assert.equal(prepareCampaign(whatsappCampaign, app, [afterSecondBounce], [first, second, ...waResult.drafts], now).drafts.length, 0);
-});
-
-test('prior-month failed email allows recovery with corrected email or WhatsApp while blocking the failed address', () => {
+test('confirmed bounce does not fall back to WhatsApp while non-bounce 4.4.1 delivery hold still permits prior-month recovery', () => {
   const priorCampaign = { ...campaign, id: 'goal-2026-11-voley-argentina', goalMonth: '2026-11' };
   const decCampaign = {
     ...whatsappCampaign,
@@ -248,51 +240,67 @@ test('prior-month failed email allows recovery with corrected email or WhatsApp 
     endDate: '2026-12-31',
   };
   const december = new Date('2026-12-02T15:00:00Z');
-  const bounced = contact('bounced-nov', { ...optIn, email: 'bounced@club.test' });
+  const bounced = contact('bounced-lead', { ...optIn, email: 'bounced@club.test' });
+  const bounceThread = prepareCampaign(campaign, app, [bounced], [], now).drafts[0];
+  Object.assign(bounceThread.messages[0], {
+    status: 'fallido',
+    approvedRecipient: 'bounced@club.test',
+    serviceError: 'Rebote permanente confirmado: 5.1.1',
+  });
+  const afterBounce = prepareCampaign(whatsappCampaign, app, [bounced], [bounceThread], now, undefined, false);
+  assert.equal(afterBounce.drafts.length, 0);
+  assert.equal(afterBounce.closed[0]?.message.id, bounceThread.messages[0].id);
+
+  const delayed = contact('delayed-nov', { ...optIn, email: 'delayed@club.test' });
   const sentOk = contact('sent-nov', { ...optIn, email: 'ok@club.test' });
-  const novHistory = prepareCampaign(priorCampaign, app, [bounced, sentOk], [], now).drafts;
+  const novHistory = prepareCampaign(priorCampaign, app, [delayed, sentOk], [], now).drafts;
   Object.assign(novHistory[0].messages[0], {
     status: 'fallido',
     attemptedAt: now.toISOString(),
-    approvedRecipient: 'bounced@club.test',
-    serviceError: 'Rebote permanente confirmado: 5.1.1',
+    approvedRecipient: 'delayed@club.test',
+    emailDeliveryStatus: '4.4.1',
   });
   Object.assign(novHistory[1].messages[0], {
     status: 'aceptado_proveedor',
     attemptedAt: now.toISOString(),
     approvedRecipient: 'ok@club.test',
   });
-  const duplicateAddress = contact('same-failed-addr', { email: 'bounced@club.test' });
-  const correctedLead = { ...bounced, email: 'recovered@club.test', undeliverableEmail: 'bounced@club.test' };
-  const decResult = prepareCampaign(decCampaign, app, [correctedLead, sentOk, duplicateAddress], novHistory, december, undefined, false);
-  assert.deepEqual(decResult.drafts.map(d => [d.contactId, d.channel]), [['bounced-nov', 'email']]);
+  const decResult = prepareCampaign(decCampaign, app, [delayed, sentOk], novHistory, december, undefined, false);
+  assert.deepEqual(decResult.drafts.map(d => [d.contactId, d.channel]), [['delayed-nov', 'whatsapp']]);
 });
 
-
-test('México prepara email primero, reintenta una sola vez y cierra después de WhatsApp', () => {
-  const target = contact('ruta', {country:'México', phone:'525555555555',
-    whatsappConsent:{granted:true, at:'2026-11-01', evidence:'Consentimiento registrado'}});
-  const auto: Campaign = {...campaign, country:'México', goalMonth:'2026-11', mode:'automatico',
-    channels:['email','whatsapp'], autoSendEmail:true, autoSendWhatsApp:true};
-  const history: Conversation[] = [];
-  const step = () => {
-    const result = prepareCampaign(auto, app, [target], history, now);
-    for (const link of result.replacements) link.original.replacementMessageId = link.replacementId;
-    history.push(...result.drafts);
-    return result;
+test('Funeraria Control en México habilita WhatsApp en su día de rotación y Email cuando el intento queda incierto', () => {
+  const funeraria = { id: 'app-funeraria', slug: 'funeraria', name: 'Funeraria Control', status: 'lista', campaignsAllowed: true, website: 'https://funeraria.test' } as Application;
+  const target = contact('ruta-mx', {
+    country: 'México',
+    email: 'contacto@funeraria.test',
+    website: 'https://example.org',
+    interestedAppIds: ['app-funeraria'],
+    phone: '525555555555',
+    whatsappConsent: { granted: true, at: '2026-11-01', evidence: 'Consentimiento registrado' },
+    audienceSources: { 'app-funeraria': 'https://example.org' },
+  });
+  const auto: Campaign = {
+    ...campaign,
+    appId: 'app-funeraria',
+    country: 'México',
+    goalMonth: '2026-12',
+    startDate: '2026-12-01',
+    endDate: '2026-12-31',
+    mode: 'automatico',
+    channels: ['email', 'whatsapp'],
+    autoSendEmail: true,
+    autoSendWhatsApp: true,
   };
-  let message = step().drafts[0].messages[0];
-  assert.equal(message.channel, 'email');
-  Object.assign(message, {status:'resultado_desconocido', attemptedAt:now.toISOString()});
-  assert.equal(step().drafts.length, 0);
-  Object.assign(message, {status:'fallido', approvedRecipient:target.email, serviceError:'451 Temporary failure'});
-  message = step().drafts[0].messages[0];
-  assert.equal(message.channel, 'email');
-  Object.assign(message, {status:'fallido', attemptedAt:now.toISOString(), approvedRecipient:target.email, serviceError:'451 Temporary failure'});
-  message = step().drafts[0].messages[0];
-  assert.equal(message.channel, 'whatsapp');
-  Object.assign(message, {status:'fallido', attemptedAt:now.toISOString()});
-  const last = step();
-  assert.equal(last.drafts.length, 0);
-  assert.equal(last.closed[0].message.id, message.id);
+  const dec3 = new Date('2026-12-03T12:00:00Z');
+  const rotationDay = prepareCampaign(auto, funeraria, [target], [], dec3, { whatsapp: 10 }, true);
+  assert.equal(rotationDay.drafts[0]?.channel, 'whatsapp');
+
+  const emailFirst = prepareCampaign(auto, funeraria, [target], [], dec3, { whatsapp: 0 }, false);
+  const firstMsg = emailFirst.drafts[0]?.messages[0];
+  assert.equal(firstMsg?.channel, 'email');
+  Object.assign(firstMsg, { status: 'resultado_desconocido', attemptedAt: dec3.toISOString() });
+  const retry = prepareCampaign(auto, funeraria, [target], emailFirst.drafts, dec3, { whatsapp: 0 }, false);
+  assert.equal(retry.drafts[0]?.channel, 'email');
+  assert.equal(retry.replacements[0]?.original.id, firstMsg.id);
 });

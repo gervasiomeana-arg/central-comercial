@@ -1,6 +1,6 @@
 import { campaignAudienceAllowed, governmentCampaignContact } from './campaign-audience.js';
-import { northAmericanMarkets, campaignCountryAllowed } from './campaign-markets.js';
-import {campaignEmailAddress, campaignEmailDeliveryHolds, recoverableEmailFailure, normalizeContactEmail, ownerEmailCorrection, publishedCampaignRecipients, usableContactEmail, type CampaignEmailDeliveryHolds} from '../src/email-policy.js';
+import { campaignCountryAllowed } from './campaign-markets.js';
+import {campaignEmailAddress, campaignEmailDeliveryHolds, recoverableEmailFailure, normalizeContactEmail, publishedCampaignRecipients, usableContactEmail, type CampaignEmailDeliveryHolds} from '../src/email-policy.js';
 import {campaignStrategyReady} from './sales-director.js';
 import { randomUUID } from 'node:crypto';
 import type { Application, Campaign, Contact, Conversation, Message } from '../src/types.js';
@@ -71,12 +71,19 @@ function definitelyRejectedEmail(message: Message) {
   return message.status === 'fallido' &&
     (/^Rebote permanente confirmado: [45]\.\d{1,3}\.\d{1,3}\b/.test(error) ||
       error.startsWith('Dominio descartado antes de enviar:') ||
+      error.startsWith('Dirección descartada antes de SMTP:') ||
       /^5[0-9]{2}[- ]5\.1\.(?:1|3|10)\b/.test(error));
+}
+
+function bouncedEmailMessage(message: Message) {
+  const error = message.serviceError || '';
+  return message.channel === 'email' && message.direction === 'outbound' &&
+    !message.replyToProviderId && message.status === 'fallido' &&
+    (definitelyRejectedEmail(message) || /^5\d{2}(?:[ -]|$)/.test(error));
 }
 
 // Preparation only: this module has no transport, credentials or sending capability.
 export function prepareCampaign(campaign: Campaign, app: Application | undefined, contacts: Contact[], conversations: Conversation[], now = new Date(), capacity?: PromotionCapacity, preferWhatsApp = true, deliveryHolds = campaignEmailDeliveryHolds(conversations, now.getTime())) {
-  const bounded = Boolean(campaign.goalMonth && campaign.mode === 'automatico' && northAmericanMarkets.includes(campaign.country));
   const closed: {message: Message; reason: string}[] = [];
   const skipped: Record<string, number> = {};
   const drafts: Conversation[] = [];
@@ -125,8 +132,10 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
     channel === 'whatsapp' ? `whatsapp:${whatsappPhone(contact.phone)}` : `email:${contact.email.trim().toLowerCase()}`;
   const prepare = (contact: Contact, channel: PromotionChannel, threads: Conversation[], original?: Message) => {
     const recipientKey = recipientKeyFor(contact, channel);
-    const retrySameAddress = bounded && original?.channel === 'email' && channel === 'email' &&
-      normalizeContactEmail(original.approvedRecipient || '') === normalizeContactEmail(contact.email) && /^4\d\d[ -]/.test(original.serviceError || '');
+    const originalEmail = normalizeContactEmail(original?.approvedRecipient || original?.campaignRecipient || contact.email || '');
+    const retrySameAddress = original?.channel === 'email' && channel === 'email' &&
+      originalEmail === normalizeContactEmail(contact.email) &&
+      (original.status === 'resultado_desconocido' || (original.status === 'fallido' && /^4\d\d[ -]/.test(original.serviceError || '')));
     if (usedRecipients.has(recipientKey) && (!retrySameAddress || previous.some(thread => thread.contactId !== contact.id &&
         thread.messages.some(message => message.channel === 'email' && normalizeContactEmail(message.approvedRecipient || contactMap.get(thread.contactId)?.email || '') === normalizeContactEmail(contact.email))))) { skip('Ya preparado en esta campaña'); return; }
     const queue = promotionQueue(channel, contact, app.id, deliveryHolds);
@@ -138,7 +147,6 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
     const timestamp = now.toISOString();
     const messageId = `msg-${randomUUID()}`;
     const draft: Conversation = { id, contactId: contact.id, appId: app.id, campaignId: campaign.id, channel, classification: 'sin_clasificar', requiresHumanIntervention: campaign.mode !== 'automatico', createdAt: timestamp, lastMessageAt: timestamp, messages: [{ id: messageId, conversationId: id, direction: 'outbound', channel, content: campaign.messageTemplate.replace(/\{([^{}]+)\}/g, (_, key) => values[key]), status: 'preparado', createdAt: timestamp,
-      ...(bounded && channel === 'whatsapp' ? {campaignFallback:true} : {}),
       ...(original && channel === 'email' && original.channel === 'email' ? { campaignRecipient: contact.email } : {}) }] };
     drafts.push(draft);
     if (original) replacements.push({ original, replacementId: messageId });
@@ -172,69 +180,48 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
     const emailAvailable = emailAllowed && usableContactEmail(email, contact.website) && contact.undeliverableEmail !== email;
     const emailUsable = emailAvailable && Boolean(promotionQueue('email', contact, app.id, deliveryHolds));
     const threads = threadsByContact.get(contact.id);
-    if (bounded) {
-      const history = (threads || []).flatMap(thread => thread.messages);
-      const attempted = history.filter(m => m.direction === 'outbound' && !m.replyToProviderId && m.channel === 'email' && m.attemptedAt);
-      if (history.some(m => m.campaignRouteClosed || m.direction === 'inbound' ||
-          ['aceptado_proveedor','enviado','entrega_confirmada','resultado_desconocido','envio_intentado'].includes(m.status))) continue;
-      const current = history.find(m => !m.replacementMessageId && m.direction === 'outbound' && !m.replyToProviderId && m.reviewStatus !== 'rejected');
-      if (history.length && !current) continue;
-      const queue = emailAvailable && campaign.autoSendEmail ? promotionQueue('email', contact, app.id, deliveryHolds) : undefined;
-      const checked = Boolean(contact.emailPublicationReview || contact.emailRecoveryCheckedAt || contact.audienceCheckedAt?.[app.id] || !contact.website);
-      if (current?.channel === 'whatsapp') {
-        if (!current.campaignFallback && !current.attemptedAt && !current.sentAt && !current.serviceConfirmationId &&
-            !current.reviewStatus && ['preparado','pendiente'].includes(current.status) && !attempted.length && queue === 'email' &&
-            !usedRecipients.has(recipientKeyFor(contact, 'email'))) {
-          usedRecipients.add(recipientKeyFor(contact, 'email'));
-          moves.push({thread:threads!.find(t => t.messages.includes(current))!, message:current, channel:'email'});
-        }
-        if (current.status === 'fallido') closed.push({message:current, reason:'WhatsApp rechazado. Promoción finalizada.'});
-        continue;
-      }
-      if (current?.status === 'fallido') {
-        const alternate = current.approvedRecipient && current.approvedRecipient !== email;
-        if (attempted.length < 2 && queue === 'email' && (alternate || /^4\d\d[ -]/.test(current.serviceError || ''))) {
-          prepare(contact, 'email', threads || [], current);
-          continue;
-        }
-        if (attempted.length < 2 && !checked && recoverableEmailFailure(current.serviceError || '', current.emailDeliveryStatus) && contact.website && contact.source && contact.outreachBasis === 'public_business_contact') continue;
-      } else if (queue === 'email' || (queue === 'email-review' && !checked)) {
-        if (!current) prepare(contact, 'email', []);
-        continue;
-      }
-      if (whatsappAllowed && campaign.autoSendWhatsApp) prepare(contact, 'whatsapp', threads || [], current);
-      else if (current) closed.push({message:current, reason:'Sin canal alternativo habilitado. Promoción finalizada.'});
-      continue;
-    }
     if (!threads) {
       if (whatsappAllowed && whatsappSlot && ((preferWhatsApp && campaign.autoSendWhatsApp !== false) || !emailUsable)) prepare(contact, 'whatsapp', []);
       else if (emailUsable) prepare(contact, 'email', []);
       else skip('Sin WhatsApp disponible ni correo utilizable');
       continue;
     }
-    const canUseReplacementEmail = emailUsable && campaign.autoSendEmail &&
-      campaignEmailRecipients(app.id, contact, deliveryHolds, {campaignRecipient: email}).recipients.includes(email);
-    if (canUseReplacementEmail && !usedRecipients.has(recipientKeyFor(contact, 'email'))) {
-      const messages = threads.flatMap(thread => thread.messages);
-      const rejected = messages.find(message => message.channel === 'email' && message.direction === 'outbound' &&
-        !message.replyToProviderId && !message.replacementMessageId && message.reviewStatus !== 'rejected' &&
-        message.approvedRecipient && message.approvedRecipient !== email && definitelyRejectedEmail(message) &&
-        (recoverableEmailFailure(message.serviceError || '', message.emailDeliveryStatus) || ownerEmailCorrection(message.approvedRecipient) === email));
-      if (rejected && messages.every(message => message.status === 'fallido' || message.reviewStatus === 'rejected')) {
-        prepare(contact, 'email', threads, rejected);
-        continue;
-      }
-    }
     const campaignMessages = threads.flatMap(thread => thread.messages);
-    const rejectedEmailMessage = campaignMessages.find(message => message.channel === 'email' &&
+    if (campaignMessages.some(bouncedEmailMessage)) {
+      for (const message of campaignMessages) {
+        if (message.direction === 'outbound' && !message.replyToProviderId && !message.replacementMessageId &&
+            !message.campaignRouteClosed && message.reviewStatus !== 'rejected' &&
+            (bouncedEmailMessage(message) || ['pendiente', 'preparado'].includes(message.status))) {
+          closed.push({ message, reason: 'Correo rebotado. Contacto descartado.' });
+        }
+      }
+      skip('Correo rebotado. Contacto descartado.');
+      continue;
+    }
+    const outboundEmails = campaignMessages.filter(message =>
+      message.channel === 'email' && message.direction === 'outbound' &&
+      !message.replyToProviderId && message.reviewStatus !== 'rejected');
+    const noOtherActiveWork = campaignMessages.every(message =>
+      message.reviewStatus === 'rejected' ||
+      Boolean(message.replacementMessageId) ||
+      message.status === 'fallido' ||
+      message.status === 'resultado_desconocido');
+    const retryableEmail = outboundEmails.find(message =>
+      !message.replacementMessageId && (message.status === 'resultado_desconocido' ||
+        (message.status === 'fallido' && /^4\d\d[ -]/.test(message.serviceError || ''))));
+    if (retryableEmail && emailUsable && campaign.autoSendEmail !== false &&
+        noOtherActiveWork && outboundEmails.length < 2) {
+      prepare(contact, 'email', threads, retryableEmail);
+      continue;
+    }
+    const heldEmailMessage = campaignMessages.find(message => message.channel === 'email' &&
       message.direction === 'outbound' && !message.replyToProviderId && !message.replacementMessageId &&
-      message.reviewStatus !== 'rejected' &&
-      (definitelyRejectedEmail(message) || (message.status === 'fallido' && Boolean(email) &&
-        message.approvedRecipient === email && contact.undeliverableEmail === email)));
-    if (rejectedEmailMessage && whatsappAllowed && campaign.autoSendWhatsApp &&
-        !threads.some(thread => thread.channel === 'whatsapp') &&
-        campaignMessages.every(message => message.status === 'fallido' || message.reviewStatus === 'rejected')) {
-      prepare(contact, 'whatsapp', threads, rejectedEmailMessage);
+      message.reviewStatus !== 'rejected' && !bouncedEmailMessage(message) &&
+      message.status === 'fallido' && !/^4\d\d[ -]/.test(message.serviceError || '') &&
+      recoverableEmailFailure(message.serviceError || '', message.emailDeliveryStatus));
+    if (heldEmailMessage && whatsappAllowed && whatsappSlot && campaign.autoSendWhatsApp &&
+        !threads.some(thread => thread.channel === 'whatsapp') && noOtherActiveWork) {
+      prepare(contact, 'whatsapp', threads, heldEmailMessage);
       continue;
     }
     const [thread] = threads;

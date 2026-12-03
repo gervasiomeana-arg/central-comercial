@@ -7,7 +7,7 @@ import { accountingDay, generateCharges, validateLedgerSubscription, clientLedge
 import { commercialCatalog, mergeCommercialCatalog } from './commercial-catalog.js';
 import { DATA_DIR } from './data-directory.js';
 import { cloudMonitorMode, localOperationsEnabled } from './execution-role.js';
-import { northAmericanMarkets, campaignCountryAllowed } from './campaign-markets.js';
+import { hispanicMarkets, campaignCountryAllowed } from './campaign-markets.js';
 import fs from 'fs';
 import { campaignEmailRecipients, prepareCampaign, type PromotionCapacity } from './campaign-preparation.js';
 import path from 'path';
@@ -275,8 +275,8 @@ class DatabaseManager {
           goal.dailyResearchLimit = 0;
           changed = true;
         }
-        if (goal.month >= currentMonth && goal.directorEnabled && goal.countries?.join(',') !== northAmericanMarkets.join(',')) {
-          goal.countries = [...northAmericanMarkets];
+        if (goal.month >= currentMonth && goal.directorEnabled && goal.countries?.join(',') !== hispanicMarkets.join(',')) {
+          goal.countries = [...hispanicMarkets];
           changed = true;
         }
       }
@@ -363,7 +363,42 @@ class DatabaseManager {
       }
     }
 
-    // Preserve the confirmed fixture for audit, but never count it as revenue.
+    for (const contact of schema.contacts) {
+      if (['cliente', 'baja_solicitada', 'descartado'].includes(contact.status)) continue;
+      const related = schema.conversations.filter(c => c.contactId === contact.id);
+      const hasDeliveredOrReply = related.some(c => c.messages.some(m =>
+        m.direction === 'inbound' || (m.direction === 'outbound' && !m.replyToProviderId && ['aceptado_proveedor', 'entrega_confirmada', 'enviado'].includes(m.status))));
+      if (hasDeliveredOrReply) continue;
+      const bouncedMsg = related.flatMap(c => c.messages).find(m =>
+        m.channel === 'email' && m.direction === 'outbound' && !m.replyToProviderId && m.status === 'fallido' &&
+        (/^Rebote permanente confirmado: [45]\.\d{1,3}\.\d{1,3}\b/.test(m.serviceError || '') ||
+          /^5\d{2}(?:[ -]|$)/.test(m.serviceError || '') ||
+          m.serviceError?.startsWith('Dominio descartado antes de enviar:') ||
+          m.serviceError?.startsWith('Dirección descartada antes de SMTP:')));
+      if (!bouncedMsg) continue;
+      const now = new Date().toISOString();
+      contact.status = 'descartado';
+      contact.nextFollowUpDate = null;
+      contact.updatedAt = now;
+      if (bouncedMsg.approvedRecipient && !contact.undeliverableEmail) contact.undeliverableEmail = bouncedMsg.approvedRecipient;
+      contact.history ||= [];
+      contact.history.push({
+        id: `bounce-discard-${contact.id}`,
+        timestamp: now,
+        type: 'cambio_estado',
+        author: 'Central Comercial',
+        description: `Correo rebotado (${bouncedMsg.approvedRecipient || contact.email}). Contacto descartado.`,
+      });
+      for (const conv of related) {
+        for (const msg of conv.messages) {
+          if (msg.direction !== 'outbound' || msg.replyToProviderId || !['pendiente', 'preparado'].includes(msg.status) ||
+              msg.attemptedAt || msg.sentAt || msg.serviceConfirmationId || msg.reviewStatus === 'rejected') continue;
+          msg.reviewStatus = 'rejected';
+          msg.campaignRouteClosed = 'Correo rebotado. Contacto descartado.';
+        }
+      }
+      changed = true;
+    }
     for (const payment of schema.payments) {
       if (payment.id === 'pay-1794435057839' &&
           payment.reference === 'TRANSFER-TEST-9988' &&
@@ -845,7 +880,7 @@ class DatabaseManager {
 
   public getMonthlyGoal(month = accountingDay().slice(0, 7)) {
     const goal = this.data.monthlySalesGoals.find(g => g.month === month) || defaultGoal(month);
-    return goal.directorEnabled && localOperationsEnabled() ? { ...goal, countries: [...northAmericanMarkets] } : goal;
+    return goal.directorEnabled && localOperationsEnabled() ? { ...goal, countries: [...hispanicMarkets] } : goal;
   }
   public getSalesGoalProgress(month = accountingDay().slice(0, 7)) {
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error('Mes no válido.');
@@ -861,7 +896,7 @@ class DatabaseManager {
   public saveMonthlyGoal(input: MonthlySalesGoal) {
     validateGoal(input);
     const previous = this.getMonthlyGoal(input.month);
-    const goal: MonthlySalesGoal = { directorEnabled: previous.directorEnabled, directorChannels: previous.directorChannels, month: input.month, targetClients: input.targetClients, enabled: input.enabled, discoverContacts: input.discoverContacts, sendEmail: input.sendEmail, answerEmail: input.answerEmail, countries: localOperationsEnabled() && previous.directorEnabled ? [...northAmericanMarkets] : [...new Set(input.countries.map(c => c.trim()))], dailyEmailLimit: 0, dailyResearchLimit: localOperationsEnabled() ? 0 : input.dailyResearchLimit, updatedAt: new Date().toISOString() };
+    const goal: MonthlySalesGoal = { directorEnabled: previous.directorEnabled, directorChannels: previous.directorChannels, month: input.month, targetClients: input.targetClients, enabled: input.enabled, discoverContacts: input.discoverContacts, sendEmail: input.sendEmail, answerEmail: input.answerEmail, countries: localOperationsEnabled() && previous.directorEnabled ? [...hispanicMarkets] : [...new Set(input.countries.map(c => c.trim()))], dailyEmailLimit: 0, dailyResearchLimit: localOperationsEnabled() ? 0 : input.dailyResearchLimit, updatedAt: new Date().toISOString() };
     const index = this.data.monthlySalesGoals.findIndex(g => g.month === goal.month);
     if (index < 0) this.data.monthlySalesGoals.push(goal); else this.data.monthlySalesGoals[index] = goal;
     this.addLog('info', 'campañas', `Objetivo ${goal.month}: ${goal.targetClients} clientes nuevos con primer pago confirmado.`, { enabled: goal.enabled });
@@ -879,7 +914,7 @@ class DatabaseManager {
     validateGoal(current);
     if (current.targetClients < 1) throw new Error('Definí primero el objetivo mensual de clientes.');
     if (!this.data.applications.some(a => a.status === 'lista' && a.campaignsAllowed)) throw new Error('No hay aplicaciones habilitadas para vender.');
-    const goal: MonthlySalesGoal = { ...current, enabled: true, directorEnabled: true, ...(localOperationsEnabled() ? { countries: [...northAmericanMarkets], sendEmail: true } : {}), ...(cloudMonitorMode() ? { sendEmail: false, answerEmail: false, discoverContacts: true, dailyResearchLimit: 40 } : {}),
+    const goal: MonthlySalesGoal = { ...current, enabled: true, directorEnabled: true, ...(localOperationsEnabled() ? { countries: [...hispanicMarkets], sendEmail: true } : {}), ...(cloudMonitorMode() ? { sendEmail: false, answerEmail: false, discoverContacts: true, dailyResearchLimit: 40 } : {}),
       directorChannels: campaignWhatsAppPaused ? ['email'] : (preferredChannel ?? current.directorChannels?.[0]) === 'whatsapp'
         ? ['whatsapp', 'email'] : ['email', 'whatsapp'], updatedAt: new Date().toISOString() };
     const i = this.data.monthlySalesGoals.findIndex(g => g.month === goal.month);
@@ -1100,8 +1135,8 @@ class DatabaseManager {
     if(this.data.researchState.day===accountingDay() && this.getMonthlyGoal().dailyResearchLimit>0 && this.data.researchState.requests>=this.getMonthlyGoal().dailyResearchLimit)blockers.push('Se alcanzó el cupo de páginas de investigación de hoy; se retoma el próximo día.');
     if(this.data.researchState.lastError && this.data.researchState.lastError!=='Cupo diario de investigación alcanzado.')blockers.push(`Búsqueda: ${this.data.researchState.lastError}`);
     if(campaign?.lastPreparation?.blockedReason)blockers.push(`Preparación: ${campaign.lastPreparation.blockedReason}`);
-    const unknown=messages.filter(m=>m.status==='resultado_desconocido').length;
-    if(unknown)blockers.push(`${unknown} resultado(s) de envío incierto(s), sin reintento automático.`);
+    const unknown=messages.filter(m=>m.status==='resultado_desconocido'&&!m.replacementMessageId).length;
+    if(unknown)blockers.push(`${unknown} resultado(s) de envío incierto(s), pendientes de nuevo intento.`);
     const stages=[
       {name:'Buscar y verificar contactos',count:contacts.length,state:contacts.length?'con_resultados':this.data.researchState.status==='quota'?'cupo':this.data.researchState.blocked||this.data.researchState.status==='error'?'bloqueado':'pendiente'},
       {name:'Preparar notas',count:prepared,state:prepared||accepted?'con_resultados':'pendiente'},
