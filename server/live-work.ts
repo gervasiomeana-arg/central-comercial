@@ -141,9 +141,22 @@ export function liveWork(now: Date): WorkActivity {
   const set = (lane: WorkLane, phase: WorkTask['phase'], detail: string, startedAt?: string) =>
     tasks.set(lane, {lane, phase, detail:detail.slice(0,200), startedAt});
 
+  const sourceNow = now.getTime();
+  let totalPages = 0;
+  let readyPages = 0;
+  let nextPageRetry = Infinity;
+  for (const campaign of raw.campaigns) {
+    if (!activeCampaigns.has(campaign.id)) continue;
+    for (const item of campaign.researchQueue || []) {
+      totalPages++;
+      const retryAt = item.retryAt || 0;
+      if (retryAt <= sourceNow) readyPages++;
+      else nextPageRetry = Math.min(nextPageRetry, retryAt);
+    }
+  }
+
   const probeCampaign = probe && campaigns.get(probe.campaignId);
   const probeApp = probeCampaign && apps.get(probeCampaign.appId);
-  const sourceNow = now.getTime();
   const primaryRetry = Math.max(research.searchRetryAt || 0, research.primaryRetryAt || 0);
   const fallbackRetry = research.fallbackRetryAt || 0;
   const retry = Math.min(research.blocked ? Infinity : primaryRetry, research.fallbackBlocked ? Infinity : fallbackRetry);
@@ -151,7 +164,9 @@ export function liveWork(now: Date): WorkActivity {
     set('research', 'working', (probe.kind === 'search' ? 'Buscando en fuentes públicas' : 'Revisando una página oficial') +
       ` · ${probeApp.name}, ${probeCampaign.country}`, probe.startedAt);
   } else if (!goal.discoverContacts) set('research', 'paused', 'Búsqueda desactivada.');
-  else if (research.blocked && research.fallbackBlocked) set('research', 'blocked', 'Ambos buscadores requieren atención. La revisión de sitios oficiales en cola sigue disponible.');
+  else if (readyPages > 0 && ((research.blocked && research.fallbackBlocked) || (Number.isFinite(retry) && retry > sourceNow))) {
+    set('research', 'waiting', `Hay ${readyPages} páginas oficiales en cola listas para revisar mientras el buscador espera.`);
+  } else if (research.blocked && research.fallbackBlocked) set('research', 'blocked', 'Ambos buscadores requieren atención. La revisión de sitios oficiales en cola sigue disponible.');
   else if (research.status === 'quota') set('research', 'waiting', 'La búsqueda continuará mañana. Se conservan las páginas pendientes.');
   else if (research.blocked && fallbackRetry <= sourceNow)
     set('research', 'waiting', 'El buscador principal está bloqueado. Sigue disponible el buscador alternativo.');
@@ -163,13 +178,15 @@ export function liveWork(now: Date): WorkActivity {
       lastResearch ? 'La última acción figura abajo.' : 'Todavía no se registraron búsquedas en esta PC.');
   }
 
-  const totalPages = raw.campaigns.reduce((total, campaign) => total +
-    (activeCampaigns.has(campaign.id) ? campaign.researchQueue?.length || 0 : 0), 0);
+  const queueSummary = totalPages === 0 ? '0 páginas en cola' :
+    readyPages === totalPages ? `${totalPages} páginas listas` :
+    readyPages > 0 ? `${readyPages} listas de ${totalPages} páginas en cola` :
+    `${totalPages} páginas en espera` + (Number.isFinite(nextPageRetry) ? ` (próxima ${diagnosticTime.format(nextPageRetry)})` : '');
   const researchDiagnostic = [
     probe?.provider ? 'Buscando en ' + probe.provider : undefined,
     'Bing ' + searchSourceStatus(research.blocked, primaryRetry, sourceNow),
     'DuckDuckGo ' + searchSourceStatus(research.fallbackBlocked, fallbackRetry, sourceNow),
-    totalPages + ' páginas en cola',
+    queueSummary,
   ].filter(Boolean).join(' · ');
 
   let eligibleEmail: boolean | undefined;
@@ -191,6 +208,8 @@ export function liveWork(now: Date): WorkActivity {
   const waitingForSite = Array.from(pendingVerification, id => contacts.get(id)!);
   const runningVerification = waitingForSite.filter(contact => isEmailPublicationReviewRunning(contact.id)).length;
   const withoutSource = waitingForSite.filter(contact => !contact.website || !contact.source).length;
+  const recheckedInsufficient = waitingForSite.filter(contact =>
+    contact.emailPublicationReview?.officialSourceRechecked && contact.emailPublicationReview.result === 'insufficient').length;
   const lastReview = waitingForSite.map(contact => contact.emailPublicationReview)
     .filter(review => review && Number.isFinite(Date.parse(review.at)) && verificationResults[review.result])
     .sort((a, b) => Date.parse(b!.at) - Date.parse(a!.at))[0];
@@ -200,6 +219,7 @@ export function liveWork(now: Date): WorkActivity {
   const emailVerification = waitingForSite.length ? [
     runningVerification ? `${runningVerification} en revisión ahora` : undefined,
     withoutSource ? `${withoutSource} sin sitio o fuente guardada` : undefined,
+    recheckedInsufficient ? `${recheckedInsufficient} con sitio ya revisado` : undefined,
     lastReview ? `${verificationTime.format(Date.parse(lastReview.at))} · ${verificationResults[lastReview.result]}` : 'Sin resultado de verificación registrado',
     Number.isFinite(nextReview) ? nextReview > now.getTime()
       ? `Reintento habilitado desde ${verificationTime.format(nextReview)}`

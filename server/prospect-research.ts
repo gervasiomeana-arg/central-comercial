@@ -237,7 +237,9 @@ async function recheckCampaignContact(contact: Contact, app: Application, now: n
     // Establish the organization's activity and country before reviewing its contact page.
     const pages = [...new Set(emailPending ? [home, source.href] : [source.href, home])];
     let context: ResearchCandidate['context'];
-    for (let i = 0; i < Math.min(pages.length, 5); i++) {
+    let sourceCheckedWithoutTopic = false;
+    let sourceRetriedWithTopic = false;
+    for (let i = 0; i < Math.min(pages.length, 6); i++) {
       if (db.getSchedulerState().automationsPaused) return updated;
       const page = await fetcher(pages[i]).catch(error => {
         if (error instanceof PublicRateLimit) sourceRetryAt = Math.max(sourceRetryAt, error.retryAt);
@@ -246,9 +248,15 @@ async function recheckCampaignContact(contact: Contact, app: Application, now: n
       if (db.getSchedulerState().automationsPaused) return updated;
       if (!page || host(page.url) !== host(site.href)) continue;
       anyFetched = true;
+      const hadTopicBefore = Boolean(context?.topicVerified);
       const result = reviewContactPage(page.text, page.url, app, contact.country, new Date(now), context,
         undefined, undefined, emailPending ? normalizeContactEmail(contact.email) : undefined);
       if (!context?.topicVerified || result.evidence.topicVerified) context = result.evidence;
+      if (pages[i] === source.href && !hadTopicBefore && !context?.topicVerified) sourceCheckedWithoutTopic = true;
+      if (sourceCheckedWithoutTopic && !sourceRetriedWithTopic && context?.topicVerified) {
+        sourceRetriedWithTopic = true;
+        pages.push(source.href);
+      }
       if (emailPending || !isOpenVoley(app) || !contact.volleyballCoach) {
         for (const link of contactLinks(page.text, page.url, isOpenVoley(app))) if (!pages.includes(link)) pages.push(link);
       }
@@ -356,14 +364,21 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
     if(state.month!==goal.month)Object.assign(state,{month:goal.month,day,requests:0,pagesReviewed:0,prospectsCreated:0,visited:[],status:'pending',detail:undefined});
     if(state.day!==day)Object.assign(state,{day,requests:0,pagesReviewed:0,prospectsCreated:0,status:'pending',detail:undefined});
     if(newPeriod){
-      if(state.blocked)delete state.lastError;
-      delete state.blocked;delete state.fallbackBlocked;delete state.blockedAt;
+      if(state.blocked || state.fallbackBlocked)delete state.lastError;
+      delete state.blocked;delete state.fallbackBlocked;delete state.blockedAt;delete state.fallbackBlockedAt;
       delete state.searchRetryAt;delete state.primaryRetryAt;delete state.fallbackRetryAt;
     }
     if(state.blocked){
       if(!state.blockedAt)state.blockedAt=Date.now();
       else if(Date.now()-state.blockedAt>=6*3600_000){
-        delete state.blocked;delete state.fallbackBlocked;delete state.blockedAt;delete state.lastError;
+        delete state.blocked;delete state.fallbackBlocked;delete state.blockedAt;delete state.fallbackBlockedAt;delete state.lastError;
+      }
+    }
+    if(state.fallbackBlocked){
+      if(!state.fallbackBlockedAt)state.fallbackBlockedAt=Date.now();
+      else if(Date.now()-state.fallbackBlockedAt>=6*3600_000){
+        delete state.fallbackBlocked;delete state.fallbackBlockedAt;
+        if(!state.blocked)delete state.lastError;
       }
     }
     // A spent quota is a scheduling condition, never a network failure.
@@ -509,8 +524,8 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
           db.addLog('warning', 'contactos', error.message, {campaignId:campaign.id, retryAt:error.retryAt});
           return;
         }
-        if(/bloqueado|verificación humana/i.test(state.lastError)){
-          if (useAlternate) state.fallbackBlocked = true;
+        if(/bloqueado|verificación humana/i.test(state.lastError) || (useAlternate && /Sitio no disponible \(202\)/i.test(state.lastError))){
+          if (useAlternate) { state.fallbackBlocked = true; state.fallbackBlockedAt = Date.now(); }
           else { state.blocked = true; state.blockedAt = Date.now(); }
         }
         state.status=state.blocked&&state.fallbackBlocked?'error':remaining()<=0?'quota':'waiting';
@@ -621,8 +636,11 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
           if (error instanceof PublicRateLimit) {
             // A provider's retry window is a deferral, even when the page had already been retried.
             queue.push({...candidate, retryAt:error.retryAt});
-          } else if(!/bloqueado/i.test(error.message)&&(candidate.attempts||0)<1)queue.push({...candidate,attempts:1,retryAt:Date.now()+6*60*60*1000});
-          else{seenCanonical.add(candidateKey(candidate));campaign.researchSeenUrls=[...seenCanonical].slice(-5000);}
+          } else {
+            const permanentPageFailure = /bloqueado|Sitio no disponible \((?:404|410)\)|La página no contiene texto público|Página demasiado grande|Solo se investigan sitios públicos|Dirección de red no pública|Demasiadas redirecciones/i.test(error.message);
+            if(!permanentPageFailure&&(candidate.attempts||0)<1)queue.push({...candidate,attempts:1,retryAt:Date.now()+30*60*1000});
+            else{seenCanonical.add(candidateKey(candidate));campaign.researchSeenUrls=[...seenCanonical].slice(-5000);}
+          }
           state.status='waiting';state.detail='Una página no pudo verificarse; se continúa con las demás sin inventar contactos.';
         }
       }

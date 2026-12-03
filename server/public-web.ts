@@ -100,9 +100,11 @@ export function searchLinks(xml: string) {
   }))].slice(0, 10);
 }
 export function contactLinks(html: string, base: string, includeVolleyball = false) {
+  const direct = /contact|contato|contacto|cont(?:%c3%a1|á)ct|fale[-_]?conosco|atencion|atendimento/i;
+  const matchPath = /contact|contato|contacto|cont(?:%c3%a1|á)ct|fale[-_]?conosco|atencion|atendimento|sucursales|ubicacion|institucional|quienes|quem-somos|nosotros|sobre(?:-nos)?|about/i;
   return [...new Set([...html.matchAll(/href\s*=\s*["']([^"']+)["']/gi)].flatMap(match => {
-    try { const url = publicUrl(new URL(decode(match[1]), base).href); return hostKey(url.href) === hostKey(base) && (/contact|contato|contacto|institucional|quienes|quem-somos|about/i.test(url.pathname) || (includeVolleyball && /\/(?:voley|volei|voleibol|volleyball)\/?$/i.test(url.pathname))) ? [url.href] : []; } catch { return []; }
-  }))].sort((a,b)=>Number(/contact/i.test(b))-Number(/contact/i.test(a))).slice(0, 3);
+    try { const url = publicUrl(new URL(decode(match[1]), base).href); return hostKey(url.href) === hostKey(base) && (matchPath.test(url.pathname) || (includeVolleyball && /\/(?:voley|volei|voleibol|volleyball)\/?$/i.test(url.pathname))) ? [url.href] : []; } catch { return []; }
+  }))].sort((a,b)=>Number(direct.test(b))-Number(direct.test(a))).slice(0, 3);
 }
 const word=(text:string,term:string)=>new RegExp(`\\b${normalize(term).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}\\b`).test(normalize(text));
 function organizationData(html:string) {

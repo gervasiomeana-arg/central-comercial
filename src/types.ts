@@ -154,7 +154,7 @@ export interface ResearchOutcome { at: string; query: string; created: number; r
 export interface ResearchState {
   month: string; day: string; requests: number; visited: string[];
   blocked?: boolean; blockedAt?: number; lastError?: string; lastSuccess?: string;
-  fallbackBlocked?: boolean;
+  fallbackBlocked?: boolean; fallbackBlockedAt?: number;
   primaryRetryAt?: number; fallbackRetryAt?: number; searchRetryAt?: number;
   pagesReviewed?: number; prospectsCreated?: number;
   status?: 'pending'|'running'|'ready'|'quota'|'waiting'|'error'; detail?: string;

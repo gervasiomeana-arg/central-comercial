@@ -273,4 +273,64 @@ test('a blocked search provider still allows queued prospect pages to be verifie
     return {url, text:'<title>Sitio institucional</title>'};
   });
   assert.equal(campaign.researchQueue.length, 0);
+
+  const { contactLinks } = await import('../server/public-web.js');
+  const foundLinks = contactLinks(
+    '<a href="/sobre-nos">Sobre</a><a href="/fale-conosco">Fale</a><a href="/cont%C3%A1ctanos">Contactanos</a><a href="/sucursales">Sucursales</a>',
+    'https://organizacion.test'
+  );
+  assert.deepEqual(foundLinks, [
+    'https://organizacion.test/fale-conosco',
+    'https://organizacion.test/cont%C3%A1ctanos',
+    'https://organizacion.test/sobre-nos',
+  ]);
+
+  const missingUrl = 'https://sitio-inexistente.test/404';
+  const timeoutUrl = 'https://sitio-lento.test/timeout';
+  campaign.researchQueue = [{ url: missingUrl }, { url: timeoutUrl }];
+  await researchGoalProspects(async url => {
+    assert.equal(url, missingUrl);
+    throw new Error('Sitio no disponible (404).');
+  });
+  assert.deepEqual(campaign.researchQueue, [{ url: timeoutUrl }]);
+  assert.ok(campaign.researchSeenUrls?.includes('sitio-inexistente.test/404'));
+
+  await researchGoalProspects(async url => {
+    assert.equal(url, timeoutUrl);
+    throw new Error('Tiempo de consulta agotado.');
+  });
+  assert.equal(campaign.researchQueue.length, 1);
+  assert.equal(campaign.researchQueue[0].attempts, 1);
+  assert.equal(campaign.researchQueue[0].retryAt, Date.now() + 30 * 60_000);
+
+  const { liveWork } = await import('../server/live-work.js');
+  delete raw.researchState.blocked;
+  delete raw.researchState.fallbackBlocked;
+  delete raw.researchState.fallbackBlockedAt;
+  raw.researchState.primaryRetryAt = Date.now() + 10 * 60_000;
+  delete raw.researchState.fallbackRetryAt;
+  for (const entry of raw.campaigns) {
+    entry.researchQueue = entry.id === campaign.id ? [{ url: timeoutUrl, attempts: 1, retryAt: Date.now() + 30 * 60_000 }] : [];
+    delete entry.researchSearchFallbackQuery;
+  }
+  await researchGoalProspects(async url => {
+    assert.match(url, /^https:\/\/html\.duckduckgo\.com\//);
+    throw new Error('Sitio no disponible (202).');
+  });
+  assert.equal(raw.researchState.fallbackBlocked, true);
+  assert.ok(raw.researchState.fallbackBlockedAt);
+  const snapshot = liveWork(new Date());
+  const researchTask = snapshot.tasks.find(item => item.lane === 'research');
+  assert.match(researchTask?.diagnostic || '', /1 páginas en espera \(próxima /);
+
+  t.mock.timers.tick(6 * 3600_000 + 1000);
+  raw.researchState.primaryRetryAt = 0;
+  let recoveredAfterDdg202 = 0;
+  await researchGoalProspects(async url => {
+    recoveredAfterDdg202++;
+    return { url, text: '<rss><channel></channel></rss>' };
+  });
+  assert.equal(recoveredAfterDdg202, 1);
+  assert.equal(raw.researchState.fallbackBlocked, undefined);
+  assert.equal(raw.researchState.fallbackBlockedAt, undefined);
 });
