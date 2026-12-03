@@ -16,7 +16,7 @@ test('the local December goal rolls forward once and continues verified November
     delete process.env.CENTRAL_DATA_DIR;
   });
   const apps = commercialCatalog();
-  const november = {...defaultGoal('2026-11'), directorEnabled: true};
+  const november = {...defaultGoal('2026-11'), countries:['México'], directorEnabled: true};
   const [campaign] = goalCampaigns(november, apps, [], new Date('2026-11-30T15:00:00Z'));
   campaign.researchDiscoveryVersion = 4;
   campaign.researchQueryIndex = 3;
@@ -30,6 +30,7 @@ test('the local December goal rolls forward once and continues verified November
   t.mock.timers.enable({apis: ['Date'], now: new Date('2026-12-01T02:59:59Z')});
   const {db} = await import('../server/db.js');
   const goal = db.getMonthlyGoal('2026-12');
+  assert.deepEqual(goal.countries, ['México','Estados Unidos','Canadá']);
   assert.equal(goal.targetClients, 10);
   assert.equal(goal.directorEnabled, true);
   assert.equal(goal.dailyResearchLimit, 0);

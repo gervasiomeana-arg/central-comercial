@@ -254,6 +254,8 @@ export interface Message {
   providerMessageId?: string;
   replyToProviderId?: string;
   replacementMessageId?: string;
+  campaignRouteClosed?: string;
+  campaignFallback?: boolean;
   whatsappRetryAfter?: number;
   whatsappInvitation?: string;
   campaignRecipient?: string;

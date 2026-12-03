@@ -268,3 +268,31 @@ test('prior-month failed email allows recovery with corrected email or WhatsApp 
   assert.deepEqual(decResult.drafts.map(d => [d.contactId, d.channel]), [['bounced-nov', 'email']]);
 });
 
+
+test('México prepara email primero, reintenta una sola vez y cierra después de WhatsApp', () => {
+  const target = contact('ruta', {country:'México', phone:'525555555555',
+    whatsappConsent:{granted:true, at:'2026-11-01', evidence:'Consentimiento registrado'}});
+  const auto: Campaign = {...campaign, country:'México', goalMonth:'2026-11', mode:'automatico',
+    channels:['email','whatsapp'], autoSendEmail:true, autoSendWhatsApp:true};
+  const history: Conversation[] = [];
+  const step = () => {
+    const result = prepareCampaign(auto, app, [target], history, now);
+    for (const link of result.replacements) link.original.replacementMessageId = link.replacementId;
+    history.push(...result.drafts);
+    return result;
+  };
+  let message = step().drafts[0].messages[0];
+  assert.equal(message.channel, 'email');
+  Object.assign(message, {status:'resultado_desconocido', attemptedAt:now.toISOString()});
+  assert.equal(step().drafts.length, 0);
+  Object.assign(message, {status:'fallido', approvedRecipient:target.email, serviceError:'451 Temporary failure'});
+  message = step().drafts[0].messages[0];
+  assert.equal(message.channel, 'email');
+  Object.assign(message, {status:'fallido', attemptedAt:now.toISOString(), approvedRecipient:target.email, serviceError:'451 Temporary failure'});
+  message = step().drafts[0].messages[0];
+  assert.equal(message.channel, 'whatsapp');
+  Object.assign(message, {status:'fallido', attemptedAt:now.toISOString()});
+  const last = step();
+  assert.equal(last.drafts.length, 0);
+  assert.equal(last.closed[0].message.id, message.id);
+});

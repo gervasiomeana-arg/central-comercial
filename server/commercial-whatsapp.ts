@@ -77,7 +77,7 @@ export function claimWhatsApp(id:string,now=new Date()){
    if (campaignWhatsAppPaused && (conv.campaignId || !reply)) continue;
    if(reply){if(!report.goal.answerEmail||msg.reviewStatus!=='approved')continue;}
    else{
-    if (!campaignAudienceAllowed(app, contact) || contact.status === 'cliente') continue;
+    if ((campaign?.goalMonth && campaign.language !== contact.language) || !campaignAudienceAllowed(app, contact) || contact.status === 'cliente') continue;
     const reviewedAt = Date.parse(contact.sourceReviewDate);
     if (!contact.source?.trim() || !Number.isFinite(reviewedAt) || reviewedAt > now.getTime()) continue;
     if(!report.remaining||!campaign?.autoSendWhatsApp||!campaign.channels.includes('whatsapp')||!db.campaignInActiveRun(campaign.id)||!campaignStrategyReady(campaign,db.getApplicationById(campaign.appId))||!['lista','activa','bloqueada_por_configuracion'].includes(campaign.status)||conv.messages.some(m=>m.direction==='inbound'))continue;
@@ -132,7 +132,7 @@ export function completeWhatsApp(input:any){
  if (!accepted && !rejected && providerId) msg.providerMessageId = providerId;
  if (unsent) {
   msg.providerEvidence = 'La consulta del número falló antes de solicitar el envío a WhatsApp.';
-  if (!msg.whatsappRetryAfter && !msg.replacementMessageId && !msg.replyToProviderId) {
+  if (!msg.campaignFallback && !msg.whatsappRetryAfter && !msg.replacementMessageId && !msg.replyToProviderId) {
    const retryId = randomUUID();
    conv.messages.push({id:retryId, conversationId:conv.id, channel:'whatsapp', direction:'outbound',
     content:msg.content, status:'preparado', createdAt:new Date().toISOString(), approvedRecipient:msg.approvedRecipient,

@@ -20,12 +20,12 @@ test('commercial email lifecycle persists attempts, stops repeats, routes verifi
     const {db}=await import(pathToFileURL(path.join(directory,'server','db.ts')).href);
     const {claimCommercialEmail,hasEligibleCommercialEmail,completeCommercialEmail,recordCommercialBounce,importCommercialReply,replyDecision,currentReplyText}=await import(pathToFileURL(path.join(directory,'server','commercial-email.ts')).href);
     const app=db.getApplications().find((a:any)=>/voley/i.test(a.name)), now=new Date();
-    db.setAutomationsPaused(false);db.saveMonthlyGoal({...db.getMonthlyGoal(),enabled:true,targetClients:5});
+    db.setAutomationsPaused(false);db.saveMonthlyGoal({...db.getMonthlyGoal(),enabled:true,targetClients:5,countries:["México"]});
     const campaign=db.getCampaigns().find((c:any)=>c.goalMonth&&c.appId===app.id);campaign.startDate='2026-11-01';
     const hour = new Intl.DateTimeFormat('en-GB', { timeZone:campaign.timezone, hour:'2-digit', hourCycle:'h23' }).format(now);
     campaign.sendWindowStart = hour === '00' ? '09:00' : '00:00';
     campaign.sendWindowEnd = hour === '00' ? '18:00' : '00:01';
-    db.saveContact({id:'research-contact',orgName:'Club prueba',contactPerson:'',role:'Contacto',orgType:'Club',country:'Argentina',language:'es',timezone:'America/Argentina/Buenos_Aires',website:'https://club.test',volleyballSource:'https://club.test/voleibol',email:'info@club.test',phone:'',source:'https://club.test/contacto',sourceReviewDate:new Date(now.getTime()-1000).toISOString(),interestedAppIds:[app.id],assignedTo:'',notes:'',history:[],preferredChannel:'email',permission:'desconocido',outreachBasis:'public_business_contact',status:'prospecto',nextFollowUpDate:null,createdAt:now.toISOString(),updatedAt:now.toISOString()});
+    db.saveContact({id:'research-contact',orgName:'Club prueba',contactPerson:'',role:'Contacto',orgType:'Club',country:'México',language:'es',timezone:'America/Argentina/Buenos_Aires',website:'https://club.test',volleyballSource:'https://club.test/voleibol',email:'info@club.test',phone:'',source:'https://club.test/contacto',sourceReviewDate:new Date(now.getTime()-1000).toISOString(),interestedAppIds:[app.id],assignedTo:'',notes:'',history:[],preferredChannel:'email',permission:'desconocido',outreachBasis:'public_business_contact',status:'prospecto',nextFollowUpDate:null,createdAt:now.toISOString(),updatedAt:now.toISOString()});
     db.prepareCampaignDrafts(campaign.id);db.commercialEmailHeartbeat('test-worker',true,true,'owner@test.org');
     assert.throws(()=>claimCommercialEmail('another-worker'));
     const originalContact=db.getContactById('research-contact');db.saveContact({...originalContact,email:'tu@email.com',emailPublications:[{url:'https://club.test/contacto',email:'tu@email.com'}]});
@@ -105,6 +105,7 @@ test('commercial email lifecycle persists attempts, stops repeats, routes verifi
 
       db.startMonthlyDirector('email');
       assert.deepEqual(campaign.channels,['email','whatsapp']);
+      db.getContactById('fallback-contact').emailRecoveryCheckedAt = reviewed;
       db.saveContact({
         ...originalContact, id:'campaign-email', email:'alternate@club.test', phone:'+5491155559876',
         permission:'autorizado', sourceReviewDate:reviewed, history:[],

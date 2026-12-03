@@ -6,7 +6,7 @@ import https from 'node:https';
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import type { Application, Contact, ResearchEvidence } from '../src/types.js';
-import { marketFor, marketLanguage, mexicoRegions } from './campaign-markets.js';
+import { spanishAudienceRequired, marketFor, marketLanguage, mexicoRegions } from './campaign-markets.js';
 import { playbook, normalize, prospectingTerms } from './sales-director.js';
 import { randomUUID } from 'node:crypto';
 
@@ -189,6 +189,9 @@ export function reviewContactPage(html: string, url: string, app: Application, c
       ? Boolean(audienceSource) : Boolean(inherited?.topicVerified || prospectingTerms(app,country).some(term => word(text,term))) };
   if(!evidence.topicVerified)return {contact:null,evidence,reason:volleyball?'Sin actividad propia de voleibol verificada':'Actividad de la organización sin verificar'};
   if(!evidence.countryVerified)return {contact:null,evidence,reason:'País de la organización sin verificar'};
+  if (spanishAudienceRequired(country) && !/<html\b[^>]*\blang\s*=\s*["']es(?:[-_][^"']*)?["']/i.test(html) &&
+      !/\b(?:hablamos espa[ñn]ol|atenci[oó]n en espa[ñn]ol|se habla espa[ñn]ol|servicios en espa[ñn]ol)\b/i.test(text))
+    return {contact:null,evidence,reason:'Sin evidencia de atención en español'};
   const visibleEmailText=decode(channelHtml.replace(/<textarea\b[^>]*>[\s\S]*?<\/textarea>/gi,'').replace(/<[^>]+>/g,' '));
   const emails:string[]=visibleEmailText.match(/[A-Z0-9.!#$%&'*+\/=?^_`{|}~-]+@[\p{L}\p{M}\p{N}.-]+\.[A-Z]{2,}/giu)||[];
   for(const link of channelHtml.matchAll(/href\s*=\s*["']mailto:([^"'?]+)(?:\?[^"']*)?["']/gi)) {try{emails.push(decodeURIComponent(decode(link[1])));}catch{/* Malformed mail links are ignored. */}}

@@ -133,7 +133,7 @@ async function deliver(job){
     const receipt=await smtp.sendMail({from:env.EMAIL_ADDRESS,to:recipient,subject:job.subject,text:job.content,messageId:job.providerMessageId,inReplyTo:job.inReplyTo,references:job.inReplyTo?[job.inReplyTo]:undefined,headers:{'X-Central-Comercial-Id':job.messageId},disableFileAccess:true,disableUrlAccess:true});
     result.outcome=receipt.accepted?.some(a=>String(a).toLowerCase()===recipient.toLowerCase())?'accepted':'rejected';result.response=String(receipt.response||'Sin respuesta SMTP');
   }catch(error){
-    result.outcome=error.responseCode>=500?'rejected':'unknown';
+    result.outcome=error.responseCode>=400 && error.responseCode<600?'rejected':'unknown';
     result.response=String(error.response||error.code||'Resultado SMTP desconocido');
     if (smtpNeedsQueuePause(error, result.response)) {
       smtpResumeAt = Date.now() + 60000;

@@ -2,12 +2,12 @@ import { campaignAudienceAllowed, governmentCampaignContact, mediaCampaignContac
 import {repairDiscoveryPlan} from './discovery-plan.js';
 import {nonInterestOnlyContacts,campaignEmailAddress,funerariaMaganaEmail,normalizeContactEmail,ownerEmailCorrection,campaignEmailDeliveryHolds,type CampaignEmailDeliveryHolds,exampleContactEmail,isAutomaticNotice,isReferralAcknowledgement,usableContactEmail} from '../src/email-policy.js';
 import {campaignWhatsAppPaused, whatsappCampaignEligible} from '../src/whatsapp-policy.js';
-import { createFuneralShiftPilot, funeralShiftQueries,  campaignStrategyReady, configureDecemberGoal, defaultGoal, goalProgress, goalCampaigns, unlimitedDirectorOutreach, validateGoal, playbook, operationalSummary, researchQueriesFor, normalize } from './sales-director.js';
+import { createFuneralShiftPilot, funeralShiftQueries,  campaignStrategyReady, configureDecemberGoal, promotionalTemplate, defaultGoal, goalProgress, goalCampaigns, unlimitedDirectorOutreach, validateGoal, playbook, operationalSummary, researchQueriesFor, normalize } from './sales-director.js';
 import { accountingDay, generateCharges, validateLedgerSubscription, clientLedger, cents, validDay } from '../src/ledger.js';
 import { commercialCatalog, mergeCommercialCatalog } from './commercial-catalog.js';
 import { DATA_DIR } from './data-directory.js';
 import { cloudMonitorMode, localOperationsEnabled } from './execution-role.js';
-import { americanMarkets, campaignCountryAllowed } from './campaign-markets.js';
+import { northAmericanMarkets, campaignCountryAllowed } from './campaign-markets.js';
 import fs from 'fs';
 import { campaignEmailRecipients, prepareCampaign, type PromotionCapacity } from './campaign-preparation.js';
 import path from 'path';
@@ -275,8 +275,8 @@ class DatabaseManager {
           goal.dailyResearchLimit = 0;
           changed = true;
         }
-        if (goal.month >= currentMonth && goal.directorEnabled && goal.countries?.join(',') !== americanMarkets.join(',')) {
-          goal.countries = [...americanMarkets];
+        if (goal.month >= currentMonth && goal.directorEnabled && goal.countries?.join(',') !== northAmericanMarkets.join(',')) {
+          goal.countries = [...northAmericanMarkets];
           changed = true;
         }
       }
@@ -845,7 +845,7 @@ class DatabaseManager {
 
   public getMonthlyGoal(month = accountingDay().slice(0, 7)) {
     const goal = this.data.monthlySalesGoals.find(g => g.month === month) || defaultGoal(month);
-    return goal.directorEnabled && localOperationsEnabled() ? { ...goal, countries: [...americanMarkets] } : goal;
+    return goal.directorEnabled && localOperationsEnabled() ? { ...goal, countries: [...northAmericanMarkets] } : goal;
   }
   public getSalesGoalProgress(month = accountingDay().slice(0, 7)) {
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error('Mes no válido.');
@@ -861,7 +861,7 @@ class DatabaseManager {
   public saveMonthlyGoal(input: MonthlySalesGoal) {
     validateGoal(input);
     const previous = this.getMonthlyGoal(input.month);
-    const goal: MonthlySalesGoal = { directorEnabled: previous.directorEnabled, directorChannels: previous.directorChannels, month: input.month, targetClients: input.targetClients, enabled: input.enabled, discoverContacts: input.discoverContacts, sendEmail: input.sendEmail, answerEmail: input.answerEmail, countries: localOperationsEnabled() && previous.directorEnabled ? [...americanMarkets] : [...new Set(input.countries.map(c => c.trim()))], dailyEmailLimit: 0, dailyResearchLimit: localOperationsEnabled() ? 0 : input.dailyResearchLimit, updatedAt: new Date().toISOString() };
+    const goal: MonthlySalesGoal = { directorEnabled: previous.directorEnabled, directorChannels: previous.directorChannels, month: input.month, targetClients: input.targetClients, enabled: input.enabled, discoverContacts: input.discoverContacts, sendEmail: input.sendEmail, answerEmail: input.answerEmail, countries: localOperationsEnabled() && previous.directorEnabled ? [...northAmericanMarkets] : [...new Set(input.countries.map(c => c.trim()))], dailyEmailLimit: 0, dailyResearchLimit: localOperationsEnabled() ? 0 : input.dailyResearchLimit, updatedAt: new Date().toISOString() };
     const index = this.data.monthlySalesGoals.findIndex(g => g.month === goal.month);
     if (index < 0) this.data.monthlySalesGoals.push(goal); else this.data.monthlySalesGoals[index] = goal;
     this.addLog('info', 'campañas', `Objetivo ${goal.month}: ${goal.targetClients} clientes nuevos con primer pago confirmado.`, { enabled: goal.enabled });
@@ -879,7 +879,7 @@ class DatabaseManager {
     validateGoal(current);
     if (current.targetClients < 1) throw new Error('Definí primero el objetivo mensual de clientes.');
     if (!this.data.applications.some(a => a.status === 'lista' && a.campaignsAllowed)) throw new Error('No hay aplicaciones habilitadas para vender.');
-    const goal: MonthlySalesGoal = { ...current, enabled: true, directorEnabled: true, ...(localOperationsEnabled() ? { countries: [...americanMarkets], sendEmail: true } : {}), ...(cloudMonitorMode() ? { sendEmail: false, answerEmail: false, discoverContacts: true, dailyResearchLimit: 40 } : {}),
+    const goal: MonthlySalesGoal = { ...current, enabled: true, directorEnabled: true, ...(localOperationsEnabled() ? { countries: [...northAmericanMarkets], sendEmail: true } : {}), ...(cloudMonitorMode() ? { sendEmail: false, answerEmail: false, discoverContacts: true, dailyResearchLimit: 40 } : {}),
       directorChannels: campaignWhatsAppPaused ? ['email'] : (preferredChannel ?? current.directorChannels?.[0]) === 'whatsapp'
         ? ['whatsapp', 'email'] : ['email', 'whatsapp'], updatedAt: new Date().toISOString() };
     const i = this.data.monthlySalesGoals.findIndex(g => g.month === goal.month);
@@ -937,6 +937,25 @@ class DatabaseManager {
       const channels: Campaign['channels'] = campaignWhatsAppPaused ? ['email'] : [...new Set([...(report.goal.directorChannels || ['email'] as const), 'whatsapp' as const])];
       for (const c of this.data.campaigns.filter(c => !c.chatManaged && !c.funeralShiftPilot && this.campaignInActiveRun(c.id))) {
         const app = this.getApplicationById(c.appId);
+        if (app && ['Estados Unidos','Canadá'].includes(c.country) && c.language !== 'es') {
+          c.language = 'es';
+          c.messageTemplate = promotionalTemplate(app, c.country);
+          for (const thread of this.data.conversations.filter(thread => thread.campaignId === c.id)) {
+            const contact = this.getContactById(thread.contactId);
+            if (!contact) continue;
+            const values: Record<string,string> = {organizacion:contact.orgName};
+            for (const message of thread.messages) {
+              if (message.direction === 'outbound' && !message.replyToProviderId && !message.attemptedAt &&
+                  !message.sentAt && !message.reviewStatus && ['pendiente','preparado'].includes(message.status)) {
+                message.content = c.messageTemplate.replace(/\{(organizacion)\}/g, (_, key) => values[key]);
+              }
+            }
+          }
+          c.researchQueries = researchQueriesFor(app, c.country);
+          c.researchQueryIndex = 0;
+          delete c.researchSearchFallbackQuery;
+          changed = true;
+        }
         if(app && repairDiscoveryPlan(c,app)){changed=true;this.addLog('info','contactos','Búsqueda reparada: consultas de prospectos y cola anterior archivada; el cupo global consumido se conserva.',{campaignId:c.id});}
         if (!c.intelligencePlanId && app && !campaignStrategyReady({...c,intelligenceEnabled:true},app)) {
           const queries = researchQueriesFor(app,c.country);
@@ -1174,6 +1193,10 @@ class DatabaseManager {
     const allocated = new Set(this.data.conversations.filter(c => c.campaignId && otherPilotIds.has(c.campaignId)).map(c => c.contactId));
     const contacts = allocated.size ? this.data.contacts.filter(c => !allocated.has(c.id)) : this.data.contacts;
     const result = prepareCampaign(campaign, app, contacts, this.data.conversations, new Date(), capacity, preferWhatsApp, deliveryHolds);
+    for (const {message, reason} of result.closed) {
+      message.campaignRouteClosed = reason;
+      if (!message.attemptedAt) message.reviewStatus = 'rejected';
+    }
     for (const { original, replacementId } of result.replacements) original.replacementMessageId = replacementId;
     for (const { thread, message, channel } of result.moves) {
       thread.channel = message.channel = channel;

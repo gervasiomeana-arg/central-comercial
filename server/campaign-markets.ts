@@ -16,13 +16,15 @@ const entries: [string, string, MarketLanguage, string?][] = [
   ['San Vicente y las Granadinas','VC','en','1784'], ['Trinidad y Tobago','TT','en','1868'],
 ];
 
+export const northAmericanMarkets = ['México', 'Estados Unidos', 'Canadá'];
+export const spanishAudienceRequired = (country: string) => ['US', 'CA'].includes(marketFor(country)?.iso || '');
 export const americanMarkets = entries.map(([name]) => name);
 const englishNames = new Intl.DisplayNames('en', { type: 'region' });
 const markets = new Map([...entries, ['España','ES','es','34'] as typeof entries[number]].map(([name, iso, language, prefix]) => [
   normalize(name), { name, iso, language, prefix, aliases: [name, englishNames.of(iso) || name] },
 ]));
 export const marketFor = (country: string) => markets.get(normalize(country || '').trim());
-export const marketLanguage = (country: string) => marketFor(country)?.language || 'es';
+export const marketLanguage = (country: string) => spanishAudienceRequired(country) ? 'es' : marketFor(country)?.language || 'es';
 export const marketSearchName = (country: string) => {
   const market = marketFor(country);
   return market?.language === 'en' || market?.language === 'nl' ? market.aliases[1] : country;

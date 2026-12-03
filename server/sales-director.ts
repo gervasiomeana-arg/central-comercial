@@ -5,7 +5,7 @@ import { accountingDay, validDay } from '../src/ledger.js';
 import {usableContactEmail} from '../src/email-policy.js';
 import {whatsappCampaignEligible} from '../src/whatsapp-policy.js';
 
-import { americanMarkets, campaignCountryAllowed, marketLanguage, marketSearchName, mexicoRegions, normalize } from './campaign-markets.js';
+import { americanMarkets, northAmericanMarkets, spanishAudienceRequired, campaignCountryAllowed, marketLanguage, marketSearchName, mexicoRegions, normalize } from './campaign-markets.js';
 export { normalize } from './campaign-markets.js';
 
 // Give each application an opportunity before one with more drafts takes another turn.
@@ -42,7 +42,7 @@ export function configureDecemberGoal(goals: MonthlySalesGoal[]) {
     enabled: true,
     directorEnabled: true,
     directorChannels: november?.directorChannels || ['email', 'whatsapp'],
-    countries: [...americanMarkets],
+    countries: [...northAmericanMarkets],
   });
   return true;
 }
@@ -94,6 +94,7 @@ export function prospectingTerms(app: Application, country: string) {
 export function researchQueriesFor(app: Application, country: string) {
   const language = marketLanguage(country), key = audienceKey(app);
   const market = marketSearchName(country);
+  if (key && spanishAudienceRequired(country)) return playbook(app).segments.map(segment => segment + ' en español ' + country);
   if (key && language in translatedProspecting) {
     return translatedProspecting[language as keyof typeof translatedProspecting][key].map(segment => `${segment} contact ${market}`);
   }

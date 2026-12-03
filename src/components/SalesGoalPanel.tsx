@@ -19,7 +19,7 @@ export function SalesGoalPanel({ onNavigate, selectedApp = 'all' }: { onNavigate
     {editing&&goal&&<form className="cc-goal-form" onSubmit={save}>
       <label>Mes<input type="month" required value={goal.month} onChange={async e=>{const month=e.target.value;if(!month)return;try{const r=await api.getSalesGoal(month);setGoal(r.goal);}catch(e:any){setError(e.message);}}}/></label>
       <label>Clientes nuevos a alcanzar<input type="number" min="0" max="10000" required value={goal.targetClients} onChange={e=>setGoal({...goal,targetClients:Number(e.target.value)})}/></label>
-      {report?.research.unlimited && goal.directorEnabled ? <p>Funeraria Control: México. Open Voley, Visibility AI y NeuroPlaneta: 35 países de América.</p> :
+      {report?.research.unlimited && goal.directorEnabled ? <p>Funeraria Control: México. Open Voley, Visibility AI y NeuroPlaneta: público de habla hispana en México, Estados Unidos y Canadá.</p> :
         <label>Países, separados por comas<input required value={goal.countries.join(', ')} onChange={e=>setGoal({...goal,countries:e.target.value.split(',').map(c=>c.trim())})}/></label>}
       <p>WhatsApp hasta 10 destinatarios distintos al día para una sola app.</p>
       {!report?.research.unlimited &&

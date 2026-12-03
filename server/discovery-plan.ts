@@ -1,5 +1,5 @@
 import type {Application,Campaign} from '../src/types.js';
-import { marketFor } from './campaign-markets.js';
+import { marketFor, marketLanguage } from './campaign-markets.js';
 import {normalize,researchQueriesFor,prospectingTerms} from './sales-director.js';
 export function prospectQuery(query:string,app:Application,country:string){
  const q=normalize(query),name=normalize(app.slug+' '+app.name);
@@ -32,7 +32,7 @@ export function repairDiscoveryPlan(c:Campaign,app:Application){
 export function searchRequest(query:string,country:string,html=false){
  const markets:Record<string,[string,string]>={argentina:['es-AR','ar-es'],brasil:['pt-BR','br-pt'],mexico:['es-MX','mx-es'],chile:['es-CL','cl-es'],uruguay:['es-UY','ar-es'],paraguay:['es-PY','ar-es'],colombia:['es-CO','co-es'],peru:['es-PE','pe-es'],bolivia:['es-BO','ar-es']};
  const entry=marketFor(country);
- const language=(entry?.language || 'es').split('-')[0];
+ const language=marketLanguage(country).split('-')[0];
  const languageMarkets: Record<string,string> = { en:'en-US', fr:'fr-CA', nl:'nl-NL', es:'es-US' };
  const market=markets[normalize(country)]||[entry && ['US','CA','ES'].includes(entry.iso)?language+'-'+entry.iso:languageMarkets[language]||'en-US','wt-wt'];
  const url=new URL(html?'https://html.duckduckgo.com/html/':'https://www.bing.com/search');

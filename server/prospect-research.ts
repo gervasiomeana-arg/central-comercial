@@ -4,7 +4,7 @@ import { organizationSourceHome, organizationSourceKey } from '../src/organizati
 import { Resolver } from 'node:dns/promises';
 import { emailDomainsWithDeliveryProblems, recoverableEmailFailure, normalizeContactEmail, ownerEmailCorrection, publishedCampaignRecipients, unexpectedEmailDomain } from '../src/email-policy.js';
 import { campaignWhatsAppPaused, whatsappPhone } from '../src/whatsapp-policy.js';
-import { campaignCountryAllowed, mexicoRegions } from './campaign-markets.js';
+import { northAmericanMarkets, campaignCountryAllowed, mexicoRegions } from './campaign-markets.js';
 import {researchQueryOrder} from './gemini-research.js';
 import {searchRequest} from './discovery-plan.js';
 import {campaignStrategyReady} from './sales-director.js';
@@ -71,6 +71,8 @@ async function recoverBouncedContacts(fetcher: typeof fetchPublicText) {
         !['lista','activa','bloqueada_por_configuracion'].includes(campaign.status) ||
         !campaignStrategyReady(campaign, app) || contact.outreachBasis !== 'public_business_contact' ||
         contact.permission === 'revocado' || ['baja_solicitada','descartado','cliente'].includes(contact.status)) continue;
+    const singleLookup = northAmericanMarkets.includes(campaign.country) && Boolean(campaign.goalMonth);
+    if (singleLookup && (contact.emailRecoveryCheckedAt || contact.emailPublicationReview)) continue;
     const original = normalizeContactEmail(contact.email || '');
     const related = threads.filter(other => other.contactId === contact.id && other.appId === thread.appId);
     const activeMessages = related.filter(other => other.campaignId === campaign.id).flatMap(other => other.messages);
@@ -96,6 +98,7 @@ async function recoverBouncedContacts(fetcher: typeof fetchPublicText) {
     const alreadyHasUsableWhatsApp = Boolean(contact.publishedWhatsApp?.number && whatsappPhone(contact.phone) === contact.publishedWhatsApp.number);
     if (alreadyHasUsableEmail || (alreadyHasUsableWhatsApp && !campaign.autoSendEmail)) continue;
 
+    if (singleLookup) db.saveContact({...contact, emailRecoveryCheckedAt:now.toISOString()});
     let site: URL;
     let source: URL;
     try {
@@ -109,7 +112,7 @@ async function recoverBouncedContacts(fetcher: typeof fetchPublicText) {
     let context: ResearchCandidate['context'];
     const publications = new Map<string, { url: string; email: string }>();
     const rejectedAddress = normalizeContactEmail(failedRecipient);
-    for (let index = 0; index < Math.min(queue.length, 5); index++) {
+    for (let index = 0; index < Math.min(queue.length, singleLookup ? 1 : 5); index++) {
       const url = queue[index];
       try {
         const page = await fetcher(url);
@@ -196,6 +199,8 @@ async function recheckCampaignContacts(fetcher: typeof fetchPublicText, verifyEm
     return Array.from(appIds).flatMap(appId => {
       const app = apps.get(appId);
       if (!app || !active.has(JSON.stringify([appId, normalize(contact.country)]))) return [];
+      if (northAmericanMarkets.includes(contact.country) &&
+          (contact.emailPublicationReview || contact.emailRecoveryCheckedAt || contact.audienceCheckedAt?.[app.id])) return [];
       const queued = queuedApps?.has(appId) === true;
       const audiencePending = !campaignAudienceAllowed(app, contact);
       const emailPending = verifyEmail && contact.outreachBasis === 'public_business_contact' && Boolean(contact.email) &&
@@ -235,11 +240,12 @@ async function recheckCampaignContact(contact: Contact, app: Application, now: n
     reviewResult = 'interrupted';
     const home = organizationSourceHome(site);
     // Establish the organization's activity and country before reviewing its contact page.
-    const pages = [...new Set(emailPending ? [home, source.href] : [source.href, home])];
+    const singleLookup = northAmericanMarkets.includes(contact.country);
+    const pages = singleLookup ? [source.href] : [...new Set(emailPending ? [home, source.href] : [source.href, home])];
     let context: ResearchCandidate['context'];
     let sourceCheckedWithoutTopic = false;
     let sourceRetriedWithTopic = false;
-    for (let i = 0; i < Math.min(pages.length, 6); i++) {
+    for (let i = 0; i < Math.min(pages.length, singleLookup ? 1 : 6); i++) {
       if (db.getSchedulerState().automationsPaused) return updated;
       const page = await fetcher(pages[i]).catch(error => {
         if (error instanceof PublicRateLimit) sourceRetryAt = Math.max(sourceRetryAt, error.retryAt);
@@ -309,7 +315,7 @@ async function recheckCampaignContact(contact: Contact, app: Application, now: n
       if (campaignAudienceAllowed(app, latest) &&
           (!emailPending || publishedCampaignRecipients(latest, true).some(email => email !== latest.undeliverableEmail))) return updated;
     }
-    if (!anyFetched || sourceRetryAt > now + verificationInterval) {
+    if (!singleLookup && (!anyFetched || sourceRetryAt > now + verificationInterval)) {
       const normalInterval = anyFetched ? verificationInterval : (emailPending ? 10 : 60) * 60_000;
       const retryAt = Math.max(sourceRetryAt, Date.now() + normalInterval);
       const adjustedCheck = new Date(retryAt - verificationInterval).toISOString();
@@ -567,6 +573,7 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
             : Boolean((foundEmail && normalizeContactEmail(c.email || '') === foundEmail) || sameWebsite(c)));
           if(existing){
             const canUpdate = existing.permission !== 'revocado' && !['baja_solicitada', 'descartado'].includes(existing.status);
+            if (canUpdate && sameWebsite(existing) && existing.country === contact.country && contact.language === 'es') existing.language = 'es';
             if (canUpdate && sameWebsite(existing) && contact.emailPublications?.length) {
               const publications = new Map((existing.emailPublications || []).map(entry => [entry.url, entry]));
               for (const entry of contact.emailPublications) publications.set(entry.url, entry);
