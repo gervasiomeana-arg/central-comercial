@@ -96,7 +96,7 @@ export const GuidedCampaignModal: React.FC<GuidedCampaignModalProps> = ({
   if (!isOpen) return null;
 
   const currentApp = applications.find(a => a.id === appId);
-  const isFuneraria = currentApp?.id === 'app-funeraria' || currentApp?.slug === 'funeraria';
+  const campaignRestricted = !currentApp || currentApp.status !== 'lista' || !currentApp.campaignsAllowed;
 
   const handleSave = async (activateImmediately: boolean) => {
     setError(null);
@@ -108,10 +108,9 @@ export const GuidedCampaignModal: React.FC<GuidedCampaignModalProps> = ({
       let finalStatus: Campaign['status'] = activateImmediately ? 'activa' : 'borrador';
       let blockingReason: string | undefined;
 
-      // Safety check: Funeraria in development cannot be activated
-      if (isFuneraria || currentApp?.status === 'en_desarrollo') {
+      if (campaignRestricted) {
         finalStatus = 'bloqueada_por_configuracion';
-        blockingReason = `La aplicación ${currentApp?.name || ''} está en desarrollo. La instrucción se guardó como borrador protegido.`;
+        blockingReason = `La aplicación ${currentApp?.name || ''} debe estar lista y habilitada para enviar promociones.`;
       } else if (activateImmediately) {
         const needsEmail = channels.includes('email');
         const emailConn = connectors.find(c => c.type === 'email_smtp');
@@ -296,11 +295,11 @@ export const GuidedCampaignModal: React.FC<GuidedCampaignModalProps> = ({
                 </div>
               </div>
 
-              {isFuneraria && (
+              {campaignRestricted && (
                 <div className="p-3 bg-amber-50 border border-amber-300 rounded-lg text-amber-950 text-xs flex items-start space-x-2">
                   <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                   <span>
-                    <strong>Funeraria en desarrollo:</strong> La campaña se guardará como borrador y permanecerá bloqueada para envíos automáticos hasta autorizar formalmente su lanzamiento.
+                    La aplicación debe estar lista y habilitada para enviar promociones.
                   </span>
                 </div>
               )}

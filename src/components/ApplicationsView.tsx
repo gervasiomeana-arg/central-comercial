@@ -198,14 +198,14 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
       {/* Applications Cards Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {displayedApps.map(app => {
-          const isFuneraria = app.id === 'app-funeraria' || app.slug === 'funeraria';
+          const campaignRestricted = app.status !== 'lista' || !app.campaignsAllowed;
           const isNeuro = app.id === 'app-neuroplaneta' || app.slug === 'neuroplaneta';
 
           return (
             <div
               key={app.id}
               className={`bg-white border rounded-xl shadow-xs overflow-hidden flex flex-col justify-between transition-all ${
-                isFuneraria ? 'border-amber-200' : 'border-slate-200 hover:border-slate-300'
+                campaignRestricted ? 'border-amber-200' : 'border-slate-200 hover:border-slate-300'
               }`}
             >
               <div className="p-5">
@@ -260,15 +260,14 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
 
                 <p className="text-xs text-slate-600 mt-3 leading-relaxed">{app.description}</p>
 
-                {/* Funeraria Guardrail Warning Box */}
-                {isFuneraria && (
+                {campaignRestricted && (
                   <div className="mt-3 p-3 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 text-xs space-y-1">
                     <div className="flex items-center space-x-1.5 font-bold">
                       <Lock className="w-4 h-4 text-amber-700" />
-                      <span>POLÍTICA DE LANZAMIENTO ESTRICTA</span>
+                      <span>Campañas deshabilitadas</span>
                     </div>
                     <p className="text-[11px] leading-relaxed text-amber-800">
-                      Software funerario en desarrollo activo. Las campañas comerciales se encuentran estrictamente bloqueadas hasta completar su información técnica y autorizar su lanzamiento formal.
+                      La aplicación debe estar lista y habilitada para enviar promociones.
                     </p>
                   </div>
                 )}

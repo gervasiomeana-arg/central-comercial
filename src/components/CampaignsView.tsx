@@ -1,6 +1,7 @@
 import { CampaignContentSelect } from './CampaignContentSelect.js';
 import { campaignWhatsAppPaused } from '../whatsapp-policy.js';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { api } from '../api.js';
 import {
   Send,
   Plus,
@@ -16,10 +17,9 @@ import {
   Edit2,
   FileText,
   Sliders,
-  ShieldAlert,
   Globe
 } from 'lucide-react';
-import type { Campaign, Application, ConnectorInfo } from '../types.js';
+import type { Campaign, Application, ConnectorInfo, PromoVideo } from '../types.js';
 
 interface CampaignsViewProps {
   campaigns: Campaign[];
@@ -44,6 +44,14 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
   const [saving, setSaving] = useState(false);
   const [preparing, setPreparing] = useState<string | null>(null);
   const [preparationNotice, setPreparationNotice] = useState('');
+  const [videos, setVideos] = useState<PromoVideo[]>([]);
+  const hasVideoCampaign = campaigns.some(campaign => campaign.promoVideoId);
+  useEffect(() => {
+    if (!hasVideoCampaign) return;
+    let active = true;
+    void api.getPromoVideos().then(entries => { if (active) setVideos(entries); }).catch(() => {});
+    return () => { active = false; };
+  }, [hasVideoCampaign]);
 
   const displayedCampaigns = selectedAppFilter === 'all'
     ? campaigns
@@ -139,7 +147,8 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
       <div className="space-y-4">
         {displayedCampaigns.map(camp => {
           const app = applications.find(a => a.id === camp.appId);
-          const isFuneraria = app?.id === 'app-funeraria' || app?.slug === 'funeraria';
+          const video = camp.promoVideoId && videos.find(entry => entry.id === camp.promoVideoId && entry.appId === camp.appId);
+          const appRestricted = app && (app.status !== 'lista' || !app.campaignsAllowed);
           const isBlocked = camp.status === 'bloqueada_por_configuracion';
 
           return (
@@ -180,6 +189,9 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
                   </div>
 
                   <p className="text-xs text-slate-600 leading-relaxed">{camp.objective}</p>
+                  <p className="text-xs text-slate-700">
+                    Primer mensaje · {video ? video.filename : camp.promoVideoId ? 'Video seleccionado' : 'Nota'}
+                  </p>
                   {camp.autoPrepare && <p className="text-xs text-blue-700">Preparación automática de promociones habilitada{camp.status === 'borrador' ? ' · Cambiá a Lista para iniciarla.' : '.'}</p>}
 
                   {/* Blocking Reason Callout */}
@@ -195,12 +207,10 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
                     </div>
                   )}
 
-                  {/* Funeraria Guardrail Warning */}
-                  {isFuneraria && (
-                    <div className="p-2.5 rounded-lg bg-slate-100 border border-slate-300 text-slate-700 text-xs flex items-center space-x-2">
-                      <ShieldAlert className="w-4 h-4 text-slate-600" />
-                      <span>Software en desarrollo. Las campañas de Funeraria se mantendrán desactivadas hasta autorizar formalmente su lanzamiento.</span>
-                    </div>
+                  {!isBlocked && appRestricted && (
+                    <p className="p-2.5 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 text-xs">
+                      La aplicación debe estar lista y habilitada para enviar promociones.
+                    </p>
                   )}
 
                   {/* Operational Settings Details */}
@@ -216,7 +226,7 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
                       <span className="font-semibold text-slate-800">{camp.channels.map(channel => channel === 'email' ? 'Correo' : 'WhatsApp hasta 10 por día entre campañas').join(' · ')}</span>
                     </div>
                     <div>
-                      <span className="block text-slate-400">Disponibilidad ({camp.timezone})</span>
+                      <span className="block break-words text-slate-400">Disponibilidad ({camp.timezone})</span>
                       <span className="font-semibold text-slate-800">
                         {camp.channels.includes('email') && 'Correo todo el día'}
                         {camp.channels.includes('whatsapp') && (camp.channels.includes('email') ? ' · ' : '')}
