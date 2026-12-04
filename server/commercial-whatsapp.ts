@@ -1,3 +1,4 @@
+import { getPromoVideo } from './promo-library.js';
 import { campaignAudienceAllowed } from './campaign-audience.js';
 import { accountingDay } from '../src/ledger.js';
 import { isAutomaticNotice } from '../src/email-policy.js';
@@ -47,7 +48,7 @@ export function whatsappDispatchApp(now: Date, allowExisting = false, activity =
 }
 
 // This selection is read-only. The dispatcher alone records attempts and reserves recipients.
-function* eligibleWhatsApp(now: Date, promotionsOnly = false) {
+function* eligibleWhatsApp(now: Date, promotionsOnly = false, supportsPromoVideo = true) {
  const report = db.getSalesGoalProgress();
  if (report.paused || !report.goal.enabled) return;
  const threads = db.getConversations().filter(c => c.channel === 'whatsapp');
@@ -106,7 +107,10 @@ function* eligibleWhatsApp(now: Date, promotionsOnly = false) {
    if (!reply && previouslyReserved && !msg.whatsappRetryAfter) continue;
    if (msg.whatsappRetryAfter && now.getTime() < msg.whatsappRetryAfter) continue;
    if (!reply && campaign?.goalMonth && alreadyPromoted(app.id, contact.id, 'whatsapp', recipient)) continue;
-   yield {conv, msg, recipient};
+   const videoId = reply ? undefined : campaign?.promoVideoId;
+   const video = videoId ? getPromoVideo(videoId) : undefined;
+   if (videoId && (!supportsPromoVideo || video?.appId !== app.id)) continue;
+   yield {conv, msg, recipient, video, app};
   }
  }
 }
@@ -119,7 +123,7 @@ export function hasEligibleWhatsAppPromotion(now = new Date()) {
   return !eligibleWhatsApp(now, true).next().done;
 }
 
-export function claimWhatsApp(id:string,now=new Date()){
+export function claimWhatsApp(id:string,now=new Date(),supportsPromoVideo=false){
  worker(id);
  const report = db.getSalesGoalProgress();
  if (report.paused || !report.goal.enabled) return null;
@@ -131,14 +135,18 @@ export function claimWhatsApp(id:string,now=new Date()){
   m.serviceError = 'Sin confirmación: no se reenvía automáticamente.';
  }
  if (expired.length) db.save();
- const job = eligibleWhatsApp(now).next().value;
+ const job = eligibleWhatsApp(now, false, supportsPromoVideo).next().value;
  if (!job) return null;
- const {conv, msg, recipient} = job;
+ const {conv, msg, recipient, app, video} = job;
+ if (video) {
+  msg.promoVideoId = video.id;
+  msg.content = `${app.name} · ${app.website}`;
+ }
  const lease = randomUUID();
  Object.assign(msg, {sendLease:hash(lease),sendWorker:id,sendDeadline:now.getTime()+120000,status:'envio_intentado',attemptedAt:now.toISOString(),approvedRecipient:recipient});
  if (msg.attemptedAt! > conv.lastMessageAt) conv.lastMessageAt = msg.attemptedAt!;
  db.save();
- return {conversationId:conv.id,messageId:msg.id,lease,recipient,content:msg.content};
+ return {conversationId:conv.id,messageId:msg.id,lease,recipient,content:msg.content, video:video && {id:video.id,filename:video.filename}};
 }
 
 export function completeWhatsApp(input:any){
@@ -197,4 +205,4 @@ export function importWhatsAppReply(input:any){
 }
 export function registerCommercialWhatsAppRoutes(app:Express){app.post('/api/commercial-whatsapp/worker/:action',(req,res)=>{
  if(!workerAuthorized(req.headers.authorization))return res.status(401).json({error:'Ejecutor no autorizado.'});
- try{const d=req.body;switch(req.params.action){case'owner-report':{worker(d.workerId);if(!/^\d{4}-\d{2}-\d{2}$/.test(d.day))return res.status(400).json({error:'Fecha inválida'});const report=dailyCommercialDigest(d.day,'');return res.json({content:report.content,day:d.day});}case'heartbeat':whatsappHeartbeat(d.workerId,d.ready===true,d.account||'');return res.json({success:true});case'claim':return res.json({job:claimWhatsApp(d.workerId)});case'complete':return res.json(completeWhatsApp(d));case'routing':worker(d.workerId);return res.json({routes:whatsappRouting()});case'inbound':worker(d.workerId);return res.json(importWhatsAppReply(d));default:return res.status(404).json({error:'Operación desconocida.'});}}catch(error:any){res.status(409).json({error:error.message});}});}
+ try{const d=req.body;switch(req.params.action){case'owner-report':{worker(d.workerId);if(!/^\d{4}-\d{2}-\d{2}$/.test(d.day))return res.status(400).json({error:'Fecha inválida'});const report=dailyCommercialDigest(d.day,'');return res.json({content:report.content,day:d.day});}case'heartbeat':whatsappHeartbeat(d.workerId,d.ready===true,d.account||'');return res.json({success:true});case'claim':return res.json({job:claimWhatsApp(d.workerId,new Date(),d.supportsPromoVideo===true)});case'complete':return res.json(completeWhatsApp(d));case'routing':worker(d.workerId);return res.json({routes:whatsappRouting()});case'inbound':worker(d.workerId);return res.json(importWhatsAppReply(d));default:return res.status(404).json({error:'Operación desconocida.'});}}catch(error:any){res.status(409).json({error:error.message});}});}

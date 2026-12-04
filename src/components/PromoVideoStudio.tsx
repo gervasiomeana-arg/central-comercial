@@ -1,148 +1,95 @@
-import React,{useEffect,useRef,useState} from 'react';
+import React, { useEffect, useState } from 'react';
 import { api, authStorage } from '../api.js';
-import type {Application} from '../types.js';
+import type { Application, PromoVideo } from '../types.js';
 
-type Draft={appId:string;headline:string;cta:string;duration:number;approved:boolean};
-const key='central-promo-video-drafts-v1';
-export function PromoVideoStudio({applications}:{applications:Application[]}){
- const ready=applications.filter(a=>a.status==='lista'&&a.campaignsAllowed);
- const [drafts,setDrafts]=useState<Record<string,Draft>>(()=>{try{return JSON.parse(localStorage.getItem(key)||'{}')}catch{return {}}});
- const [selected,setSelected]=useState(ready[0]?.id||'');
- const [recording,setRecording]=useState(false),[error,setError]=useState(''),[preview,setPreview]=useState(0);
- const canvas=useRef<HTMLCanvasElement>(null);
- const footage=useRef<HTMLVideoElement>(null);
- const audio=useRef<HTMLAudioElement>(null);
- const [footageUrl,setFootageUrl]=useState('');
- const [audioUrl,setAudioUrl]=useState('');
- const [generated,setGenerated]=useState<{appId:string;url:string;scenes:number}|null>(null);
- const [videoApproved,setVideoApproved]=useState(false);
- const [scriptRequest,setScriptRequest]=useState<string|null>(null);
- const [script,setScript]=useState('');
- const [scriptBusy,setScriptBusy]=useState(false);
- const app=ready.find(a=>a.id===selected)||ready[0];
- const saved=app?drafts[app.id]:undefined;
- const draft=app?{
-   appId:app.id,
-   headline:(saved?.headline ?? (app.verifiedFeatures[0] || app.name)).slice(0,95),
-   cta:(saved?.cta ?? 'Conocé más en '+app.website).slice(0,100),
-   duration:saved && [15,20,30].includes(saved.duration)?saved.duration:20,
-   approved:saved?.approved===true,
- }:undefined;
- useEffect(()=>{try{localStorage.setItem(key,JSON.stringify(drafts))}catch{}},[drafts]);
- useEffect(()=>()=>{if(generated)URL.revokeObjectURL(generated.url);},[generated]);
- const edit=(changes:Partial<Draft>)=>{if(!app||!draft)return;setVideoApproved(false);setGenerated(null);setDrafts(prev=>({...prev,[app.id]:{...draft,...changes,approved:false}}));};
- const draw=(ctx:CanvasRenderingContext2D,step:number,w=720,h=1280)=>{
-   if(!app||!draft)return;
-   const colors=['#102820','#183d32','#264a40','#132e27'];ctx.fillStyle=colors[step%colors.length];ctx.fillRect(0,0,w,h);
-   if(footageUrl && footage.current && footage.current.readyState>=2){const v=footage.current;const scale=Math.max(w/v.videoWidth,h/v.videoHeight);const sw=w/scale,sh=h/scale;ctx.drawImage(v,(v.videoWidth-sw)/2,(v.videoHeight-sh)/2,sw,sh,0,0,w,h);ctx.fillStyle='rgba(8,22,22,.72)';ctx.fillRect(0,0,w,250);ctx.fillRect(0,1030,w,250);}
+const normalize = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
 
-   ctx.fillStyle='#c5dbb5';ctx.font='bold 28px sans-serif';ctx.fillText('CENTRAL COMERCIAL',56,95);
-   ctx.fillStyle='#fff';ctx.font='bold 56px sans-serif';
-   const lines=(step===0?app.name:step===1?draft.headline:step===2?app.verifiedFeatures.slice(0,2).join(' · '):draft.cta).split(/\s+/);
-   let y=360,line='';for(const word of lines){if(ctx.measureText(line+' '+word).width>610){ctx.fillText(line,56,y);line=word;y+=78;}else line+=(line?' ':'')+word;}ctx.fillText(line,56,y);
-   ctx.fillStyle='#c5dbb5';ctx.font='26px sans-serif';ctx.fillText(step===3?'CONOCÉ LA APLICACIÓN':'PRESENTACIÓN · '+(step+1)+'/4',56,1130);
-   ctx.fillStyle='#fff';ctx.font='24px sans-serif';ctx.fillText('Borrador para revisión · Sin publicación',56,1200);
- };
- useEffect(()=>{const c=canvas.current;if(c){const ctx=c.getContext('2d');if(ctx)draw(ctx,preview);}},[app?.id,draft?.headline,draft?.cta,preview]);
- const requestScript=async()=>{
-   if(!app||!draft)return;
-   setError('');setScript('');setScriptBusy(true);
-   try{
-     const result=await api.askAssistant(
-       'Prepará un guion promocional de '+draft.duration+' segundos para '+app.name+
-       '. Proponé un titular de hasta 95 caracteres, escenas con material verificable y un llamado a la acción de hasta 100 caracteres. Usá solo información comprobada.',
-       app.id
-     );
-     setScriptRequest(result.id);
-   }catch(e:any){setError(e.message);setScriptBusy(false);}
- };
- useEffect(()=>{
-   if(!scriptRequest)return;
-   let active=true;
-   let timer:ReturnType<typeof setTimeout>;
-   const refresh=async()=>{
-     try{
-       const state=await api.getAssistant();
-       if(!active)return;
-       const entry=state.entries.find(entry=>entry.id===scriptRequest);
-       if(entry?.state==='completed'&&entry.source==='openjarvis'&&entry.answer&&
-         !entry.model?.toLowerCase().includes('gemini')){
-         setScript(entry.answer);setScriptBusy(false);setScriptRequest(null);
-       }else if(!entry||entry.state==='failed'||entry.state==='completed'){
-         setError(entry?.error||'No se obtuvo un guion de OpenJarvis. Revisá la conexión.');
-         setScriptBusy(false);setScriptRequest(null);
-       }else timer=setTimeout(refresh,5000);
-     }catch(e:any){
-       if(active){setError(e.message);setScriptBusy(false);setScriptRequest(null);}
-     }
-   };
-   void refresh();
-   return ()=>{active=false;clearTimeout(timer);};
- },[scriptRequest]);
- const captureAutomatic=async()=>{
-   if(!app||!draft)return;
-   setRecording(true);setError('');setVideoApproved(false);setGenerated(null);
-   try{
-     const token=authStorage.getToken();
-     const response=await fetch('/api/promo/capture',{
-       method:'POST',
-       headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},
-       body:JSON.stringify({appId:app.id,url:app.website,headline:draft.headline,cta:draft.cta,duration:draft.duration})
-     });
-     if(!response.ok){
-       const body=await response.json().catch(()=>({}));
-       throw new Error(body.error||'No se pudo generar el MP4.');
-     }
-     if(!response.headers.get('Content-Type')?.startsWith('video/mp4'))throw new Error('El servidor no devolvió un MP4.');
-     setGenerated({appId:app.id,url:URL.createObjectURL(await response.blob()),scenes:Number(response.headers.get('X-Promo-Scenes'))});
-   }catch(e:any){setError(e.message||'No se pudo capturar la aplicación.');}
-   finally{setRecording(false);}
- };
- const exportVideo=async()=>{const c=canvas.current;if(!c||!app||!draft)return;setError('');if(!('MediaRecorder'in window)||!c.captureStream){setError('Este navegador no permite grabar el video. Probá Chrome actualizado.');return;}
- if(!footageUrl){setError('No se obtuvo todavía una captura real. Utilizá «Capturar automáticamente la aplicación»; si falla, se mostrará el motivo.');return;}
- const mime=['video/webm;codecs=vp9','video/webm;codecs=vp8','video/webm'].find(t=>MediaRecorder.isTypeSupported(t));
- if(!mime){setError('No se encontró un formato WebM compatible.');return;}
- setRecording(true);
- try{const stream=c.captureStream(12),chunks:BlobPart[]=[];
- if(footage.current){footage.current.currentTime=0;await footage.current.play();}
- let audioContext:AudioContext|undefined;let audioSource:MediaElementAudioSourceNode|undefined;
- if(audioUrl&&audio.current){audioContext=new AudioContext();audioSource=audioContext.createMediaElementSource(audio.current);const dest=audioContext.createMediaStreamDestination();audioSource.connect(dest);dest.stream.getAudioTracks().forEach(track=>stream.addTrack(track));audio.current.currentTime=0;await audio.current.play();}
- const rec=new MediaRecorder(stream,{mimeType:mime});
- rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
- const finished=new Promise<void>((resolve,reject)=>{rec.onerror=()=>reject(new Error('Falló la grabación'));rec.onstop=()=>{const blob=new Blob(chunks,{type:mime});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='central-'+app.slug+'-borrador.webm';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);resolve();};});
- rec.start();const started=performance.now(),ms=draft.duration*1000;
- await new Promise<void>(resolve=>{const tick=()=>{const elapsed=performance.now()-started;const stage=Math.min(3,Math.floor(elapsed/ms*4));const ctx=c.getContext('2d');if(ctx)draw(ctx,stage);if(elapsed<ms)requestAnimationFrame(tick);else resolve();};requestAnimationFrame(tick);});
- rec.stop();await finished;stream.getTracks().forEach(t=>t.stop());footage.current?.pause();audio.current?.pause();if(audioContext)await audioContext.close();
- }catch(e:any){setError(e.message||'No se pudo crear el video.');}finally{setRecording(false);}};
- if(!app||!draft)return <p>No hay aplicaciones listas para promocionar.</p>;
- return <section className="cc-panel" style={{padding:24}}><p className="cc-eyebrow">CONTENIDO PROMOCIONAL · REVISIÓN OBLIGATORIA</p><h1>Videos cortos de tus aplicaciones</h1>
- <p>Creá un MP4 vertical de 15 a 30 segundos y revisalo antes de descargarlo. Los borradores de texto se guardan en este navegador.</p>
- <div style={{display:'flex',gap:16,flexWrap:'wrap',marginTop:20}}>
- <div style={{flex:'1 1 280px',display:'grid',gap:12,alignContent:'start'}}>
- <label>Aplicación<select disabled={recording||scriptBusy} value={app.id} onChange={e=>{setScript('');setError('');setSelected(e.target.value);setPreview(0);setVideoApproved(false);setGenerated(null);if(footageUrl)URL.revokeObjectURL(footageUrl);setFootageUrl('');}}>{ready.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
- <p><strong>Fuente de demostración:</strong> {app.website}. La captura automática visita páginas públicas de la aplicación; las funciones que requieren ingreso no se mostrarán sin autorización.</p>
+export function PromoVideoStudio({ applications }: { applications: Application[] }) {
+  const [videos, setVideos] = useState<PromoVideo[]>([]);
+  const [pending, setPending] = useState<{ file: File; appId: string }[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [status, setStatus] = useState('');
+  const [preview, setPreview] = useState<{ id: string; url: string }>();
+  useEffect(() => { void api.getPromoVideos().then(setVideos).catch(err => setError(err.message)); }, []);
+  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview.url); }, [preview]);
 
- <label>Grabación propia para exportación WebM (opcional)<input type="file" accept="video/*" onChange={e=>{const f=e.target.files?.[0];if(f){if(footageUrl)URL.revokeObjectURL(footageUrl);setFootageUrl(URL.createObjectURL(f));edit({});}}}/></label>
- <label>Música para la exportación WebM (opcional)<input type="file" accept="audio/*" onChange={e=>{const f=e.target.files?.[0];if(f){if(audioUrl)URL.revokeObjectURL(audioUrl);setAudioUrl(URL.createObjectURL(f));edit({});}}}/></label>
- <p><small>Los archivos permanecen en este navegador. Cada aplicación requiere su propia grabación auténtica; el generador no inventa pantallas.</small></p>
- <button className="cc-button cc-button-secondary" disabled={recording||scriptBusy} onClick={requestScript}>{scriptBusy?'OpenJarvis está preparando el guion…':'Pedir guion a OpenJarvis'}</button>
- {script&&<p style={{whiteSpace:'pre-wrap'}}>{script}</p>}
- <label>Mensaje principal<textarea rows={4} maxLength={95} disabled={recording} value={draft.headline} onChange={e=>edit({headline:e.target.value})}/></label>
- <label>Cierre / llamado a la acción<textarea rows={3} maxLength={100} disabled={recording} value={draft.cta} onChange={e=>edit({cta:e.target.value})}/></label>
- <label>Duración<select disabled={recording} value={draft.duration} onChange={e=>edit({duration:Number(e.target.value)})}><option value={15}>15 segundos</option><option value={20}>20 segundos</option><option value={30}>30 segundos</option></select></label>
- <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>{[0,1,2,3].map(i=><button className="cc-button cc-button-secondary" key={i} onClick={()=>setPreview(i)}>Escena {i+1}</button>)}</div>
- <label><input type="checkbox" checked={draft.approved} onChange={e=>setDrafts(prev=>({...prev,[app.id]:{...draft,approved:e.target.checked}}))}/> Revisé y aprobé el guion</label>
- <button className="cc-button cc-button-primary" disabled={!draft.approved||recording} onClick={captureAutomatic}>{recording?'Generando video…':'Generar MP4 con escenas públicas'}</button>
- {footageUrl&&<button className="cc-button cc-button-secondary" disabled={!draft.approved||recording} onClick={exportVideo}>Exportar grabación propia como WebM</button>}
- {error&&<p role="alert">{error}</p>}
+  async function upload() {
+    setBusy(true);
+    setError('');
+    setStatus('');
+    const failed: typeof pending = [];
+    const errors: string[] = [];
+    for (const { file, appId } of pending) {
+      try {
+        const saved = await api.uploadPromoVideo(appId, file);
+        setVideos(current => [saved, ...current.filter(video => video.id !== saved.id)]);
+      } catch (err) {
+        failed.push({ file, appId });
+        errors.push(file.name + ' · ' + (err instanceof Error ? err.message : 'No se pudo cargar.'));
+      }
+    }
+    setPending(failed);
+    if (errors.length) setError(errors.join('\n'));
+    const savedCount = pending.length - failed.length;
+    if (savedCount) setStatus(savedCount === 1 ? '1 video disponible para campañas.' : savedCount + ' videos disponibles para campañas.');
+    setBusy(false);
+  }
 
- </div><div style={{flex:'0 1 260px'}}>
- {generated?.appId===app.id&&<div>
-   <p>{generated.scenes} escenas de secciones públicas</p>
-   <video src={generated.url} controls playsInline style={{width:'100%',aspectRatio:'9/16',borderRadius:16}}/>
-   <label><input type="checkbox" checked={videoApproved} onChange={e=>setVideoApproved(e.target.checked)}/> Revisé y aprobé este MP4</label>
-   {videoApproved&&<a className="cc-button cc-button-secondary" href={generated.url} download={`central-${app.slug}.mp4`}>Descargar MP4</a>}
- </div>}
- <video ref={footage} src={footageUrl} muted playsInline preload="auto" style={{display:'none'}}/><audio ref={audio} src={audioUrl} preload="auto"/><canvas ref={canvas} width={720} height={1280} aria-label="Vista previa de escena del video" style={{width:'100%',maxWidth:300,aspectRatio:'9/16',borderRadius:16}}/></div></div>
- </section>;
+  async function openVideo(id: string) {
+    setError('');
+    try {
+      const token = authStorage.getToken();
+      const response = await fetch('/api/promo-library/' + id + '/video', {
+        headers: token ? { Authorization: 'Bearer ' + token } : {},
+      });
+      if (!response.ok || !response.headers.get('Content-Type')?.startsWith('video/mp4')) {
+        throw new Error('No se pudo reproducir el video.');
+      }
+      setPreview({ id, url: URL.createObjectURL(await response.blob()) });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo reproducir el video.');
+    }
+  }
+
+  return <section className="cc-panel space-y-5 p-6">
+    <div>
+      <h1>Biblioteca de videos</h1>
+      <p>Subí tus MP4 y elegilos en el primer mensaje de una campaña de correo o WhatsApp.</p>
+    </div>
+    <label className="block">Archivos MP4, hasta 15 MB por video
+      <input className="block" type="file" multiple accept=".mp4,video/mp4" disabled={busy} onChange={event => {
+        setError('');
+        setStatus('');
+        setPending(Array.from(event.target.files ?? [], file => ({
+          file,
+          appId: applications.find(app => normalize(file.name).includes(normalize(app.name)) ||
+            normalize(file.name).includes(normalize(app.slug)))?.id ?? '',
+        })));
+        event.target.value = '';
+      }} />
+    </label>
+    {pending.map(({ file, appId }, index) => <label className="block" key={index}>
+      {file.name}
+      <select className="block" value={appId} disabled={busy} onChange={event => {
+        setPending(items => items.map((item, i) => i === index ? { ...item, appId: event.target.value } : item));
+      }}>
+        <option value="">Elegí la aplicación</option>
+        {applications.map(app => <option key={app.id} value={app.id}>{app.name}</option>)}
+      </select>
+    </label>)}
+    {pending.length > 0 && <button className="cc-button cc-button-primary" disabled={busy || pending.some(item => !item.appId)} onClick={upload}>
+      {busy ? 'Cargando…' : 'Guardar en la biblioteca'}
+    </button>}
+    {error && <p role="alert" className="whitespace-pre-line">{error}</p>}
+    {status && <p role="status">{status}</p>}
+    {videos.length === 0 && <p>Todavía no hay videos guardados.</p>}
+    {videos.map(video => <article key={video.id} className="space-y-2 border-t border-slate-200 pt-3">
+      <strong>{video.filename}</strong>
+      <p>{applications.find(app => app.id === video.appId)?.name ?? video.appId}</p>
+      {preview?.id === video.id
+        ? <video controls playsInline src={preview.url} className="max-h-96 max-w-full" />
+        : <button className="cc-button cc-button-secondary" onClick={() => void openVideo(video.id)}>Reproducir</button>}
+    </article>)}
+  </section>;
 }

@@ -7,7 +7,11 @@ export function smtpRecipient(value) {
   return /^[^\s@<>,;]+@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i.test(address) ? address : undefined;
 }
 
-const fingerprint = job => createHash('sha256').update(JSON.stringify([job.recipient, job.subject, job.content, job.inReplyTo || ''])).digest('hex');
+const fingerprint = job => {
+  const parts = [job.recipient, job.subject, job.content, job.inReplyTo || ''];
+  if (job.video) parts.push(job.video.id);
+  return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+};
 export function initializeJournal(state) {
   state.done ||= {}; state.outcomes ||= {};
   for (const [id, result] of Object.entries(state.outcomes)) if (!state.done[id]) state.done[id] = { fingerprint: fingerprint(result), outcome: result.outcome || 'unknown', response: result.response || 'Resultado anterior sin confirmación.' };

@@ -9,7 +9,7 @@ import { DATA_DIR } from './data-directory.js';
 import { cloudMonitorMode, localOperationsEnabled } from './execution-role.js';
 import { hispanicMarkets, campaignCountryAllowed } from './campaign-markets.js';
 import fs from 'fs';
-import { campaignEmailRecipients, prepareCampaign, type PromotionCapacity } from './campaign-preparation.js';
+import { campaignEmailRecipients, prepareCampaign, promoVideoCaption, renderCampaignTemplate, type PromotionCapacity } from './campaign-preparation.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import type {
@@ -1209,6 +1209,31 @@ class DatabaseManager {
     campaign.updatedAt = new Date().toISOString();
     const index = this.data.campaigns.findIndex(c => c.id === campaign.id);
     if (index >= 0) {
+      const previous = this.data.campaigns[index];
+      if (previous.promoVideoId !== campaign.promoVideoId) {
+        if (!campaign.promoVideoId && !campaign.messageTemplate?.trim()) {
+          return { campaign, error: 'Escribí la nota promocional antes de cambiar el envío de video a nota.' };
+        }
+        for (const thread of this.data.conversations) {
+          if (thread.campaignId !== campaign.id) continue;
+          const contact = this.getContactById(thread.contactId);
+          if (!contact) continue;
+          for (const msg of thread.messages) {
+            if (msg.direction !== 'outbound' || msg.replyToProviderId || msg.attemptedAt ||
+                msg.reviewStatus === 'rejected' || !['preparado', 'pendiente'].includes(msg.status)) continue;
+            msg.promoVideoId = campaign.promoVideoId;
+            msg.content = renderCampaignTemplate(campaign.promoVideoId ? promoVideoCaption : campaign.messageTemplate, app, contact);
+            msg.draftRevision = (msg.draftRevision ?? 0) + 1;
+            if (campaign.mode !== 'automatico') {
+              msg.reviewStatus = 'pending';
+              delete msg.reviewedAt;
+              delete msg.reviewedBy;
+              delete msg.approvedRecipient;
+              thread.requiresHumanIntervention = true;
+            }
+          }
+        }
+      }
       this.data.campaigns[index] = campaign;
       this.addLog('info', 'campañas', `Campaña actualizada: ${campaign.name} (Estado: ${campaign.status})`);
     } else {

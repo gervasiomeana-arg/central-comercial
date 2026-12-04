@@ -8,6 +8,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import type { Express } from 'express';
 import { campaignEmailRecipients, priorMonthlyPromotions } from './campaign-preparation.js';
 import { db } from './db.js';
+import { getPromoVideo } from './promo-library.js';
 import { workerAuthorized } from './channelTests.js';
 import { accountingDay } from '../src/ledger.js';
 import { normalize } from './sales-director.js';
@@ -43,11 +44,15 @@ function worker(id: string) {
   db.commercialEmailHeartbeat(id, status.send, status.read, status.sender!);
   return status;
 }
-export function claimCommercialEmail(id: string, now = new Date()) {
+export function claimCommercialEmail(id: string, now = new Date(), supportsPromoVideo = false) {
   const status = worker(id);
-  const job = selectCommercialEmail(status, now, true);
+  const job = selectCommercialEmail(status, now, true, supportsPromoVideo);
   if (!job) return null;
-  const {conv, msg, recipient, campaign, replying, app, contact, discoveredPromotion} = job;
+  const {conv, msg, recipient, campaign, replying, app, contact, discoveredPromotion, video} = job;
+  if (video) {
+    msg.promoVideoId = video.id;
+    msg.content = `${app.name} · ${app.website}`;
+  }
   if (discoveredPromotion) msg.campaignRecipient = recipient;
   const lease = randomUUID();
   msg.sendLease = hash(lease); msg.sendWorker = id; msg.sendDeadline = now.getTime() + 120000;
@@ -60,14 +65,14 @@ export function claimCommercialEmail(id: string, now = new Date()) {
   }
   msg.emailSubject ||= replying ? `Re: ${app.name} · Presentación` : `${app.name} · Presentación para ${contact.orgName}`;
   db.save();
-  return { conversationId: conv.id, messageId: msg.id, lease, recipient, subject: msg.emailSubject.replace(/[\r\n]/g,' '), content: msg.whatsappInvitation ? msg.content + '\n\n' + msg.whatsappInvitation : msg.content, providerMessageId: msg.providerMessageId, inReplyTo: msg.replyToProviderId };
+  return { conversationId: conv.id, messageId: msg.id, lease, recipient, subject: msg.emailSubject.replace(/[\r\n]/g,' '), content: msg.whatsappInvitation ? msg.content + '\n\n' + msg.whatsappInvitation : msg.content, video: video && {id: video.id, filename: video.filename}, providerMessageId: msg.providerMessageId, inReplyTo: msg.replyToProviderId };
 }
 
 export function hasEligibleCommercialEmail(now: Date) {
   return Boolean(selectCommercialEmail(db.getCommercialEmailStatus(), now, false));
 }
 
-function selectCommercialEmail(status: ReturnType<typeof db.getCommercialEmailStatus>, now: Date, claim: boolean) {
+function selectCommercialEmail(status: ReturnType<typeof db.getCommercialEmailStatus>, now: Date, claim: boolean, supportsPromoVideo = true) {
   const report = db.getSalesGoalProgress(), goal = report.goal;
   if (!status.send || report.paused || !goal.enabled) return null;
   const all = db.getConversations().flatMap(c => c.messages);
@@ -124,7 +129,10 @@ function selectCommercialEmail(status: ReturnType<typeof db.getCommercialEmailSt
       }
       if (!replying && conv.requiresHumanIntervention && db.getTasks().some(t => t.relatedId === conv.id && t.status === 'pendiente')) continue;
       if (approvedRecipient && approvedRecipient !== recipient) continue;
-      return {conv, msg, recipient, campaign, replying, app, contact, discoveredPromotion};
+      const videoId = replying ? undefined : campaign?.promoVideoId;
+      const video = videoId ? getPromoVideo(videoId) : undefined;
+      if (videoId && (!supportsPromoVideo || video?.appId !== app.id)) continue;
+      return {conv, msg, recipient, campaign, replying, app, contact, discoveredPromotion, video};
     }
   }
   return null;
@@ -355,7 +363,7 @@ export function registerCommercialEmailRoutes(app: Express) {
         case 'claim': {
           const at = new Date().toISOString();
           try {
-            const job = claimCommercialEmail(data.workerId);
+            const job = claimCommercialEmail(data.workerId, new Date(), data.supportsPromoVideo === true);
             dispatchCheck = {at, outcome:job ? 'job' : 'empty'};
             return res.json({job});
           } catch (error) {

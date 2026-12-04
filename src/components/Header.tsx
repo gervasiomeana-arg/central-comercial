@@ -22,7 +22,7 @@ export function Header(props: HeaderProps) {
     { id: 'contacts', label: 'Contactos', icon: Users },
     { id: 'campaigns', label: 'Campañas', icon: Send },
     { id: 'job-profile', label: 'Búsqueda laboral', icon: BriefcaseBusiness },
-    { id: 'videos', label: 'Videos promocionales', icon: Video },
+    { id: 'videos', label: 'Biblioteca de videos', icon: Video },
     { id: 'conversations', label: 'Conversaciones', icon: MessageSquare },
     { id: 'clients', label: 'Clientes y pagos', icon: CreditCard },
     { id: 'system', label: 'Conexiones', icon: Settings2 }

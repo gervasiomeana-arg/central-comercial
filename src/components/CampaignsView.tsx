@@ -1,3 +1,4 @@
+import { CampaignContentSelect } from './CampaignContentSelect.js';
 import { campaignWhatsAppPaused } from '../whatsapp-policy.js';
 import React, { useState } from 'react';
 import {
@@ -344,7 +345,7 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
                       <label className="font-bold text-slate-700 block mb-1">Aplicación a Promover *</label>
                       <select
                         value={editingCampaign.appId}
-                        onChange={e => setEditingCampaign({ ...editingCampaign, appId: e.target.value })}
+                        onChange={e => setEditingCampaign({ ...editingCampaign, appId: e.target.value, promoVideoId: undefined })}
                         className="w-full border border-slate-300 rounded-lg p-2 font-bold"
                       >
                         {applications.map(app => (
@@ -467,6 +468,9 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
 
               {activeTabModal === 'mensaje' && (
                 <div className="space-y-4">
+                  <CampaignContentSelect appId={editingCampaign.appId} videoId={editingCampaign.promoVideoId}
+                    onChange={promoVideoId => setEditingCampaign({ ...editingCampaign, promoVideoId })} />
+                  {!editingCampaign.promoVideoId && <>
                   <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg text-blue-900 text-xs">
                     <span className="font-bold block mb-1">Variables dinámicas disponibles:</span>
                     <div className="flex flex-wrap gap-1.5 font-mono text-[11px]">
@@ -488,6 +492,7 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
                       className="w-full border border-slate-300 rounded-lg p-3 font-mono text-xs leading-relaxed"
                     />
                   </div>
+                  </>}
                 </div>
               )}
 

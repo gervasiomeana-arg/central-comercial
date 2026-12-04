@@ -395,7 +395,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                               : 'bg-blue-600 text-white rounded-tr-xs shadow-xs'
                           }`}
                         >
-                          <p className="whitespace-pre-wrap">{msg.content}{msg.whatsappInvitation && `\n\n${msg.whatsappInvitation}`}</p>
+                          <p className="whitespace-pre-wrap">{msg.promoVideoId && <strong className="block">Video promocional</strong>}{msg.content}{msg.whatsappInvitation && `\n\n${msg.whatsappInvitation}`}</p>
                         </div>
 
                         {onReviewDraft && msg.direction === 'outbound' && ['email','whatsapp'].includes(msg.channel) && msg.status === 'preparado' && !msg.replacementMessageId && <DraftReviewPanel key={`${msg.id}-${msg.draftRevision || 0}`} message={msg} recipient={msg.channel==='whatsapp'?activeContact?.phone:activeContact?.email} onReview={input => onReviewDraft(activeConv.id, msg.id, input)}/>}

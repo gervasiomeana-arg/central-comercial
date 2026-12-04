@@ -3,6 +3,7 @@ import type {
   AccountCharge,
   Contact,
   Campaign,
+  PromoVideo,
   Conversation,
   Client,
   ClientSubscription,
@@ -233,6 +234,11 @@ export const api = {
     method: 'POST',
     body: JSON.stringify(campaign)
   }),
+  uploadPromoVideo: (appId: string, file: File) => fetchJson<PromoVideo>(
+    `/api/promo-library/${encodeURIComponent(appId)}?filename=${encodeURIComponent(file.name)}`,
+    { method: 'POST', headers: { 'Content-Type': 'video/mp4' }, body: file }
+  ),
+  getPromoVideos: () => fetchJson<PromoVideo[]>('/api/promo-library'),
   updateCampaign: (id: string, campaign: Campaign) => fetchJson<Campaign>(`/api/campaigns/${id}`, {
     method: 'PUT',
     body: JSON.stringify(campaign)

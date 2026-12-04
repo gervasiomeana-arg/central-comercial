@@ -1,3 +1,4 @@
+import { CampaignContentSelect } from './CampaignContentSelect.js';
 import React, { useState, useEffect } from 'react';
 import {
   Send,
@@ -51,6 +52,7 @@ export const GuidedCampaignModal: React.FC<GuidedCampaignModalProps> = ({
   const [sendWindowEnd] = useState('23:59');
 
   // Message & Follow-up
+  const [promoVideoId, setPromoVideoId] = useState<string>();
   const [messageTemplate, setMessageTemplate] = useState('');
   const [followUpTemplate, setFollowUpTemplate] = useState('');
 
@@ -129,6 +131,7 @@ export const GuidedCampaignModal: React.FC<GuidedCampaignModalProps> = ({
         segment: segment.trim(),
         channels,
         messageTemplate,
+        promoVideoId,
         followUpTemplates: [followUpTemplate],
         timezone,
         sendWindowStart,
@@ -269,7 +272,7 @@ export const GuidedCampaignModal: React.FC<GuidedCampaignModalProps> = ({
                       <button
                         key={app.id}
                         type="button"
-                        onClick={() => setAppId(app.id)}
+                        onClick={() => { setAppId(app.id); setPromoVideoId(undefined); }}
                         className={`p-3 rounded-xl border text-left flex flex-col justify-between transition-all ${
                           isSelected
                             ? 'border-blue-600 bg-blue-50/50 ring-1 ring-blue-600'
@@ -441,14 +444,15 @@ export const GuidedCampaignModal: React.FC<GuidedCampaignModalProps> = ({
               {/* Message Proposal */}
               <div className="space-y-2 pt-2 border-t border-slate-200">
                 <span className="font-bold text-slate-800 text-xs block">
-                  Propuesta de Mensaje Inicial (Basado en Ficha Aprobada)
+                  Contenido de la campaña
                 </span>
-                <textarea
+                <CampaignContentSelect appId={appId} videoId={promoVideoId} onChange={setPromoVideoId} />
+                {!promoVideoId && <textarea
                   rows={4}
                   value={messageTemplate}
                   onChange={e => setMessageTemplate(e.target.value)}
                   className="w-full border border-slate-300 rounded-lg p-2.5 text-xs font-mono leading-relaxed bg-slate-50"
-                />
+                />}
               </div>
             </div>
           )}

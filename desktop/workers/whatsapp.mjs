@@ -55,7 +55,7 @@ async function api(action,body={},area='channel-tests'){
  if(!response.ok){const error=new Error(`Central Comercial respondió HTTP ${response.status} en ${area}/${action}`);error.httpStatus=response.status;throw error;}
  return response.json();
 }
-const {Client,LocalAuth}=requireWhatsApp('whatsapp-web.js');
+const {Client,LocalAuth,MessageMedia}=requireWhatsApp('whatsapp-web.js');
 console.log('[whatsapp] Biblioteca '+requireWhatsApp('whatsapp-web.js/package.json').version);
 const pairNumber=process.env.CENTRAL_WHATSAPP_PAIR_NUMBER||'';
 const linkByPhone=/^[1-9]\d{9,14}$/.test(pairNumber);
@@ -128,7 +128,17 @@ async function ownerReportTick(account){
  }catch(error){ownerReports[key]={status:'resultado_desconocido',manual,at:new Date().toISOString(),error:String(error.code||error.message).slice(0,100)};}
  saveOwnerReports();console.log('Informe WhatsApp '+day+': '+ownerReports[key].status);
 }
-const commercial=commercialWhatsAppRunner({client,stateDir,call:(action,data={})=>api(action,data,'commercial-whatsapp')});
+async function loadCommercialVideo(video) {
+ const response = await fetch(new URL('/api/promo-library/worker/' + encodeURIComponent(video.id), origin), {
+  headers: {Authorization: 'Bearer ' + key}, redirect: 'error', signal: AbortSignal.timeout(20000),
+ });
+ if (!response.ok || !response.headers.get('Content-Type')?.startsWith('video/mp4')) {
+  throw new Error('No se recibió el MP4 de la campaña.');
+ }
+ const bytes = Buffer.from(await response.arrayBuffer());
+ return new MessageMedia('video/mp4', bytes.toString('base64'), video.filename, bytes.length);
+}
+const commercial=commercialWhatsAppRunner({client,stateDir,loadVideo:loadCommercialVideo,call:(action,data={})=>api(action,data,'commercial-whatsapp')});
 let pairingRequested=false, lastPairingCode;
 function publishPairingCode(code){
  if(!linkByPhone||stopping||sessionAuthenticated||typeof code!=='string'||!/^[A-Z0-9]{4}-?[A-Z0-9]{4}$/i.test(code))return;

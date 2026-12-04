@@ -160,7 +160,16 @@ export interface ResearchState {
   pagesReviewed?: number; prospectsCreated?: number;
   status?: 'pending'|'running'|'ready'|'quota'|'waiting'|'error'; detail?: string;
 }
+export interface PromoVideo {
+  id: string;
+  appId: string;
+  filename: string;
+  size: number;
+  createdAt: string;
+}
+
 export interface Campaign {
+  promoVideoId?: string;
   funeralShiftPilot?: boolean;
   chatManaged?: boolean;
   researchDiscoveryVersion?: number;
@@ -251,6 +260,7 @@ export type MessageStatus =
   | 'enviado';
 
 export interface Message {
+  promoVideoId?: string;
   providerChatId?:string;
   providerMessageId?: string;
   replyToProviderId?: string;

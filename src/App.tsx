@@ -503,7 +503,9 @@ export default function App() {
               />
             )}
 
-            {currentTab === 'videos' && <PromoVideoStudio applications={applications} />}
+            {currentTab === 'videos' && (deployment.monitor
+              ? <p className="cc-panel p-5">Abrí Central Comercial en tu PC para cargar y usar la biblioteca de videos.</p>
+              : <PromoVideoStudio applications={applications} />)}
             {currentTab === 'assistant' && <AssistantView selectedAppFilter={selectedAppFilter} applications={applications} />}
 
             {currentTab === 'system' && (

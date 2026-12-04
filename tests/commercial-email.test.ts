@@ -12,7 +12,7 @@ test('commercial email lifecycle persists attempts, stops repeats, routes verifi
     for(const folder of ['server','src','data'])await fs.mkdir(path.join(directory,folder));
     await fs.writeFile(path.join(directory,'package.json'),'{"type":"module"}');
     await fs.symlink(path.resolve('node_modules'),path.join(directory,'node_modules'),'junction');
-    for(const name of ['db.ts','data-directory.ts','execution-role.ts','sales-director.ts','commercial-catalog.ts','campaign-preparation.ts','commercial-email.ts', 'daily-statistics.ts','commercial-whatsapp.ts','channelTests.ts','discovery-plan.ts', 'campaign-markets.ts', 'volleyball-outreach.ts', 'campaign-audience.ts'])await fs.copyFile(new URL(`../server/${name}`,import.meta.url),path.join(directory,'server',name));
+    for(const name of ['db.ts','data-directory.ts','execution-role.ts','sales-director.ts','commercial-catalog.ts','campaign-preparation.ts','commercial-email.ts', 'promo-library.ts', 'daily-statistics.ts','commercial-whatsapp.ts','channelTests.ts','discovery-plan.ts', 'campaign-markets.ts', 'volleyball-outreach.ts', 'campaign-audience.ts'])await fs.copyFile(new URL(`../server/${name}`,import.meta.url),path.join(directory,'server',name));
     await fs.copyFile(new URL('../src/whatsapp-policy.ts',import.meta.url),path.join(directory,'src','whatsapp-policy.ts'));
     await fs.copyFile(new URL('../src/organization-source.ts',import.meta.url),path.join(directory,'src','organization-source.ts'));
     await fs.copyFile(new URL('../src/email-policy.ts',import.meta.url),path.join(directory,'src','email-policy.ts'));
@@ -41,7 +41,18 @@ test('commercial email lifecycle persists attempts, stops repeats, routes verifi
     assert.equal(hasEligibleCommercialEmail(now),true,'A historical invalid timezone must not block a later eligible campaign');
     assert.equal(hasEligibleCommercialEmail(now),true);
     assert.equal(hasEligibleCommercialEmail(now),true,'Eligibility checks never claim the draft');
-    const job=claimCommercialEmail('test-worker',now);assert.ok(job, 'mail remains eligible outside the former window even without the local director');assert.equal(job.recipient,'info@club.test');
+    const videoId = 'a'.repeat(64);
+    campaign.promoVideoId = videoId;
+    assert.equal(claimCommercialEmail('test-worker', now, true), null, 'A missing video never turns into a note');
+    const mediaFolder = path.join(directory, 'data', 'promo-library', videoId);
+    await fs.mkdir(mediaFolder, { recursive: true });
+    const video = { id: videoId, appId: app.id, filename: 'promo.mp4', size: 16 };
+    await fs.writeFile(path.join(mediaFolder, 'video.json'), JSON.stringify(video));
+    await fs.writeFile(path.join(mediaFolder, 'video.mp4'), Buffer.alloc(video.size));
+    assert.equal(claimCommercialEmail('test-worker', now), null, 'Older workers cannot claim video jobs');
+    const job=claimCommercialEmail('test-worker',now,true);assert.ok(job, 'mail remains eligible outside the former window even without the local director');assert.equal(job.recipient,'info@club.test');
+    assert.deepEqual(job.video, { id: videoId, filename: video.filename });
+    assert.equal(job.content.split('\n')[0], `${app.name} · ${app.website}`);
     assert.equal(job.conversationId,goodThread.id);
     assert.equal(legacyThread.messages[0].attemptedAt,undefined);
     db.getRaw().conversations.shift();
@@ -56,7 +67,7 @@ test('commercial email lifecycle persists attempts, stops repeats, routes verifi
     importCommercialReply(incoming);assert.equal(db.getContactById('research-contact').permission,'desconocido');assert.equal(conv.messages.filter((m:any)=>m.replyToProviderId==='<reply1@test>').length,1);
     importCommercialReply(incoming);assert.equal(conv.messages.filter((m:any)=>m.providerMessageId==='<reply1@test>').length,1);
     assert.equal(currentReplyText('precio\n> BAJA'),'precio');
-    const answer=claimCommercialEmail('test-worker',now);assert.ok(answer?.inReplyTo);
+    const answer=claimCommercialEmail('test-worker',now);assert.ok(answer?.inReplyTo);assert.equal(answer.video, undefined);
     completeCommercialEmail({...answer,workerId:'test-worker',outcome:'unknown',response:'timeout'});assert.equal(claimCommercialEmail('test-worker',now),null,'unknown outcomes never resend');
     importCommercialReply({messageId:'<payment@test>',from:'info@club.test',references:[job.providerMessageId],text:'Ya pagué, adjunto comprobante.'});
     assert.ok(db.getTasks().some((t:any)=>t.relatedId===conv.id&&t.status==='pendiente'));assert.equal(db.getPayments().filter((p:any)=>p.status==='confirmado').length,0);assert.equal(db.getSalesGoalReport().achieved,0);
@@ -73,6 +84,7 @@ test('commercial email lifecycle persists attempts, stops repeats, routes verifi
     assert.equal(replyDecision('Quiero contratar',app,'Argentina').kind,'purchase');
     assert.ok(!replyDecision('precio',commercialCatalog()[2],'Argentina').text?.includes('99'));
 
+    delete campaign.promoVideoId;
     const oldLocalMode = process.env.CENTRAL_LOCAL_MODE;
     process.env.CENTRAL_LOCAL_MODE = 'true';
     try {
@@ -231,7 +243,7 @@ test('reclama correos las 24 horas y sin cupo diario aunque el piloto no use dir
   for (const folder of ['server', 'src', 'data']) await fs.mkdir(path.join(directory, folder));
   await fs.writeFile(path.join(directory, 'package.json'), '{"type":"module"}');
   await fs.symlink(path.resolve('node_modules'), path.join(directory, 'node_modules'), 'junction');
-  for (const name of ['db.ts', 'data-directory.ts', 'execution-role.ts', 'sales-director.ts', 'commercial-catalog.ts', 'campaign-preparation.ts', 'commercial-email.ts', 'daily-statistics.ts', 'commercial-whatsapp.ts', 'channelTests.ts', 'discovery-plan.ts', 'campaign-markets.ts', 'volleyball-outreach.ts', 'campaign-audience.ts']) {
+  for (const name of ['db.ts', 'data-directory.ts', 'execution-role.ts', 'sales-director.ts', 'commercial-catalog.ts', 'campaign-preparation.ts', 'commercial-email.ts', 'promo-library.ts', 'daily-statistics.ts', 'commercial-whatsapp.ts', 'channelTests.ts', 'discovery-plan.ts', 'campaign-markets.ts', 'volleyball-outreach.ts', 'campaign-audience.ts']) {
     await fs.copyFile(new URL(`../server/${name}`, import.meta.url), path.join(directory, 'server', name));
   }
   for (const name of ['whatsapp-policy.ts', 'organization-source.ts', 'email-policy.ts', 'ledger.ts']) {

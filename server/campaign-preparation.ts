@@ -82,6 +82,16 @@ function bouncedEmailMessage(message: Message) {
     (definitelyRejectedEmail(message) || /^5\d{2}(?:[ -]|$)/.test(error));
 }
 
+export function renderCampaignTemplate(template: string, app: Application, contact: Contact) {
+  const values: Record<string, string> = {
+    nombre: contact.contactPerson || contact.orgName, organizacion: contact.orgName,
+    cargo: contact.role || '', pais: contact.country, aplicacion: app.name, web: app.website || '',
+  };
+  return template.replace(/\{([^{}]+)\}/g, (_, key) => values[key] ?? '{' + key + '}');
+}
+
+export const promoVideoCaption = '{aplicacion} · {web}';
+
 // Preparation only: this module has no transport, credentials or sending capability.
 export function prepareCampaign(campaign: Campaign, app: Application | undefined, contacts: Contact[], conversations: Conversation[], now = new Date(), capacity?: PromotionCapacity, preferWhatsApp = true, deliveryHolds = campaignEmailDeliveryHolds(conversations, now.getTime())) {
   const closed: {message: Message; reason: string}[] = [];
@@ -97,9 +107,10 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
   if (!campaign.channels?.some(c=>c==='email'||c==='whatsapp')) return result('Elegí email o WhatsApp.');
   if(!campaignStrategyReady(campaign,app))return result('Esperando una estrategia válida de OpenJarvis.');
   if (!campaign.country?.trim() || !campaign.language?.trim()) return result('Definí un país y un idioma para seleccionar destinatarios.');
-  if (!campaign.messageTemplate?.trim()) return result('Falta escribir la nota de promoción.');
+  const template = campaign.promoVideoId ? promoVideoCaption : campaign.messageTemplate;
+  if (!template?.trim()) return result('Falta escribir la nota de promoción.');
   const allowed = new Set(['nombre', 'organizacion', 'cargo', 'pais', 'aplicacion', 'web']);
-  const variables = [...campaign.messageTemplate.matchAll(/\{([^{}]+)\}/g)].map(m => m[1]);
+  const variables = [...template.matchAll(/\{([^{}]+)\}/g)].map(m => m[1]);
   if (variables.some(v => !allowed.has(v))) return result('La plantilla contiene variables desconocidas.');
   let day: string;
   try {
@@ -182,11 +193,10 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
     if (!queue) { skip('Correo retenido por problemas de entrega'); return; }
     if (queue === 'whatsapp' && capacity && capacity.whatsapp <= 0) { skip('Cola de promociones ocupada'); return; }
     if (queue === 'whatsapp' && capacity) capacity.whatsapp--;
-    const values: Record<string, string> = { nombre: contact.contactPerson || contact.orgName, organizacion: contact.orgName, cargo: contact.role || '', pais: contact.country, aplicacion: app.name, web: app.website || '' };
     const id = `conv-${randomUUID()}`;
     const timestamp = now.toISOString();
     const messageId = `msg-${randomUUID()}`;
-    const draft: Conversation = { id, contactId: contact.id, appId: app.id, campaignId: campaign.id, channel, classification: 'sin_clasificar', requiresHumanIntervention: campaign.mode !== 'automatico', createdAt: timestamp, lastMessageAt: timestamp, messages: [{ id: messageId, conversationId: id, direction: 'outbound', channel, content: campaign.messageTemplate.replace(/\{([^{}]+)\}/g, (_, key) => values[key]), status: 'preparado', createdAt: timestamp,
+    const draft: Conversation = { id, contactId: contact.id, appId: app.id, campaignId: campaign.id, channel, classification: 'sin_clasificar', requiresHumanIntervention: campaign.mode !== 'automatico', createdAt: timestamp, lastMessageAt: timestamp, messages: [{ id: messageId, conversationId: id, direction: 'outbound', channel, content: renderCampaignTemplate(template, app, contact), promoVideoId: campaign.promoVideoId, status: 'preparado', createdAt: timestamp,
       ...(original && channel === 'email' && original.channel === 'email' ? { campaignRecipient: contact.email } : {}) }] };
     drafts.push(draft);
     if (original) replacements.push({ original, replacementId: messageId });

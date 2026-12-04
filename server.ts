@@ -3,7 +3,7 @@ import { operationsProxy } from './server/operations-proxy.js';
 import { batchWindow } from './server/batch-window.js';
 import { registerCommercialBatches } from './server/commercial-batches.js';
 import { dailyStatistics } from './server/daily-statistics.js';
-import {registerPromoCaptureRoutes} from './server/promo-capture.js';
+import {campaignVideoError, registerPromoLibrary} from './server/promo-library.js';
 import { registerCommercialEmailRoutes,replyDecision } from './server/commercial-email.js';
 import {geminiResearchEnabled} from './server/gemini-research.js';
 import {cloudMonitorMode,diagnosticMode,cloudOpenJarvisEnabled,openJarvisWorkerKey,cloudOperationsEnabled,outboundEnabled,cloudBatchesEnabled} from './server/execution-role.js';
@@ -63,7 +63,7 @@ app.use((req,res,next)=>{
     return workerAuthorized(req.headers.authorization) ? res.json({ job: null }) : res.status(401).json({ error: 'Ejecutor no autorizado.' });
   }
   if (cloudMonitorMode() && googleAdminConfig() && !['GET','HEAD','OPTIONS'].includes(req.method) &&
-      ['/api/automation/director/start','/api/automation/pause','/api/automation/resume','/api/clients/convert-from-contact','/api/promo/capture'].includes(req.path)) {
+      ['/api/automation/director/start','/api/automation/pause','/api/automation/resume','/api/clients/convert-from-contact'].includes(req.path)) {
     return res.status(409).json({ error: 'Podés consultar los registros de la PC desde Publish. Para operar, abrí Central Comercial en tu PC.' });
   }
   const cloudIntelligenceRoute = cloudOpenJarvisEnabled() && /^\/api\/(?:openjarvis\/plans|(?:assistant|openjarvis)\/worker\/(?:heartbeat|claim|complete))$/.test(req.path);
@@ -78,7 +78,6 @@ app.use((req,res,next)=>{
 const channelTests = new ChannelTestQueue(path.join(DATA_DIR, 'channel_test_jobs.json'));
 registerWorkerTestRoutes(app, channelTests);
 registerCommercialEmailRoutes(app);
-registerPromoCaptureRoutes(app);
 registerCommercialWhatsAppRoutes(app);
 const jarvis = new JarvisQueue(path.join(DATA_DIR, 'openjarvis_plans.json'));
 configureIntelligence(jarvis);
@@ -310,6 +309,7 @@ app.post('/api/auth/logout', (req, res) => {
 // ALL endpoints below require real authenticated admin token
 const adminRouter = express.Router();
 adminRouter.use(requireAdminAuth);
+registerPromoLibrary(app, adminRouter);
 registerOwnerReportRoutes(adminRouter);
 registerJobProfileRoutes(adminRouter);
 adminRouter.post('/openjarvis/apply',(req,res)=>{try{const c=db.getCampaignById(req.body.campaignId);if(!c)throw new Error('Campaña no encontrada.');applyStrategy(jarvis,req.body.planId,c);res.json({success:true});}catch(error:any){res.status(409).json({error:error.message});}});
@@ -842,6 +842,8 @@ adminRouter.post('/campaigns', (req, res) => {
     if (!body.name || !body.appId) {
       return res.status(400).json({ error: 'Nombre de campaña y aplicación asociada son obligatorios.' });
     }
+    const videoError = campaignVideoError(body);
+    if (videoError) return res.status(400).json({ error: videoError });
     const result = db.saveCampaign(body,whatsappStatus().ready);
     if (result.error) {
       return res.status(400).json({ error: result.error, campaign: result.campaign });
@@ -862,6 +864,8 @@ adminRouter.put('/campaigns/:id', (req, res) => {
   try {
     const body: Campaign = req.body;
     body.id = req.params.id;
+    const videoError = campaignVideoError(body);
+    if (videoError) return res.status(400).json({ error: videoError });
     const result = db.saveCampaign(body,whatsappStatus().ready);
     if (result.error) {
       return res.status(400).json({ error: result.error, campaign: result.campaign });
