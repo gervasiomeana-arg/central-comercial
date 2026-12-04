@@ -18,7 +18,7 @@ test('tres arranques conservan descartes, bajas, límites, pagos e intentos sin 
    const app=db.getApplications().find(a=>a.slug==='open-voley');
    db.startAutonomousRun({appId:app.id,country:'Argentina',maxContacts:7,targetClients:8,sendWindowStart:'00:00',sendWindowEnd:'23:59',channels:['email'],useLocalIntelligence:false});
    const campaign=db.getCampaignById(db.getAutonomousRun().campaignId),now=new Date().toISOString();
-   const contact=id=>({id,orgName:id,email:id+'@institucion.test',phone:'',source:'https://institucion.test/contacto',sourceReviewDate:now,interestedAppIds:[app.id],permission:'autorizado',status:'prospecto',country:'Argentina',language:'es',preferredChannel:'email',history:[],notes:'Nota del propietario',createdAt:now,updatedAt:now});
+   const contact=id=>({id,orgName:id,email:id+'@institucion.test',phone:'',website:'https://institucion.test',volleyballSource:'https://institucion.test/contacto',source:'https://institucion.test/contacto',sourceReviewDate:now,interestedAppIds:[app.id],permission:'autorizado',status:'prospecto',country:'Argentina',language:'es',preferredChannel:'email',history:[],notes:'Nota del propietario',createdAt:now,updatedAt:now});
    db.saveContact(contact('interrupted'));assert.equal(db.prepareCampaignDrafts(campaign.id).created,1);db.commercialEmailHeartbeat('simulated',true,true,'owner@fixture.test');
    const job=claimCommercialEmail('simulated');assert.ok(job);assert.equal(job.recipient,'interrupted@institucion.test');
    db.saveContact(contact('valid'));db.prepareCampaignDrafts(campaign.id);

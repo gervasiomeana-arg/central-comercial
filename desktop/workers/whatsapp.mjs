@@ -271,7 +271,9 @@ async function tick(){
   if(!ready||!whatsappReady)return;
   await ownerReportTick(account).catch(error => console.log(`Informe personal pendiente: ${error.message}`));
   if(stopping||!whatsappReady)return;
-  await commercial.tick();
+  while(!stopping&&whatsappReady&&await commercial.tick()){
+   await new Promise(resolve=>setTimeout(resolve,1500));
+  }
   if(stopping||!whatsappReady)return;
   for(const entry of Object.values(journal))if(entry.result&&!entry.reported){try{await api('complete',{id:entry.id,lease:entry.lease,result:entry.result});entry.reported=true;save();}catch(error){if(error.httpStatus===409){entry.reported=true;save();}else throw error;}}
   if(!testReady)return;
@@ -291,7 +293,7 @@ async function tick(){
 }
 console.log('[whatsapp] Preparando WhatsApp dentro del inicio único de Central Comercial.');
 reportPhase('starting');
-const timer=setInterval(()=>void tick(),20000);
+const timer=setInterval(()=>void tick(),5000);
 async function recover(code){
  if(stopping)return;
  stopping=true;

@@ -162,9 +162,9 @@ export function commercialWhatsAppRunner({client,stateDir,call,ackTimeoutMs=6000
    save();
   }
   for(const [id,message]of Object.entries(state.inbound)){try{await call('inbound',message);}catch(error){if(error.httpStatus!==409)throw error;}delete state.inbound[id];save();}
-  const {job}=await call('claim');if(!job)return;
+  const {job}=await call('claim');if(!job)return false;
   const fingerprint=createHash('sha256').update(JSON.stringify([job.recipient,job.content])).digest('hex'),known=state.done[job.messageId];
-  if(known){state.outcomes[job.messageId]={...job,...(known.fingerprint===fingerprint?known.result:{outcome:'unknown'})};save();await flush();return;}
+  if(known){state.outcomes[job.messageId]={...job,...(known.fingerprint===fingerprint?known.result:{outcome:'unknown'})};save();await flush();return false;}
   state.done[job.messageId]={fingerprint,result:{outcome:'unknown'}};state.outcomes[job.messageId]={...job,outcome:'unknown'};save();
   let result;
   try{result=await sendWithAck(client,job,async chatId=>{state.routes[chatId]=true;state.outcomes[job.messageId].chatId=chatId;state.done[job.messageId].result.chatId=chatId;save();},ackTimeoutMs);}catch(error){console.error('[whatsapp] Error en envío comercial: '+(error?.message||error?.name||'error desconocido'));result={...state.done[job.messageId].result,outcome:'unknown'};}
@@ -173,6 +173,7 @@ export function commercialWhatsAppRunner({client,stateDir,call,ackTimeoutMs=6000
    state.pendingAcks[result.providerId] = {job:{conversationId:job.conversationId,messageId:job.messageId,lease:job.lease},result,at:Date.now()};
   }
   save();await flush();
+  return true;
  }
  return {tick,close:()=>{client.removeListener('message',inbound);client.removeListener('message_ack',onAck);}};
 }

@@ -7,7 +7,7 @@ import { db } from './db.js';
 import { whatsappDispatchApp } from './commercial-whatsapp.js';
 import { priorMonthlyPromotions, type PromotionCapacity } from './campaign-preparation.js';
 import {intelligenceCycle} from './intelligence-cycle.js';
-import {cloudBatchesEnabled,diagnosticMode} from './execution-role.js';
+import { cloudBatchesEnabled, cloudMonitorMode, diagnosticMode } from './execution-role.js';
 import { batchWindow, type CommercialBatch } from './batch-window.js';
 const batchWindowActive = (phase: CommercialBatch) => batchWindow() === phase;
 
@@ -15,9 +15,9 @@ class CommercialScheduler {
   private timer: NodeJS.Timeout | null = null;
   private isProcessing = false;
 
-  public start(intervalMs = 30000) {
-    if (diagnosticMode() || cloudBatchesEnabled()) {
-      if (cloudBatchesEnabled() && db.getSchedulerState().isRunning) {
+  public start(intervalMs = 10000) {
+    if (diagnosticMode() || cloudMonitorMode() || cloudBatchesEnabled()) {
+      if ((cloudMonitorMode() || cloudBatchesEnabled()) && db.getSchedulerState().isRunning) {
         db.getSchedulerState().isRunning = false;
         db.save();
       }
@@ -112,10 +112,16 @@ class CommercialScheduler {
         }
       }
     }
+    const campaignsWithPendingDrafts = new Set(conversations.filter(thread =>
+      thread.campaignId && thread.messages.some(message =>
+        message.direction === 'outbound' && !message.replyToProviderId && !message.replacementMessageId &&
+        !message.attemptedAt && message.reviewStatus !== 'rejected' && ['preparado', 'pendiente'].includes(message.status))
+    ).map(thread => thread.campaignId!));
     const whatsappApp = phase === 'revisar' ? undefined : whatsappDispatchApp(now);
     for (const campaign of phase === 'revisar' ? [] : campaigns) {
       if(!db.campaignInActiveRun(campaign.id))continue;
-      if(goal.goal.directorEnabled && campaign.goalMonth && !marketsWithContacts.has(JSON.stringify([campaign.appId,normalize(campaign.country).trim()])))continue;
+      if(goal.goal.directorEnabled && campaign.goalMonth && !campaignsWithPendingDrafts.has(campaign.id) &&
+          !marketsWithContacts.has(JSON.stringify([campaign.appId,normalize(campaign.country).trim()])))continue;
       if (campaign.goalMonth && (campaign.goalMonth !== goal.goal.month || !goal.goal.enabled || !goal.remaining || !goal.goal.countries.includes(campaign.country))) continue;
       if (campaign.autoPrepare === true && ['lista', 'activa', 'bloqueada_por_configuracion'].includes(campaign.status)) {
         // All preparations in this synchronous loop are persisted together below.
@@ -140,10 +146,10 @@ class CommercialScheduler {
     if (this.localResearchRunning) return;
     this.localResearchRunning = true;
     try {
-      const deadline = Date.now() + 12_000;
+      const deadline = Date.now() + 25_000;
       let createdOrReused = 0;
       let emptySearches = 0;
-      for (let stepIndex = 0; stepIndex < 6; stepIndex++) {
+      for (let stepIndex = 0; stepIndex < 20; stepIndex++) {
         if (Date.now() >= deadline || db.getSchedulerState().automationsPaused) break;
         // Let the research worker roll the accounting day forward before it checks the quota.
         const step = await researchGoalProspects().catch(error => {
@@ -152,14 +158,13 @@ class CommercialScheduler {
         });
         if (!step) break;
         createdOrReused += step.created + step.reused;
-        if (createdOrReused >= 2) break;
         if (step.checked === 0 && step.created === 0 && step.reused === 0) {
           const research = db.getResearchState();
           const now = Date.now();
           const healthyPrimary = !research.blocked && (research.primaryRetryAt || 0) <= now && (research.searchRetryAt || 0) <= now;
           const healthyFallback = !research.fallbackBlocked && (research.fallbackRetryAt || 0) <= now;
           emptySearches++;
-          if (emptySearches >= 2 || (!healthyPrimary && !healthyFallback)) break;
+          if (emptySearches >= 8 || (!healthyPrimary && !healthyFallback)) break;
         } else {
           emptySearches = 0;
         }
@@ -174,14 +179,14 @@ class CommercialScheduler {
   }
 
   public async tick(phase?: CommercialBatch) {
-    if (diagnosticMode() || db.getSchedulerState().automationsPaused || (!phase && cloudBatchesEnabled())) return false;
+    if (diagnosticMode() || db.getSchedulerState().automationsPaused || (!phase && (cloudMonitorMode() || cloudBatchesEnabled()))) return false;
     if (this.isProcessing) return false;
     this.isProcessing = true;
 
     try {
       const state = db.getSchedulerState();
       state.lastRunAt = new Date().toISOString();
-      state.nextRunAt = phase ? null : new Date(Date.now() + 30000).toISOString();
+      state.nextRunAt = phase ? null : new Date(Date.now() + 10000).toISOString();
 
       if (state.automationsPaused) {
         // Paused globally by admin

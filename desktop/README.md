@@ -10,9 +10,9 @@ El servidor escucha solo en loopback y rechaza nombres de host u orígenes de ot
 
 ## Circuito autónomo
 
-En **Iniciar Central Comercial**, configurar aplicación, país, límite total, objetivo mensual, horario y canales. Con la opción OpenJarvis activa, el sistema solicita una estrategia al motor local, valida que sus consultas correspondan al país y a la actividad de esa app y aplica esas consultas a la investigación. Hasta contar con una estrategia válida no investiga ni prepara promociones para esa campaña. Las búsquedas consultan fuentes públicas, verifican actividad y país, deduplican contactos y conservan las páginas pendientes. Los errores o bloqueos de fuentes se muestran y no se reemplazan con contactos inventados.
+En **Iniciar Central Comercial**, configurar aplicación, país, límite total, objetivo mensual y canales. Con la opción OpenJarvis activa, el sistema solicita una estrategia al motor local, valida que sus consultas correspondan al país y a la actividad de esa app y aplica esas consultas a la investigación. Hasta contar con una estrategia válida no investiga ni prepara promociones para esa campaña. Las búsquedas consultan fuentes públicas, verifican actividad y país, deduplican contactos y conservan las páginas pendientes. Los errores o bloqueos de fuentes se muestran y no se reemplazan con contactos inventados.
 
-Las notas usan el catálogo y las condiciones verificadas, no precios generados por el modelo. Los envíos respetan pausa, horario, límites, exclusiones y autorización de cada canal. Una búsqueda de teléfonos no da autorización para escribirles por WhatsApp. Es necesario registrar consentimiento, fecha y evidencia en el contacto, junto con permiso autorizado. Si se eligen ambos canales, se prepara una sola conversación por contacto y campaña, usando el canal preferido cuando está habilitado.
+Las notas usan el catálogo y las condiciones verificadas, no precios generados por el modelo. Los envíos operan las 24 horas respetando pausa, límites de WhatsApp, exclusiones y autorización de cada canal. Una búsqueda de teléfonos no da autorización para escribirles por WhatsApp salvo WhatsApp institucional publicado y verificado o consentimiento registrado. Si se eligen ambos canales, se prepara una sola conversación por contacto y campaña, usando el canal preferido cuando está habilitado.
 
 WhatsApp utiliza la sesión ya vinculada y requiere aceptación del servidor para registrar un envío aceptado. Solo procesa chats comerciales previamente asociados a mensajes de Central, no grupos ni otros chats del teléfono. Las consultas de catálogo reciben respuestas verificadas; una solicitud de baja revoca el contacto. Negociaciones, condiciones no confirmadas y avisos de pago crean una tarea para el propietario. La API web es extraoficial: cambios del servicio, revocaciones o un QR nuevo pueden necesitar intervención. No se garantiza disponibilidad permanente del proveedor.
 
@@ -281,5 +281,5 @@ antes de reemplazar de forma atómica la base local.
 Después de conciliar, configura el inicio con Windows mediante el mecanismo
 existente (sin privilegios ni cambios de protección) y abre el guardián desde
 la ubicación estable. Se activa el director mensual con las cuatro aplicaciones,
-las reglas de WhatsApp, horarios y países guardados. Desde ese momento puede
+las reglas de WhatsApp y países guardados, con envíos habilitados las 24 horas. Desde ese momento puede
 procesar campañas reales autorizadas; ya no es el modo de verificación.

@@ -21,8 +21,8 @@ test('financial conflict or duplicate contact identity prevents overwriting',()=
  const source=remote();source.payments[0].status='confirmado';assert.throws(()=>reconcileDatabases(fixture(),source),/financieras/);
  const local:any=fixture();local.contacts=[{id:'other',email:'info@institution-fixture.test'}];assert.throws(()=>reconcileDatabases(local,remote()),/mismo correo/);
 });
-test('24 pages is accepted, zero or above 40 is rejected; email cap is unchanged',()=>{
- validateGoal({...defaultGoal(month),dailyResearchLimit:24});assert.throws(()=>validateGoal({...defaultGoal(month),dailyResearchLimit:0}));assert.throws(()=>validateGoal({...defaultGoal(month),dailyResearchLimit:41}));
+test('24 pages, higher limits, and unlimited zero are accepted, negative is rejected; email cap is unchanged',()=>{
+ validateGoal({...defaultGoal(month),dailyResearchLimit:24});validateGoal({...defaultGoal(month),dailyResearchLimit:0});validateGoal({...defaultGoal(month),dailyResearchLimit:41});assert.throws(()=>validateGoal({...defaultGoal(month),dailyResearchLimit:-1}));
 });
 test('disk reconciliation archives both inputs and refuses a concurrently modified local DB',async()=>{
  const folder=fs.mkdtempSync(path.join(os.tmpdir(),'central-reconcile-'));const file=path.join(folder,'records','central_comercial_db.json');fs.mkdirSync(path.dirname(file));const local=fixture();fs.writeFileSync(file,JSON.stringify(local));

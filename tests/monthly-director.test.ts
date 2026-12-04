@@ -16,7 +16,7 @@ test('monthly director creates its own campaigns, persists limits, excludes deve
   db.startMonthlyDirector();
   let report=db.getAutonomousRunReport(true);
   assert.equal(report.run,null);assert.equal(report.director?.target,5);assert.equal(report.director?.dailyLimit,0);
-  assert.equal(report.director?.campaigns.length,ready.length);
+  assert.equal(report.director?.campaigns.length,ready.filter(a=>a.slug!=='funeraria').length);
   const campaigns=db.getCampaigns().filter(c=>db.campaignInActiveRun(c.id));
   assert.ok(campaigns.every(c=>c.intelligenceEnabled&&c.channels.includes('email')&&c.channels.includes('whatsapp')&&!c.maxContacts));
   assert.ok(campaigns.every(c=>ready.some(a=>a.id===c.appId)));
@@ -41,7 +41,7 @@ test('monthly director creates its own campaigns, persists limits, excludes deve
 
   db.saveMonthlyGoal({...goal,targetClients:6,countries:['Argentina','Brasil']});
   report=db.getAutonomousRunReport(true);assert.equal(report.director?.target,6);
-  assert.equal(report.director?.campaigns.length,ready.length*2);
+  assert.equal(report.director?.campaigns.length,ready.filter(a=>a.slug!=='funeraria').length*2);
   assert.ok(db.getMonthlyGoal().directorEnabled);
   const stored=JSON.parse(fs.readFileSync(path.join(dir,'central_comercial_db.json'),'utf8'));
   assert.ok(stored.monthlySalesGoals.some((g:any)=>g.directorEnabled&&g.targetClients===6));

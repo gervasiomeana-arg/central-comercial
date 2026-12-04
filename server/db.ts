@@ -297,8 +297,7 @@ class DatabaseManager {
             campaign.updatedAt = new Date().toISOString();
             changed = true;
           }
-          if ((emailOnly || (campaign.goalMonth && campaign.id.startsWith('goal-'))) &&
-              (campaign.sendWindowStart !== '00:00' || campaign.sendWindowEnd !== '23:59')) {
+          if (campaign.sendWindowStart !== '00:00' || campaign.sendWindowEnd !== '23:59') {
             campaign.sendWindowStart = '00:00';
             campaign.sendWindowEnd = '23:59';
             campaign.updatedAt = new Date().toISOString();
@@ -914,7 +913,7 @@ class DatabaseManager {
     validateGoal(current);
     if (current.targetClients < 1) throw new Error('Definí primero el objetivo mensual de clientes.');
     if (!this.data.applications.some(a => a.status === 'lista' && a.campaignsAllowed)) throw new Error('No hay aplicaciones habilitadas para vender.');
-    const goal: MonthlySalesGoal = { ...current, enabled: true, directorEnabled: true, ...(localOperationsEnabled() ? { countries: [...hispanicMarkets], sendEmail: true } : {}), ...(cloudMonitorMode() ? { sendEmail: false, answerEmail: false, discoverContacts: true, dailyResearchLimit: 40 } : {}),
+    const goal: MonthlySalesGoal = { ...current, enabled: true, directorEnabled: true, ...(localOperationsEnabled() ? { countries: [...hispanicMarkets], sendEmail: true } : {}),
       directorChannels: campaignWhatsAppPaused ? ['email'] : (preferredChannel ?? current.directorChannels?.[0]) === 'whatsapp'
         ? ['whatsapp', 'email'] : ['email', 'whatsapp'], updatedAt: new Date().toISOString() };
     const i = this.data.monthlySalesGoals.findIndex(g => g.month === goal.month);
@@ -1010,11 +1009,14 @@ class DatabaseManager {
           }
         }
         if(c.status==='lista'&&campaignStrategyReady(c,app)){c.status='activa';c.updatedAt=new Date().toISOString();changed=true;}
-        if (unlimitedDirectorOutreach(report.goal) && c.mode === 'automatico' &&
-            (c.dailyLimit !== 0 || c.sendWindowStart !== '00:00' || c.sendWindowEnd !== '23:59')) {
-          c.dailyLimit = 0;
+        if (c.sendWindowStart !== '00:00' || c.sendWindowEnd !== '23:59') {
           c.sendWindowStart = '00:00';
           c.sendWindowEnd = '23:59';
+          c.updatedAt = new Date().toISOString();
+          changed = true;
+        }
+        if (unlimitedDirectorOutreach(report.goal) && c.mode === 'automatico' && c.dailyLimit !== 0) {
+          c.dailyLimit = 0;
           c.updatedAt = new Date().toISOString();
           changed = true;
         }
@@ -1846,14 +1848,14 @@ class DatabaseManager {
       });
 
     let currentStage = 'Monitoreo de tareas y calendario en segundo plano';
-    let currentStageDescription = 'Proceso de backend desacoplado del navegador ejecutando ciclos de verificación cada 30 segundos.';
+    let currentStageDescription = 'Proceso de backend desacoplado del navegador ejecutando ciclos de verificación cada 10 segundos.';
 
     if (automationsPaused) {
       currentStage = 'Automatizaciones pausadas por el administrador';
       currentStageDescription = 'Todos los envíos y tareas desatendidas se encuentran temporalmente suspendidos.';
     } else if (activeCampaigns.length > 0) {
       currentStage = `Ejecución autónoma de ${activeCampaigns.length} campaña(s) activa(s)`;
-      currentStageDescription = 'Comprobando límites diarios, ventanas de envío y reglas de seguimiento.';
+      currentStageDescription = 'Comprobando envíos las 24 horas, rotación diaria de WhatsApp y reglas de seguimiento.';
     }
 
     return {

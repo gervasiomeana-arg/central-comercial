@@ -47,8 +47,8 @@ export const GuidedCampaignModal: React.FC<GuidedCampaignModalProps> = ({
   const [countries, setCountries] = useState<string[]>(['Brasil', 'Argentina', 'España']);
   const [language, setLanguage] = useState('es');
   const [channels, setChannels] = useState<('email' | 'whatsapp' | 'telegram')[]>(['email']);
-  const [sendWindowStart, setSendWindowStart] = useState('09:00');
-  const [sendWindowEnd, setSendWindowEnd] = useState('18:00');
+  const [sendWindowStart] = useState('00:00');
+  const [sendWindowEnd] = useState('23:59');
 
   // Message & Follow-up
   const [messageTemplate, setMessageTemplate] = useState('');
@@ -220,7 +220,7 @@ export const GuidedCampaignModal: React.FC<GuidedCampaignModalProps> = ({
             className={`flex items-center space-x-1.5 ${step === 3 ? 'text-blue-600' : 'text-slate-500'}`}
           >
             <span className={`w-4 h-4 rounded-full flex items-center justify-center text-[10px] ${step === 3 ? 'bg-blue-600 text-white' : 'bg-slate-300 text-slate-700'}`}>3</span>
-            <span>Canales y Horarios</span>
+            <span>Canales y Mensajes</span>
           </button>
 
           <span className="text-slate-300">→</span>
@@ -434,28 +434,8 @@ export const GuidedCampaignModal: React.FC<GuidedCampaignModalProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="font-bold text-slate-700 block mb-1">
-                    Horario de WhatsApp (huso del destinatario)
-                  </label>
-                  <div className="flex items-center space-x-2">
-                    <input
-                      type="time"
-                      value={sendWindowStart}
-                      onChange={e => setSendWindowStart(e.target.value)}
-                      className="border border-slate-300 rounded p-1.5 text-xs text-center font-bold"
-                    />
-                    <span className="text-slate-400">a</span>
-                    <input
-                      type="time"
-                      value={sendWindowEnd}
-                      onChange={e => setSendWindowEnd(e.target.value)}
-                      className="border border-slate-300 rounded p-1.5 text-xs text-center font-bold"
-                    />
-                  </div>
-                </div>
-
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg text-slate-700 text-xs">
+                <strong>Disponibilidad de envío:</strong> las 24 horas para Email y WhatsApp (WhatsApp hasta 10 destinatarios distintos por día para una sola app, según fecha argentina).
               </div>
 
               {/* Message Proposal */}
@@ -489,7 +469,7 @@ export const GuidedCampaignModal: React.FC<GuidedCampaignModalProps> = ({
                   <p>
                     <strong>Ritmo de ejecución</strong>
                     {channels.includes('email') && ' · Correo durante todo el día.'}
-                    {channels.includes('whatsapp') && ` · WhatsApp de ${sendWindowStart} a ${sendWindowEnd}, hasta 10 por día para una sola app.`}
+                    {channels.includes('whatsapp') && ' · WhatsApp durante todo el día, hasta 10 por día para una sola app.'}
                   </p>
                   <p>
                     <strong>Reglas de detención inteligente:</strong> Si el destinatario responde o solicita la baja, los seguimientos automáticos <strong>se detienen de inmediato</strong>. Si consulta por precios no verificados o pide descuentos, se deriva una tarea urgente al administrador.

@@ -4,7 +4,7 @@ import { organizationSourceHome, organizationSourceKey } from '../src/organizati
 import { Resolver } from 'node:dns/promises';
 import { emailDomainsWithDeliveryProblems, recoverableEmailFailure, normalizeContactEmail, ownerEmailCorrection, publishedCampaignRecipients, unexpectedEmailDomain } from '../src/email-policy.js';
 import { campaignWhatsAppPaused, whatsappCampaignEligible, whatsappPhone } from '../src/whatsapp-policy.js';
-import { hasEligibleWhatsAppPromotion, dailyWhatsAppRecipients, whatsappAppForDay, whatsappDailyLimit, whatsappStatus } from './commercial-whatsapp.js';
+import { countEligibleWhatsAppPromotions, dailyWhatsAppRecipients, whatsappAppForDay, whatsappDailyLimit, whatsappStatus } from './commercial-whatsapp.js';
 import { campaignCountryAllowed, mexicoRegions } from './campaign-markets.js';
 import {researchQueryOrder} from './gemini-research.js';
 import {searchRequest} from './discovery-plan.js';
@@ -61,7 +61,7 @@ async function recoverBouncedContacts(fetcher: typeof fetchPublicText) {
       recoverableEmailFailure(m.serviceError || '', m.emailDeliveryStatus))
     .map(m => normalizeContactEmail(m.approvedRecipient!))));
   for (const thread of threads) {
-    if (reviewedCount >= 2 || db.getSchedulerState().automationsPaused) break;
+    if (reviewedCount >= 10 || db.getSchedulerState().automationsPaused) break;
     const contact = db.getContactById(thread.contactId);
     const originalCampaign = thread.campaignId ? db.getCampaignById(thread.campaignId) : undefined;
     const app = db.getApplicationById(thread.appId);
@@ -202,9 +202,10 @@ async function recheckCampaignContacts(fetcher: typeof fetchPublicText, verifyEm
     if (target) pendingTargetEmail.set(`${thread.contactId}:${thread.appId}`, target);
   }
   const waSlug = !campaignWhatsAppPaused && whatsappStatus().ready ? whatsappAppForDay(new Date(now)) : undefined;
+  const waUsedToday = dailyWhatsAppRecipients(new Date(now)).recipients.size;
   const needDailyWhatsApp = Boolean(waSlug &&
-    dailyWhatsAppRecipients(new Date(now)).recipients.size < whatsappDailyLimit &&
-    !hasEligibleWhatsAppPromotion(new Date(now)));
+    waUsedToday < whatsappDailyLimit &&
+    countEligibleWhatsAppPromotions(new Date(now)) < whatsappDailyLimit - waUsedToday);
   const apps = new Map(db.getApplications().filter(a => a.campaignsAllowed && a.status === 'lista').map(a => [a.id, a]));
   const work = db.getContacts().flatMap(contact => {
     if (!contact.website || !contact.source || contact.permission === 'revocado' ||
@@ -241,7 +242,7 @@ async function recheckCampaignContacts(fetcher: typeof fetchPublicText, verifyEm
     if (reviewed.has(contact.id)) return false;
     reviewed.add(contact.id);
     return true;
-  }).slice(0, 8).map(({contact, app, emailPending, whatsappPending, audiencePending}) => recheckCampaignContact(contact, app, now, emailPending, fetcher, whatsappPending, audiencePending)));
+  }).slice(0, 20).map(({contact, app, emailPending, whatsappPending, audiencePending}) => recheckCampaignContact(contact, app, now, emailPending, fetcher, whatsappPending, audiencePending)));
   return results.some(result => result.status === 'fulfilled' && result.value === true);
 }
 
@@ -403,11 +404,12 @@ async function recheckCampaignContact(contact: Contact, app: Application, now: n
       }
     }
     if (!anyFetched || sourceRetryAt > now + verificationInterval) {
-      const normalInterval = anyFetched ? verificationInterval : (emailPending ? 10 : 60) * 60_000;
+      const normalInterval = anyFetched ? verificationInterval : 5 * 60_000;
       const retryAt = Math.max(sourceRetryAt, Date.now() + normalInterval);
       const adjustedCheck = new Date(retryAt - verificationInterval).toISOString();
       contact.audienceCheckedAt = { ...contact.audienceCheckedAt, [app.id]: adjustedCheck };
       if (emailPending) contact.emailPublicationCheckedAt = adjustedCheck;
+      if (whatsappPending) contact.whatsappCheckedAt = { ...contact.whatsappCheckedAt, [app.id]: adjustedCheck };
       db.save();
     }
     reviewResult = anyFetched ? 'insufficient' : 'unavailable';
@@ -447,7 +449,7 @@ export async function maintainCampaignContacts(fetcher: typeof fetchPublicText =
     }
   } finally {
     maintenanceRunning = false;
-    nextMaintenanceAt = Date.now() + 30_000;
+    nextMaintenanceAt = Date.now() + 10_000;
   }
   return changed;
 }
@@ -516,9 +518,10 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
     const fallbackAvailable = !state.fallbackBlocked && (state.fallbackRetryAt || 0) <= Date.now();
     const now = Date.now();
     const waSlug = !campaignWhatsAppPaused && whatsappStatus().ready ? whatsappAppForDay(new Date(now)) : undefined;
+    const waUsedToday = dailyWhatsAppRecipients(new Date(now)).recipients.size;
     const prioritizeWaApp = waSlug &&
-      dailyWhatsAppRecipients(new Date(now)).recipients.size < whatsappDailyLimit &&
-      !hasEligibleWhatsAppPromotion(new Date(now)) ? waSlug : undefined;
+      waUsedToday < whatsappDailyLimit &&
+      countEligibleWhatsAppPromotions(new Date(now)) < whatsappDailyLimit - waUsedToday ? waSlug : undefined;
     const readyForReview = new Set<string>();
     const eligible=campaigns.filter(c=>{
       if(c.researchDay!==day){c.researchDay=day;c.researchCount=0;c.researchQueriesToday=0;}

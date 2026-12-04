@@ -179,14 +179,18 @@ export function reviewContactPage(html: string, url: string, app: Application, c
   const channelHtml = profile === 'coach' ? main ||
     clean.replace(/<(?:header|footer|nav)\b[^>]*>[\s\S]*?<\/(?:header|footer|nav)>/gi, '') : clean;
   const channelText = profile === 'coach' ? decode(channelHtml.replace(/<[^>]+>/g, ' ')) : text;
-  const whatsappLink = channelHtml.match(/href\s*=\s*["']https?:\/\/wa\.me\/(?:%2B|\+)?(\d{10,15})(?=[?/"'#])/i)?.[1] ||
-    channelHtml.match(/href\s*=\s*["'](?:https?:\/\/(?:api|web)\.whatsapp\.com|whatsapp:)\/\/?send\/?\?[^"'<>]*?\bphone=(?:%2B|\+)?(\d{10,15})(?=[&#"'])/i)?.[1];
-  const explicitWhatsApp = channelText.match(/\bwhats\s*app\s*(?:[:·-]\s*)?(\+?[1-9][\d ().-]{8,24}\d)/i)?.[1] || '';
-  const explicitDigits = explicitWhatsApp.trim().startsWith('+') ? explicitWhatsApp.replace(/\D/g, '') : (() => {
-    const rawDigits = explicitWhatsApp.replace(/\D/g, '');
-    if (!rawDigits) return '';
-    if (rule?.prefix && rawDigits.startsWith(rule.prefix) && /^[1-9]\d{9,14}$/.test(rawDigits)) return rawDigits;
-    if (rule?.iso === 'MX' && /^\d{10}$/.test(rawDigits)) return `52${rawDigits}`;
+  const whatsappLink = channelHtml.match(/(?:href|data-href|data-url|data-link)\s*=\s*["']https?:\/\/wa\.me\/(?:%2B|\+)?(\d{10,15})(?=[?/"'#&])/i)?.[1] ||
+    channelHtml.match(/(?:href|data-href|data-url|data-link)\s*=\s*["'](?:https?:\/\/(?:api|web)\.whatsapp\.com|whatsapp:)\/\/?send\/?\?[^"'<>]*?\bphone=(?:%2B|\+)?(\d{10,15})(?=[&#"'])/i)?.[1] ||
+    channelHtml.match(/https?:\/\/(?:wa\.me\/(?:%2B|\+)?|api\.whatsapp\.com\/send\?[^"'<>]*?\bphone=(?:%2B|\+)?)(\d{10,15})(?=[?/"'#&\s])/i)?.[1];
+  const explicitDigits = (() => {
+    for (const match of channelText.matchAll(/\bwhats\s*app\s*(?:(?:[:·\-–—/]|al|en|n[úu]mero)\s*)*(\+?(?:\(\s*\d{1,4}\s*\)\s*)?[1-9][\d\s().-]{7,24}\d)/gi)) {
+      const candidate = match[1].trim();
+      const rawDigits = candidate.replace(/\D/g, '');
+      if (!rawDigits) continue;
+      if (candidate.startsWith('+') && /^[1-9]\d{9,14}$/.test(rawDigits)) return rawDigits;
+      if (rule?.prefix && rawDigits.startsWith(rule.prefix) && /^[1-9]\d{9,14}$/.test(rawDigits)) return rawDigits;
+      if (rule?.iso === 'MX' && /^\d{10}$/.test(rawDigits)) return `52${rawDigits}`;
+    }
     return '';
   })();
   const candidatePhone = (whatsappLink || '').replace(/\D/g, '') || explicitDigits;

@@ -66,8 +66,8 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
         'Olá {nombre}, tudo bem? Queria verificar se você pôde analisar a mensagem anterior.'
       ],
       timezone: 'America/Sao_Paulo',
-      sendWindowStart: '09:00',
-      sendWindowEnd: '18:00',
+      sendWindowStart: '00:00',
+      sendWindowEnd: '23:59',
       dailyLimit: campaignWhatsAppPaused ? 0 : 10,
       startDate: new Date().toISOString().split('T')[0],
       endDate: new Date(Date.now() + 60 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
@@ -215,11 +215,11 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
                       <span className="font-semibold text-slate-800">{camp.channels.map(channel => channel === 'email' ? 'Correo' : 'WhatsApp hasta 10 por día entre campañas').join(' · ')}</span>
                     </div>
                     <div>
-                      <span className="block text-slate-400">Horario ({camp.timezone})</span>
+                      <span className="block text-slate-400">Disponibilidad ({camp.timezone})</span>
                       <span className="font-semibold text-slate-800">
                         {camp.channels.includes('email') && 'Correo todo el día'}
                         {camp.channels.includes('whatsapp') && (camp.channels.includes('email') ? ' · ' : '')}
-                        {camp.channels.includes('whatsapp') && (camp.dailyLimit === 0 ? 'WhatsApp todo el día' : `WhatsApp ${camp.sendWindowStart} a ${camp.sendWindowEnd}`)}
+                        {camp.channels.includes('whatsapp') && 'WhatsApp todo el día'}
                       </span>
                     </div>
                     <div>
@@ -280,7 +280,7 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
                   {isCreatingNew ? 'Configurar Nueva Campaña' : `Editar Campaña: ${editingCampaign.name}`}
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Configurá todos los parámetros de prospección, horarios del receptor y plantillas con variables.
+                  Configurá los parámetros de prospección, vigencia y plantillas con variables.
                 </p>
               </div>
               <button
@@ -321,7 +321,7 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
                     : 'border-transparent text-slate-600 hover:text-slate-900'
                 }`}
               >
-                3. Horarios y Límites
+                3. Vigencia y Zona Horaria
               </button>
               <button
                 onClick={() => setActiveTabModal('seguimientos')}
@@ -493,9 +493,9 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
 
               {activeTabModal === 'horarios' && (
                 <div className="space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                      <label className="font-bold text-slate-700 block mb-1">Zona Horaria Destinatario</label>
+                      <label className="font-bold text-slate-700 block mb-1">Zona Horaria de Referencia</label>
                       <input
                         type="text"
                         value={editingCampaign.timezone}
@@ -503,23 +503,9 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
                         className="w-full border border-slate-300 rounded-lg p-2 font-mono"
                       />
                     </div>
-                    <div>
-                      <label className="font-bold text-slate-700 block mb-1">Inicio de WhatsApp</label>
-                      <input
-                        type="time"
-                        value={editingCampaign.sendWindowStart}
-                        onChange={e => setEditingCampaign({ ...editingCampaign, sendWindowStart: e.target.value })}
-                        className="w-full border border-slate-300 rounded-lg p-2"
-                      />
-                    </div>
-                    <div>
-                      <label className="font-bold text-slate-700 block mb-1">Fin de WhatsApp</label>
-                      <input
-                        type="time"
-                        value={editingCampaign.sendWindowEnd}
-                        onChange={e => setEditingCampaign({ ...editingCampaign, sendWindowEnd: e.target.value })}
-                        className="w-full border border-slate-300 rounded-lg p-2"
-                      />
+                    <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-slate-700">
+                      <span className="font-bold block mb-0.5">Envío sin restricción horaria</span>
+                      <span>Email y WhatsApp operan las 24 horas dentro del período de vigencia.</span>
                     </div>
                   </div>
 

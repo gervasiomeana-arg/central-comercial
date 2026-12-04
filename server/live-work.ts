@@ -79,18 +79,31 @@ export function liveWork(now: Date): WorkActivity {
         waAppsToday.add(thread.appId);
       }
       if (campaign && activeCampaigns.has(campaign.id) &&
-          lane === 'email' &&
+          lane === 'email' && !message.campaignRouteClosed &&
           ['preparado', 'pendiente'].includes(message.status) && !message.attemptedAt &&
           !message.replacementMessageId && message.reviewStatus !== 'rejected') {
         queuedEmail++;
+        let campaignDay = day;
+        try { campaignDay = new Intl.DateTimeFormat('en-CA', { timeZone: campaign.timezone }).format(now); } catch {}
+        const reviewedAt = contact ? Date.parse(contact.sourceReviewDate) : NaN;
         if (message.replyToProviderId) {
           if (message.reviewStatus !== 'approved') emailWaitReasons.manual++;
+          else if (!goal.answerEmail) emailWaitReasons.paused++;
           else emailWaitReasons.other++;
         } else if (!contact || !app || contact.status === 'baja_solicitada' || contact.status === 'descartado' ||
             contact.status === 'cliente' || contact.permission === 'revocado') {
-          emailWaitReasons.other++;
-        } else if (!campaign.autoSendEmail || !campaign.channels.includes('email') || !campaignStrategyReady(campaign, app)) {
+          emailWaitReasons.hold++;
+        } else if (!campaign.autoSendEmail || !campaign.channels.includes('email') || !campaignStrategyReady(campaign, app) ||
+            campaignDay < campaign.startDate || campaignDay > campaign.endDate ||
+            (campaign.goalMonth && (campaign.goalMonth !== goal.month || !goal.enabled || !report.remaining || !goal.countries.includes(campaign.country))) ||
+            (contact.permission !== 'autorizado' && !(contact.permission === 'desconocido' && campaign.allowPublicEmail === true && contact.outreachBasis === 'public_business_contact'))) {
           emailWaitReasons.paused++;
+        } else if (!contact.source?.trim() || !Number.isFinite(reviewedAt) || reviewedAt > now.getTime()) {
+          emailWaitReasons.verifyEmail++;
+          pendingVerification.add(contact.id);
+        } else if (thread.messages.some(m => m.direction === 'inbound') ||
+            (campaign.goalMonth && campaign.language !== contact.language)) {
+          emailWaitReasons.hold++;
         } else {
           const recipientInfo = campaignEmailRecipients(thread.appId, contact, deliveryHolds, message);
           if (recipientInfo.needsVerification) {
@@ -99,7 +112,7 @@ export function liveWork(now: Date): WorkActivity {
           }
           else if (!recipientInfo.recipients.length) emailWaitReasons.hold++;
           else if (!campaignAudienceAllowed(app, contact, recipientInfo.recipients[0])) emailWaitReasons.audience++;
-          else if (campaign.mode !== 'automatico' && message.reviewStatus !== 'approved') emailWaitReasons.manual++;
+          else if ((campaign.mode !== 'automatico' && message.reviewStatus !== 'approved') || thread.requiresHumanIntervention) emailWaitReasons.manual++;
           else emailWaitReasons.other++;
         }
       }

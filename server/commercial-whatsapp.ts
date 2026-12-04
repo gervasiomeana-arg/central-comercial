@@ -82,7 +82,7 @@ function* eligibleWhatsApp(now: Date, promotionsOnly = false) {
     if(campaign.goalMonth&&(campaign.goalMonth!==report.goal.month||!report.goal.countries.includes(campaign.country)))continue;
     if(campaign.mode!=='automatico'&&msg.reviewStatus!=='approved')continue;
     const unlimited=directorUnlimited&&unlimitedCampaignOutreach(campaign);
-    if(!unlimited&&campaign.dailyLimit<1)continue;
+    if(!unlimited&&campaign.dailyLimit<0)continue;
     let day: string;
     try { day = new Intl.DateTimeFormat('en-CA', {timeZone:campaign.timezone}).format(now); }
     catch { continue; }
@@ -94,7 +94,7 @@ function* eligibleWhatsApp(now: Date, promotionsOnly = false) {
         c.messages.some(m => m.channel === 'whatsapp' && m.direction === 'outbound' && !m.replyToProviderId && m.attemptedAt)).map(c => c.contactId));
       if (!attemptedContacts.has(conv.contactId) && attemptedContacts.size >= campaign.maxContacts) continue;
     }
-    if (!unlimited) {
+    if (!unlimited && campaign.dailyLimit > 0) {
       const sentToday = dailyOutreachKeys(history, now, campaign.id, 'whatsapp');
       if (sentToday.size >= campaign.dailyLimit && !sentToday.has(outreachKey(conv, msg))) continue;
     }

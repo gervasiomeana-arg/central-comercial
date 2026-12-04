@@ -58,7 +58,7 @@ registerPcRecordsUploadParser(app);
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 app.use((req,res,next)=>{
-  if(!outboundEnabled() && /^\/api\/(commercial-email|commercial-whatsapp|channel-tests)\/worker\/claim$/.test(req.path))return workerAuthorized(req.headers.authorization)?res.json({job:null,diagnosticMode:true}):res.status(401).json({error:'Ejecutor no autorizado.'});
+  if(!cloudMonitorMode() && !outboundEnabled() && /^\/api\/(commercial-email|commercial-whatsapp|channel-tests)\/worker\/claim$/.test(req.path))return workerAuthorized(req.headers.authorization)?res.json({job:null,diagnosticMode:true}):res.status(401).json({error:'Ejecutor no autorizado.'});
   if (cloudBatchesEnabled() && /^\/api\/(commercial-email|commercial-whatsapp)\/worker\/claim$/.test(req.path) && batchWindow() !== 'enviar') {
     return workerAuthorized(req.headers.authorization) ? res.json({ job: null }) : res.status(401).json({ error: 'Ejecutor no autorizado.' });
   }
@@ -67,7 +67,7 @@ app.use((req,res,next)=>{
     return res.status(409).json({ error: 'Podés consultar los registros de la PC desde Publish. Para operar, abrí Central Comercial en tu PC.' });
   }
   const cloudIntelligenceRoute = cloudOpenJarvisEnabled() && /^\/api\/(?:openjarvis\/plans|(?:assistant|openjarvis)\/worker\/(?:heartbeat|claim|complete))$/.test(req.path);
-  if(cloudMonitorMode() && !cloudIntelligenceRoute && req.path.startsWith('/api/') && !['GET','HEAD','OPTIONS'].includes(req.method) && !['/api/local-runtime/heartbeat','/api/local-runtime/migrate','/api/pc-records','/api/auth/login','/api/auth/logout','/api/auth/setup','/api/auth/recover','/api/automation/director/start','/api/assistant/messages','/api/promo/capture','/api/clients/convert-from-contact','/api/automation/pause','/api/automation/resume'].includes(req.path))return res.status(409).json({error:'La publicación supervisa la PC y conserva los registros previos para su traslado. Operá las campañas desde Central Comercial en tu PC.'});
+  if(cloudMonitorMode() && !cloudIntelligenceRoute && req.path.startsWith('/api/') && !['GET','HEAD','OPTIONS'].includes(req.method) && !['/api/local-runtime/heartbeat','/api/local-runtime/migrate','/api/pc-records','/api/auth/login','/api/auth/logout','/api/auth/setup','/api/auth/recover','/api/assistant/messages'].includes(req.path))return res.status(409).json({error:'La publicación supervisa la PC y conserva los registros previos para su traslado. Operá las campañas desde Central Comercial en tu PC.'});
   if(localMode){
     if(!localRequestAllowed(req.headers.host||'',req.headers.origin,String(req.headers['sec-fetch-site']||''),req.path.startsWith('/api'),PORT))return res.status(403).json({error:'La API local solo admite la interfaz de esta computadora.'});
   }else if(cloudMonitorMode()&&db.getRaw().localMigration&&req.path.startsWith('/api')
@@ -1280,7 +1280,7 @@ async function startServer() {
   }
 
   const listener = app.listen(PORT, localMode?'127.0.0.1':'0.0.0.0', () => {
-    if (!publishedProxy) scheduler.start(30000);
+    if (!publishedProxy) scheduler.start(10000);
     console.log(`[Central Comercial] Servidor activo en http://${localMode?'127.0.0.1':'0.0.0.0'}:${PORT}`);
   });
   listener.on('error', (error: NodeJS.ErrnoException) => {

@@ -359,6 +359,6 @@ if(batch==='enviar'||batch==='revisar'){
 }else{
  void sendCycle();
  void readCycle();
- setInterval(()=>void sendCycle(),20000);
- setInterval(()=>void readCycle(),20000);
+ setInterval(()=>void sendCycle(),5000);
+ setInterval(()=>void readCycle(),5000);
 }

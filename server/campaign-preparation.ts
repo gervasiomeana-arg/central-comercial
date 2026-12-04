@@ -127,11 +127,19 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
   }
   const responded = new Set(conversations.filter(c => c.appId === app.id &&
     c.messages.some(m => m.direction === 'inbound')).map(c => c.contactId));
+  const countries = campaign.country.split(',').map(normalized);
   for (const thread of previous) {
     const contact = contactMap.get(thread.contactId);
+    const reviewedAt = contact ? Date.parse(contact.sourceReviewDate) : NaN;
     const deadReason = !contact || ['cliente', 'descartado', 'baja_solicitada'].includes(contact.status) || contact.permission === 'revocado'
       ? 'Contacto fuera de prospección o revocado.'
-      : responded.has(thread.contactId) ? 'Contacto ya respondió.' : undefined;
+      : responded.has(thread.contactId)
+        ? 'Contacto ya respondió.'
+        : !contact.source?.trim() || !Number.isFinite(reviewedAt) || reviewedAt > now.getTime()
+          ? 'Contacto sin fuente revisada vigente.'
+          : !contact.interestedAppIds?.includes(app.id) || normalized(contact.language || '') !== normalized(campaign.language) || !countries.includes(normalized(contact.country || ''))
+            ? 'Contacto fuera del país, idioma o aplicación de la campaña.'
+            : undefined;
     for (const message of thread.messages) {
       if (message.direction !== 'outbound' || message.replyToProviderId ||
           !['preparado', 'pendiente'].includes(message.status) || message.attemptedAt || message.sentAt ||
@@ -139,6 +147,11 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
           message.reviewStatus === 'rejected') continue;
       if (deadReason) {
         closed.push({ message, reason: deadReason });
+        continue;
+      }
+      if (message.channel === 'email' && contact && contact.permission !== 'autorizado' &&
+          !(contact.permission === 'desconocido' && campaign.allowPublicEmail === true && contact.outreachBasis === 'public_business_contact')) {
+        closed.push({ message, reason: 'Contacto sin autorización para correo comercial.' });
         continue;
       }
       if (message.channel === 'email' && thread.messages.some(other => other !== message &&
@@ -155,7 +168,6 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
       }
     }
   }
-  const countries = campaign.country.split(',').map(normalized);
   const recipientKeyFor = (contact: Contact, channel: PromotionChannel) =>
     channel === 'whatsapp' ? `whatsapp:${whatsappPhone(contact.phone)}` : `email:${contact.email.trim().toLowerCase()}`;
   const prepare = (contact: Contact, channel: PromotionChannel, threads: Conversation[], original?: Message) => {
