@@ -14,7 +14,8 @@ export async function testConnectorReal(connector: ConnectorInfo): Promise<Conne
   switch (connector.type) {
     case 'email_smtp': {
       const host = connector.configSummary.host;
-      const port = parseInt(connector.configSummary.port || '587', 10);
+      const portText = String(connector.configSummary.port || '587').trim();
+      const port = Number(portText);
 
       if (!host || host === 'No configurado' || host.includes('ejemplo') || host.includes('internal')) {
         return {
@@ -24,51 +25,52 @@ export async function testConnectorReal(connector: ConnectorInfo): Promise<Conne
         };
       }
 
-      return new Promise<ConnectorTestResult>((resolve) => {
+      if (!/^\d+$/.test(portText) || port < 1 || port > 65535) {
+        return { success: false, message: 'Puerto SMTP inválido. Debe estar entre 1 y 65535.' };
+      }
+
+      return new Promise<ConnectorTestResult>(resolve => {
         const socket = new net.Socket();
-        let receivedGreeting = false;
+        let banner = '';
+        let complete = false;
+        const finish = (result: ConnectorTestResult) => {
+          if (complete) return;
+          complete = true;
+          clearTimeout(deadline);
+          socket.destroy();
+          resolve(result);
+        };
+        const deadline = setTimeout(() => finish({
+          success: false,
+          message: `Tiempo de espera agotado al conectar a ${host}:${port}. Verifique firewall y puerto.`,
+          errorDetails: 'ETIMEDOUT: El servidor de correo no respondió en 5000ms.',
+        }), 5000);
 
-        socket.setTimeout(5000);
-
-        socket.connect(port, host, () => {
-          // Connected TCP handshake succeeded, wait for SMTP 220 banner
-        });
-
-        socket.on('data', (data) => {
-          const banner = data.toString();
-          if (banner.startsWith('220')) {
-            receivedGreeting = true;
-            try {
-              socket.write('QUIT\r\n');
-              socket.end();
-            } catch {
-              // ignore
-            }
-            resolve({
+        socket.on('data', chunk => {
+          banner += chunk.toString();
+          const lineEnd = banner.indexOf('\n');
+          if (lineEnd < 0 && banner.length <= 512) return;
+          const line = banner.slice(0, lineEnd < 0 ? 512 : lineEnd).trim();
+          if (/^220(?:[ -]|$)/.test(line) && lineEnd >= 0) {
+            finish({
               success: true,
               message: `Conexión TCP y protocolo SMTP verificados exitosamente con ${host}:${port}.`,
-              providerResponse: { banner: banner.trim().substring(0, 100) }
+              providerResponse: { banner: line.slice(0, 100) },
             });
+          } else {
+            finish({ success: false, message: 'El servidor no devolvió un saludo SMTP 220 válido.' });
           }
         });
-
-        socket.on('timeout', () => {
-          socket.destroy();
-          resolve({
-            success: false,
-            message: `Tiempo de espera agotado al conectar a ${host}:${port}. Verifique firewall y puerto.`,
-            errorDetails: 'ETIMEDOUT: El servidor de correo no respondió en 5000ms.'
-          });
-        });
-
-        socket.on('error', (err: any) => {
-          socket.destroy();
-          resolve({
-            success: false,
-            message: `Fallo de conexión al servidor SMTP ${host}:${port}: ${err.message}`,
-            errorDetails: `${err.code || 'ERR_SOCKET'}: ${err.message}`
-          });
-        });
+        socket.once('close', () => finish({
+          success: false,
+          message: 'El servidor cerró la conexión antes de devolver el saludo SMTP.',
+        }));
+        socket.once('error', error => finish({
+          success: false,
+          message: `Fallo de conexión al servidor SMTP ${host}:${port}: ${error.message}`,
+          errorDetails: `${(error as NodeJS.ErrnoException).code || 'ERR_SOCKET'}: ${error.message}`,
+        }));
+        socket.connect(port, host);
       });
     }
 

@@ -1198,36 +1198,36 @@ adminRouter.get('/connectors', (req, res) => {
   res.json(db.getConnectors());
 });
 
-adminRouter.post('/connectors/:id/test', async (req, res) => {
+adminRouter.post('/connectors/:id/test', (req, res, next) => {
   const connector = db.getConnectors().find(c => c.id === req.params.id);
   if (!connector) return res.status(404).json({ error: 'Conector no encontrado' });
 
   // Execute REAL provider network check (does not send messages!)
-  const testResult = await testConnectorReal(connector);
+  void testConnectorReal(connector).then(testResult => {
+    if (testResult.success) {
+      connector.status = 'conectado';
+      connector.lastPingAt = new Date().toISOString();
+      connector.lastError = undefined;
+      connector.statusDescription = `Conectado y verificado con el proveedor: ${testResult.message}`;
+      db.save();
+      db.addLog('info', 'conectores', `Conector ${connector.name} verificado exitosamente con proveedor real.`);
+    } else {
+      connector.status = connector.configSummary.host !== 'No configurado' ? 'error' : 'pendiente_conexion';
+      connector.lastError = testResult.errorDetails || testResult.message;
+      connector.statusDescription = testResult.message;
+      db.save();
+      db.addLog('warning', 'conectores', `Fallo al verificar conector ${connector.name}: ${testResult.message}`);
+    }
 
-  if (testResult.success) {
-    connector.status = 'conectado';
-    connector.lastPingAt = new Date().toISOString();
-    connector.lastError = undefined;
-    connector.statusDescription = `Conectado y verificado con el proveedor: ${testResult.message}`;
-    db.save();
-    db.addLog('info', 'conectores', `Conector ${connector.name} verificado exitosamente con proveedor real.`);
-  } else {
-    connector.status = connector.configSummary.host !== 'No configurado' ? 'error' : 'pendiente_conexion';
-    connector.lastError = testResult.errorDetails || testResult.message;
-    connector.statusDescription = testResult.message;
-    db.save();
-    db.addLog('warning', 'conectores', `Fallo al verificar conector ${connector.name}: ${testResult.message}`);
-  }
-
-  res.json({
-    success: testResult.success,
-    status: connector.status,
-    message: testResult.message,
-    errorDetails: testResult.errorDetails,
-    providerResponse: testResult.providerResponse,
-    lastPingAt: connector.lastPingAt
-  });
+    res.json({
+      success: testResult.success,
+      status: connector.status,
+      message: testResult.message,
+      errorDetails: testResult.errorDetails,
+      providerResponse: testResult.providerResponse,
+      lastPingAt: connector.lastPingAt
+    });
+  }).catch(next);
 });
 
 adminRouter.put('/connectors/:id', (req, res) => {
