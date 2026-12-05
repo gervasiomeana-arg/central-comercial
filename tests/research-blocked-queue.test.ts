@@ -6,6 +6,7 @@ import test from 'node:test';
 import { defaultGoal, goalCampaigns } from '../server/sales-director.js';
 import { accountingDay } from '../src/ledger.js';
 import { officialSourcesFor } from '../server/official-discovery.js';
+import { mapDirectory } from '../server/map-discovery.js';
 
 test('a blocked search provider still allows queued prospect pages to be verified', async t => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'central-blocked-search-'));
@@ -40,6 +41,7 @@ test('a blocked search provider still allows queued prospect pages to be verifie
   for (const entry of raw.campaigns) {
     entry.researchQueue = [];
     entry.researchSourceRetryAt = Date.now() + 7 * 86_400_000;
+    entry.researchSourceRetryByUrl = { [mapDirectory]: Date.now() + 7 * 86_400_000 };
   }
   const campaign = raw.campaigns.find(c => c.appId === 'app-open-voley')!;
   const page = 'https://club-simulado.test/contacto';
@@ -219,6 +221,7 @@ test('a blocked search provider still allows queued prospect pages to be verifie
     entry.researchSourceRetryByUrl = Object.fromEntries(
       officialSourcesFor(slug, entry.country).map(source => [source.url, Date.now() + 60_000]),
     );
+    entry.researchSourceRetryByUrl[mapDirectory] = Date.now() + 60_000;
   }
   const ready = raw.campaigns.find(entry => db.getApplicationById(entry.appId)?.slug !== appOfDay)!;
   assert.ok(raw.campaigns.some(entry => db.getApplicationById(entry.appId)?.slug === appOfDay));

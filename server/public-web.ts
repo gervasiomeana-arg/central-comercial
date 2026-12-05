@@ -68,7 +68,8 @@ async function fetchPublicPage(value: string, signal: AbortSignal, redirects: nu
   if (!addresses.length || addresses.some(a => !publicAddress(a.address))) throw new Error('Dirección de red no pública.');
   const address = addresses[0].address;
   return new Promise((resolve, reject) => {
-    const request = https.get(url, { headers: { 'User-Agent': 'CentralComercial/1.0 (public business contact research)', Accept: 'text/html,application/xhtml+xml,application/rss+xml,application/xml;q=0.9,*/*;q=0.8', 'Accept-Language': 'es-419,es;q=0.9,en;q=0.8' }, family: 4, lookup: (_host, _options, callback) => callback(null, address, 4), signal, timeout: 8000 }, response => {
+    const mapRequest = url.hostname === 'overpass-api.de' && url.pathname === '/api/interpreter';
+    const request = https.get(url, { headers: { 'User-Agent': 'CentralComercial/1.0 (public business contact research)', Accept: mapRequest ? 'application/json' : 'text/html,application/xhtml+xml,application/rss+xml,application/xml;q=0.9,*/*;q=0.8', 'Accept-Language': 'es-419,es;q=0.9,en;q=0.8' }, family: 4, lookup: (_host, _options, callback) => callback(null, address, 4), signal, timeout: 8000 }, response => {
       const status = response.statusCode || 0;
       if ([301, 302, 303, 307, 308].includes(status)) {
         response.resume();
@@ -90,7 +91,10 @@ async function fetchPublicPage(value: string, signal: AbortSignal, redirects: nu
       }
       if ([401, 403].includes(status)) { response.resume(); reject(new Error(`Acceso bloqueado por el sitio (${status}). No se intentará evadirlo.`)); return; }
       if (status !== 200) { response.resume(); reject(new Error(`Sitio no disponible (${status}).`)); return; }
-      if (!/text\/html|xml|rss|text\/plain/i.test(String(response.headers['content-type'] || ''))) { response.resume(); reject(new Error('La página no contiene texto público.')); return; }
+      const contentType = String(response.headers['content-type'] || '');
+      if (!/text\/html|xml|rss|text\/plain/i.test(contentType) && !(mapRequest && /^application\/json\b/i.test(contentType))) {
+        response.resume(); reject(new Error('La página no contiene texto público.')); return;
+      }
       let size = 0; const chunks: Buffer[] = [];
       response.on('data', chunk => { size += chunk.length; if (size > 750000) request.destroy(new Error('Página demasiado grande.')); else chunks.push(chunk); });
       response.on('end', () => { resolve({ url: url.href, text: Buffer.concat(chunks).toString('utf8') }); });

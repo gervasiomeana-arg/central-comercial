@@ -199,6 +199,7 @@ export interface Campaign {
   researchSourceIndex?: number;
   researchSourceRetryAt?: number;
   researchSourceRetryByUrl?: Record<string, number>;
+  researchMapCursor?: { element: number; after: number };
   researchQueue?: ResearchCandidate[];
   researchSeenUrls?: string[];
   researchLastOutcome?: ResearchOutcome;
