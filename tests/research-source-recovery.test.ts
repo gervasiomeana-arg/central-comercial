@@ -6,6 +6,7 @@ import test from 'node:test';
 import { accountingDay } from '../src/ledger.js';
 import { PublicRateLimit } from '../server/public-web.js';
 import { defaultGoal, goalCampaigns } from '../server/sales-director.js';
+import { mapDirectory } from '../server/map-discovery.js';
 
 test('una fuente con error permite usar las otras y reintenta respetando la espera del sitio', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-source-recovery-'));
@@ -27,6 +28,7 @@ test('una fuente con error permite usar las otras y reintenta respetando la espe
     db.processSalesDirector();
     const neuro = raw.campaigns.find(campaign => campaign.appId === 'app-neuroplaneta')!;
     const open = raw.campaigns.find(campaign => campaign.appId === 'app-open-voley')!;
+    for (const campaign of [neuro, open]) campaign.researchSourceRetryByUrl = { [mapDirectory]: now + 86_400_000 };
     raw.campaigns = [neuro];
 
     const calls: string[] = [];

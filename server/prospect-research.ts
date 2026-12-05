@@ -7,6 +7,7 @@ import { campaignWhatsAppPaused, whatsappCampaignEligible, whatsappPhone } from 
 import { countEligibleWhatsAppPromotions, dailyWhatsAppRecipients, whatsappAppForDay, whatsappDailyLimit, whatsappStatus } from './commercial-whatsapp.js';
 import { campaignCountryAllowed } from './campaign-markets.js';
 import { officialDirectoryLinks, officialSourcesFor } from './official-discovery.js';
+import { mapDirectory, mapDiscoveryAvailable, mapDiscoveryUrl, readMapDiscovery } from './map-discovery.js';
 import {campaignStrategyReady} from './sales-director.js';
 import { db } from './db.js';
 import { accountingDay } from '../src/ledger.js';
@@ -18,6 +19,7 @@ let running=false;
 let publicConsultation: { campaignId: string; startedAt: string; kind: 'search' | 'page' } | undefined;
 export const getPublicConsultation = () => publicConsultation;
 let consecutiveQueueReviews = 0;
+let nextMapRequestAt = 0;
 let maintenanceRunning = false;
 let nextMaintenanceAt = 0;
 const emailReviewsInProgress = new Set<string>();
@@ -494,13 +496,19 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
     const readyForReview = new Set<string>();
     const directoryCampaigns = new Set<string>();
     const availableSourceIndexes = new Map<string, number>();
+    const availableMapCampaigns = new Set<string>();
     const eligible=campaigns.filter(c=>{
       if(c.researchDay!==day){c.researchDay=day;c.researchCount=0;c.researchQueriesToday=0;}
       const app = db.getApplicationById(c.appId);
       const market = JSON.stringify([c.appId, normalize(c.country)]);
       const sources = app && officialSourcesFor(app.slug, c.country);
-      if (sources?.length && campaignStrategyReady(c, app) && !directoryCampaigns.has(market)) {
+      const ownsSources = Boolean(app && campaignStrategyReady(c, app) && !directoryCampaigns.has(market));
+      if (app && ownsSources) {
         directoryCampaigns.add(market);
+        if (mapDiscoveryAvailable(app.slug, c.country) && now >= nextMapRequestAt &&
+            (c.researchSourceRetryByUrl?.[mapDirectory] || 0) <= now) availableMapCampaigns.add(c.id);
+      }
+      if (sources?.length && ownsSources) {
         const start = (c.researchSourceIndex || 0) % sources.length;
         if (c.researchSourceRetryAt) {
           const retryByUrl = c.researchSourceRetryByUrl ||= {};
@@ -516,7 +524,7 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
         readyForReview.add(c.id);
         return true;
       }
-      return availableSourceIndexes.has(c.id);
+      return availableSourceIndexes.has(c.id) || availableMapCampaigns.has(c.id);
     }).sort((a,b)=>{
       const aWa = prioritizeWaApp && db.getApplicationById(a.appId)?.slug === prioritizeWaApp ? 1 : 0;
       const bWa = prioritizeWaApp && db.getApplicationById(b.appId)?.slug === prioritizeWaApp ? 1 : 0;
@@ -526,7 +534,8 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
     });
     // Finish known leads promptly and keep a turn for fresh discovery.
     const queuedCampaign = eligible.find(c => readyForReview.has(c.id));
-    const searchCampaign = eligible.find(c => !readyForReview.has(c.id));
+    const searchCampaign = eligible.find(c => !readyForReview.has(c.id) && availableSourceIndexes.has(c.id)) ||
+      eligible.find(c => !readyForReview.has(c.id) && availableMapCampaigns.has(c.id));
     // WhatsApp breaks ties between apps that have waited equally long.
     const campaign = consecutiveQueueReviews < 2
       ? queuedCampaign || searchCampaign
@@ -571,7 +580,33 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
     if (index < 0) {
       const sources = officialSourcesFor(app.slug, country);
       const cursor = availableSourceIndexes.get(campaign.id);
-      if (cursor === undefined) return;
+      if (cursor === undefined) {
+        if (!availableMapCampaigns.has(campaign.id)) return;
+        const mapCursor = campaign.researchMapCursor || { element: 0, after: 0 };
+        const retryByUrl = campaign.researchSourceRetryByUrl ||= {};
+        nextMapRequestAt = now + 60_000;
+        try {
+          const page = await fetchPage(mapDiscoveryUrl(app.slug, country, mapCursor), 'search');
+          if (db.getSchedulerState().automationsPaused) return;
+          if (new URL(page.url).origin !== new URL(mapDirectory).origin) throw new Error('El directorio cambió de origen.');
+          const { urls, next } = readMapDiscovery(page.text, mapCursor);
+          for (const url of urls) enqueue({ url });
+          campaign.researchMapCursor = next;
+          retryByUrl[mapDirectory] = Date.now() + (next.after || next.element ? 60_000 : 24 * 60 * 60_000);
+          outcome.checked = 1;
+          state.detail = `Directorio cartográfico revisado. ${queue.length} páginas oficiales candidatas.`;
+          reason(outcome, 'Directorio cartográfico revisado');
+        } catch (error) {
+          retryByUrl[mapDirectory] = error instanceof PublicRateLimit ? error.retryAt : Date.now() + 5 * 60_000;
+          if (error instanceof PublicRateLimit) nextMapRequestAt = Math.max(nextMapRequestAt, error.retryAt);
+          state.detail = 'El directorio cartográfico no respondió. Se conserva la cola de sitios oficiales.';
+          reason(outcome, 'Directorio cartográfico no disponible');
+        }
+        state.status = remaining() <= 0 ? 'quota' : 'waiting';
+        campaign.researchLastOutcome = outcome;
+        db.save();
+        return { created: 0, reused: 0, checked: outcome.checked };
+      }
       const source = sources[cursor];
       const retryByUrl = campaign.researchSourceRetryByUrl ||= {};
       campaign.researchSourceIndex = (cursor + 1) % sources.length;
