@@ -35,7 +35,7 @@ function messageDetail(summary: Pick<DashboardMetrics, 'emailAccepted' | 'whatsa
     audiencePendingVerification, emailDeliveryDelayed, messagesBounced} = summary;
   return [
     emailAccepted !== undefined && whatsappAccepted !== undefined && `${emailAccepted} por email · ${whatsappAccepted} por WhatsApp`,
-    `${messagesPending} en cola de Central`,
+    `${messagesPending} borradores y mensajes pendientes`,
     emailPendingVerification !== undefined && `${emailPendingVerification} correos por verificar`,
     Boolean(emailPendingDeliveryHold) && `${emailPendingDeliveryHold} correos retenidos`,
     audiencePendingVerification !== undefined && `${audiencePendingVerification} destinatarios por validar`,

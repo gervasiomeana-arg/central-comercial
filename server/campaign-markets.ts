@@ -17,7 +17,7 @@ const entries: [string, string, MarketLanguage, string?][] = [
 ];
 
 export const northAmericanMarkets = ['México', 'Estados Unidos', 'Canadá'];
-export const hispanicMarkets = [
+const priorityDirectorMarkets = [
   'México', 'Estados Unidos', 'Canadá',
   'Argentina', 'Colombia', 'Chile', 'Perú', 'Uruguay', 'Paraguay', 'Bolivia',
   'Ecuador', 'Venezuela', 'Costa Rica', 'El Salvador', 'Guatemala', 'Honduras',
@@ -25,6 +25,7 @@ export const hispanicMarkets = [
 ];
 export const spanishAudienceRequired = (country: string) => ['US', 'CA'].includes(marketFor(country)?.iso || '');
 export const americanMarkets = entries.map(([name]) => name);
+export const directorMarkets = [...new Set([...priorityDirectorMarkets, ...americanMarkets])];
 const englishNames = new Intl.DisplayNames('en', { type: 'region' });
 const markets = new Map([...entries, ['España','ES','es','34'] as typeof entries[number]].map(([name, iso, language, prefix]) => [
   normalize(name), { name, iso, language, prefix, aliases: [name, englishNames.of(iso) || name] },
