@@ -196,6 +196,8 @@ export interface Campaign {
   researchQueryIndex?: number;
   geminiResearchPriority?: { scope: string; indexes: number[]; at: string };
   researchQueriesToday?: number;
+  researchSourceIndex?: number;
+  researchSourceRetryAt?: number;
   researchQueue?: ResearchCandidate[];
   researchSeenUrls?: string[];
   researchLastOutcome?: ResearchOutcome;

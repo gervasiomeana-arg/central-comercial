@@ -5,18 +5,17 @@ import { Resolver } from 'node:dns/promises';
 import { emailDomainsWithDeliveryProblems, recoverableEmailFailure, normalizeContactEmail, ownerEmailCorrection, publishedCampaignRecipients, unexpectedEmailDomain } from '../src/email-policy.js';
 import { campaignWhatsAppPaused, whatsappCampaignEligible, whatsappPhone } from '../src/whatsapp-policy.js';
 import { countEligibleWhatsAppPromotions, dailyWhatsAppRecipients, whatsappAppForDay, whatsappDailyLimit, whatsappStatus } from './commercial-whatsapp.js';
-import { campaignCountryAllowed, mexicoRegions } from './campaign-markets.js';
-import {researchQueryOrder} from './gemini-research.js';
-import {searchRequest} from './discovery-plan.js';
+import { campaignCountryAllowed } from './campaign-markets.js';
+import { officialDirectoryLinks, officialSourcesFor } from './official-discovery.js';
 import {campaignStrategyReady} from './sales-director.js';
 import { db } from './db.js';
 import { accountingDay } from '../src/ledger.js';
-import { fetchPublicText, relevantSearchLinks, contactLinks, reviewContactPage, publicUrl, PublicRateLimit, searchRetryInterval } from './public-web.js';
-import { normalize, researchQueriesFor } from './sales-director.js';
+import { fetchPublicText, contactLinks, reviewContactPage, publicUrl, PublicRateLimit } from './public-web.js';
+import { normalize } from './sales-director.js';
 import type { Application, Contact, ResearchCandidate, ResearchOutcome } from '../src/types.js';
 
 let running=false;
-let publicConsultation: { campaignId: string; startedAt: string; kind: 'search' | 'page'; provider?: 'Bing' | 'DuckDuckGo' } | undefined;
+let publicConsultation: { campaignId: string; startedAt: string; kind: 'search' | 'page' } | undefined;
 export const getPublicConsultation = () => publicConsultation;
 let consecutiveQueueReviews = 0;
 let maintenanceRunning = false;
@@ -461,41 +460,14 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
     const report=db.getSalesGoalProgress(), goal=report.goal, state=db.getResearchState(), day=accountingDay();
     if (!goal.enabled || report.paused) return;
     if (!report.remaining || !goal.discoverContacts) return;
-    const newPeriod = state.month !== goal.month || state.day !== day;
     if(state.month!==goal.month)Object.assign(state,{month:goal.month,day,requests:0,pagesReviewed:0,prospectsCreated:0,visited:[],status:'pending',detail:undefined});
     if(state.day!==day)Object.assign(state,{day,requests:0,pagesReviewed:0,prospectsCreated:0,status:'pending',detail:undefined});
-    if(newPeriod){
-      if(state.blocked || state.fallbackBlocked)delete state.lastError;
-      delete state.blocked;delete state.fallbackBlocked;delete state.blockedAt;delete state.fallbackBlockedAt;
-      delete state.searchRetryAt;delete state.primaryRetryAt;delete state.fallbackRetryAt;
-    }
-    if(state.blocked){
-      if(!state.blockedAt)state.blockedAt=Date.now();
-      else if(Date.now()-state.blockedAt>=6*3600_000){
-        delete state.blocked;delete state.fallbackBlocked;delete state.blockedAt;delete state.fallbackBlockedAt;delete state.lastError;
-      }
-    }
-    if(state.fallbackBlocked){
-      if(!state.fallbackBlockedAt)state.fallbackBlockedAt=Date.now();
-      else if(Date.now()-state.fallbackBlockedAt>=6*3600_000){
-        delete state.fallbackBlocked;delete state.fallbackBlockedAt;
-        if(!state.blocked)delete state.lastError;
-      }
-    }
-    // A spent quota is a scheduling condition, never a network failure.
-    if(state.lastError==='Cupo diario de investigación alcanzado.')delete state.lastError;
-    if (state.blocked && state.lastError === 'Acceso bloqueado por el sitio (429). No se intentará evadirlo.') {
-      const limit = new PublicRateLimit(undefined, Date.now(), searchRetryInterval);
+    if (state.blocked || state.fallbackBlocked) {
       delete state.blocked;
-      delete state.blockedAt;
-      state.lastError = limit.message;
-      state.searchRetryAt = limit.retryAt;
-      db.save();
+      delete state.fallbackBlocked;
+      delete state.lastError;
     }
-    if(state.blocked&&state.lastError==='El buscador no devolvió un listado público compatible. Requiere revisión.'){
-      delete state.blocked;delete state.blockedAt;delete state.lastError;
-    }
-    
+
     const campaigns = db.getCampaigns().filter(c => {
       const app = db.getApplicationById(c.appId);
       return db.campaignInActiveRun(c.id) && c.goalMonth === goal.month && app?.status === 'lista' && app.campaignsAllowed &&
@@ -513,9 +485,6 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
     for(const c of campaigns){
       if(c.lastResearchAt && c.lastResearchAt>(lastAppResearch.get(c.appId)||''))lastAppResearch.set(c.appId,c.lastResearchAt);
     }
-    const primaryAvailable = !state.blocked && (state.searchRetryAt || 0) <= Date.now() &&
-      (state.primaryRetryAt || 0) <= Date.now();
-    const fallbackAvailable = !state.fallbackBlocked && (state.fallbackRetryAt || 0) <= Date.now();
     const now = Date.now();
     const waSlug = !campaignWhatsAppPaused && whatsappStatus().ready ? whatsappAppForDay(new Date(now)) : undefined;
     const waUsedToday = dailyWhatsAppRecipients(new Date(now)).recipients.size;
@@ -523,14 +492,19 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
       waUsedToday < whatsappDailyLimit &&
       countEligibleWhatsAppPromotions(new Date(now)) < whatsappDailyLimit - waUsedToday ? waSlug : undefined;
     const readyForReview = new Set<string>();
+    const directoryCampaigns = new Set<string>();
     const eligible=campaigns.filter(c=>{
       if(c.researchDay!==day){c.researchDay=day;c.researchCount=0;c.researchQueriesToday=0;}
+      const app = db.getApplicationById(c.appId);
+      const market = JSON.stringify([c.appId, normalize(c.country)]);
+      const sources = app && officialSourcesFor(app.slug, c.country);
+      const canDiscover = Boolean(sources?.length && campaignStrategyReady(c, app) && !directoryCampaigns.has(market));
+      if (canDiscover) directoryCampaigns.add(market);
       if(c.researchQueue?.some(item=>(item.retryAt||0)<=now)) {
         readyForReview.add(c.id);
         return true;
       }
-      return (c.researchNextAttemptAt||0)<=now && (primaryAvailable || fallbackAvailable) &&
-        campaignStrategyReady(c,db.getApplicationById(c.appId));
+      return canDiscover && (c.researchSourceRetryAt || 0) <= now;
     }).sort((a,b)=>{
       const aWa = prioritizeWaApp && db.getApplicationById(a.appId)?.slug === prioritizeWaApp ? 1 : 0;
       const bWa = prioritizeWaApp && db.getApplicationById(b.appId)?.slug === prioritizeWaApp ? 1 : 0;
@@ -547,13 +521,8 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
       : searchCampaign || queuedCampaign;
     if (campaign) consecutiveQueueReviews = readyForReview.has(campaign.id) ? consecutiveQueueReviews + 1 : 0;
     if(!campaign){
-      const searchBlocked = Boolean(state.blocked && state.fallbackBlocked);
-      const detail = searchBlocked
-        ? 'Las fuentes de búsqueda están bloqueadas. No quedan páginas oficiales listas para revisar en este ciclo.'
-        : (state.searchRetryAt || 0) > Date.now()
-          ? 'El buscador pidió una pausa temporal. Las páginas oficiales de la cola siguen disponibles.'
-          : 'Sin consultas disponibles en este ciclo. Las páginas pendientes se conservan.';
-      const status = searchBlocked ? 'error' : 'waiting';
+      const detail = 'No hay páginas listas ni directorios programados para revisar en este ciclo.';
+      const status = 'waiting';
       if (state.status !== status || state.detail !== detail) {
         state.status = status;
         state.detail = detail;
@@ -562,9 +531,6 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
       return;
     }
     const app=db.getApplicationById(campaign.appId)!, country=campaign.country;
-    // Only generated goal campaigns are migrated. Custom campaign queries stay intact.
-    if(campaign.researchQueryVersion!==2){campaign.researchQueries=researchQueriesFor(app,country);campaign.researchQueryVersion=2;campaign.researchQueryIndex=0;}
-    const queries=campaign.researchQueries||[];
     campaign.researchQueue ||= [];
     campaign.researchSeenUrls ||= [];
     const queue=campaign.researchQueue, seen=campaign.researchSeenUrls;
@@ -576,10 +542,10 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
       try{seenCanonical.add(candidateKey({url:value.includes('://')?value:'https://'+value}));}catch{/* Ignore invalid historical entries. */}
     }
     campaign.researchSeenUrls=[...seenCanonical];
-    const fetchPage=async(url:string, kind: 'search' | 'page', provider?: 'Bing' | 'DuckDuckGo')=>{
+    const fetchPage=async(url:string, kind: 'search' | 'page')=>{
       if(remaining()<=0)throw new ResearchQuota('Cupo de páginas alcanzado.');
       state.requests++;campaign.researchCount=(campaign.researchCount||0)+1;campaign.lastResearchAt=new Date().toISOString();state.status='running';db.save();
-      publicConsultation = {campaignId:campaign.id, startedAt:campaign.lastResearchAt, kind, provider};
+      publicConsultation = {campaignId:campaign.id, startedAt:campaign.lastResearchAt, kind};
       try { return await fetcher(url); }
       finally { publicConsultation = undefined; }
     };
@@ -590,70 +556,39 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
       if((withNewEvidence||!seenCanonical.has(key))&&!queue.some(item=>candidateKey(item)===key)){if(priority)queue.unshift(candidate);else queue.push(candidate);}
     };
     let index=queue.findIndex(item=>(item.retryAt||0)<=Date.now());
-    if(index<0){
-      if ((campaign.researchNextAttemptAt || 0) > Date.now() || (!primaryAvailable && !fallbackAvailable)) {
+    if (index < 0) {
+      const sources = officialSourcesFor(app.slug, country);
+      const cursor = (campaign.researchSourceIndex || 0) % sources.length;
+      const source = sources[cursor];
+      const next = (cursor + 1) % sources.length;
+      const nextRun = next === 0 ? 24 * 60 * 60_000 : 10_000;
+      campaign.researchSourceIndex = next;
+      campaign.researchSourceRetryAt = now + nextRun;
+      if (source.linkLabel) {
+        try {
+          const page = await fetchPage(source.url, 'search');
+          if (db.getSchedulerState().automationsPaused) return;
+          if (host(page.url) === host(source.url)) {
+            for (const url of officialDirectoryLinks(page.text, page.url, source.linkLabel)) enqueue({ url });
+          }
+          reason(outcome, 'Directorio institucional revisado');
+          state.detail = `Directorio institucional revisado. ${queue.length} páginas en cola.`;
+          db.addLog('info', 'contactos', state.detail, {campaignId: campaign.id, url: source.url}, false);
+        } catch (error) {
+          if (error instanceof PublicRateLimit) {
+            campaign.researchSourceIndex = cursor;
+            campaign.researchSourceRetryAt = error.retryAt;
+          }
+          state.detail = 'No se pudo consultar el directorio institucional. Se conserva la cola.';
+          db.addLog('warning', 'contactos', state.detail, {campaignId: campaign.id, url: source.url}, false);
+        }
+        state.status = remaining() <= 0 ? 'quota' : 'waiting';
+        campaign.researchLastOutcome = outcome;
         db.save();
-        return;
+        return { created: 0, reused: 0, checked: 0 };
       }
-      if(!queries.length){state.status='error';state.lastError='No hay consultas comerciales definidas para esta aplicación.';db.save();return;}
-      const fallbackQuery = fallbackAvailable ? campaign.researchSearchFallbackQuery : undefined;
-      const useAlternate = fallbackAvailable && (Boolean(fallbackQuery) || !primaryAvailable);
-      const searchIndex=campaign.researchQueryIndex||0;
-      // Send only canonical catalog searches to Gemini. Custom or local AI queries may contain private data.
-      const canonical = researchQueriesFor(app, country);
-      const ranked = useAlternate || !queries.every(query => canonical.includes(query)) ? queries
-        : await researchQueryOrder(campaign, app, queries);
-      if (db.getSchedulerState().automationsPaused) return;
-      const base=ranked[searchIndex%ranked.length];
-      // Rotate geography and search intent after exhausting the initial fixed query set.
-      const regions=normalize(country)==='argentina'?['Córdoba','Rosario','Mendoza','Tucumán','Mar del Plata','La Plata','Salta','Neuquén','Bahía Blanca','Santa Fe']:normalize(country)==='brasil'?['São Paulo','Rio de Janeiro','Campinas','Curitiba','Belo Horizonte','Porto Alegre','Recife','Santos']:normalize(country)==='mexico'?mexicoRegions:[];
-      const round=Math.floor(searchIndex/queries.length);
-      const regionIndex = normalize(country)==='mexico' ? searchIndex - queries.length : round - 1;
-      const hasRegion = regions.some(r => normalize(base).includes(normalize(r)));
-      const region=round>0&&regions.length&&!hasRegion?regions[regionIndex%regions.length]:'';
-      const intent=round>regions.length+1?['contacto institucional','email comercial','sitio oficial','asociación regional'][Math.floor(round/Math.max(1,regions.length))%4]:'';
-      const query=fallbackQuery||[base,region,intent].filter(Boolean).join(' ');outcome.query=query;
-      // Advance once per search, including failures; never repeat a single daily query forever.
-      if(!fallbackQuery){campaign.researchQueryIndex=(campaign.researchQueryIndex||0)+1;campaign.researchQueriesToday=(campaign.researchQueriesToday||0)+1;}
-      try{
-        const rss=await fetchPage(searchRequest(query,country,useAlternate), 'search', useAlternate ? 'DuckDuckGo' : 'Bing');
-        if(/anomaly-modal|challenge-form|<title>[^<]*captcha/i.test(rss.text))throw new Error('El buscador requiere verificación humana. No se eludirá.');
-        if(!useAlternate&&!/<rss|<feed/i.test(rss.text))throw new Error('El buscador no devolvió un listado público compatible.');
-        const links=relevantSearchLinks(rss.text,app,country,useAlternate);const previous=queue.length;links.forEach(url=>enqueue({url}));const added=queue.length-previous;
-        // A search that returns only previously seen URLs is also exhausted.
-        if(!added && !useAlternate && !state.fallbackBlocked)campaign.researchSearchFallbackQuery=query;
-        else delete campaign.researchSearchFallbackQuery;
-        db.addLog('info','contactos',`Consulta pública para ${app.name}: ${links.length} resultados, ${added} enlaces nuevos para revisar; ${links.length-added} repetidos.`,{campaignId:campaign.id,query,provider:useAlternate?'DuckDuckGo HTML':'Bing RSS'}, false);
-        state.lastSuccess=new Date().toISOString();delete state.lastError;if (!useAlternate) delete state.searchRetryAt;
-        reason(outcome,added?'Enlaces nuevos pendientes de verificación':links.length?'Resultados repetidos, sin enlaces nuevos':'Consulta sin páginas nuevas de organizaciones');
-      }catch(error:any){
-        state.lastError=String(error.message);
-        if (error instanceof PublicRateLimit) {
-          if (useAlternate) state.fallbackRetryAt = error.retryAt;
-          else state.searchRetryAt = error.retryAt;
-          state.status = 'waiting';
-          state.detail = error.message;
-          if (!useAlternate) campaign.researchQueryIndex = searchIndex;
-          db.addLog('warning', 'contactos', error.message, {campaignId:campaign.id, retryAt:error.retryAt});
-          return;
-        }
-        if(/bloqueado|verificación humana/i.test(state.lastError) || (useAlternate && /Sitio no disponible \(202\)/i.test(state.lastError))){
-          if (useAlternate) { state.fallbackBlocked = true; state.fallbackBlockedAt = Date.now(); }
-          else { state.blocked = true; state.blockedAt = Date.now(); }
-        }
-        state.status=state.blocked&&state.fallbackBlocked?'error':remaining()<=0?'quota':'waiting';
-        state.detail=state.blocked&&state.fallbackBlocked?state.lastError:remaining()<=0?'Cupo diario alcanzado. La cola se conserva para mañana.':'Una fuente no respondió. Se conservan las páginas pendientes.';
-        if(!state.blocked && !state.fallbackBlocked && !useAlternate)campaign.researchSearchFallbackQuery=query;
-        if(useAlternate)delete campaign.researchSearchFallbackQuery;
-        // Back off the failed provider across campaigns. Existing candidate pages can still be reviewed.
-        const retryField=useAlternate?'fallbackRetryAt':'primaryRetryAt';
-        if (!(useAlternate ? state.fallbackBlocked : state.blocked)) {
-          state[retryField] = Date.now() + searchRetryInterval;
-        }
-        db.addLog('warning','contactos','La consulta pública no pudo completarse.',{campaignId:campaign.id,query,reason:state.lastError});
-        return;
-      }
-      index=queue.findIndex(item=>(item.retryAt||0)<=Date.now());
+      enqueue({ url: source.url });
+      index = queue.findIndex(item => (item.retryAt || 0) <= Date.now());
     }
     // Queued contact pages survive restarts. Each tick processes at most one candidate page.
     if(index>=0&&remaining()>0){
@@ -758,13 +693,8 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
         }
       }
     }
-    if(index<0){state.status='waiting';state.detail=campaign.researchSearchFallbackQuery?'Los resultados RSS no verificaron actividad y país; se programó una consulta HTML pública alternativa.':'No hubo resultados pertinentes; se continuará con otra consulta dentro del cupo.';}
-    if(!outcome.created&&!outcome.reused&&outcome.checked===0)reason(outcome,'Sin contactos nuevos: buscar otro segmento');
+    if(index<0){state.status='waiting';state.detail='Las fuentes configuradas no aportaron páginas nuevas en este ciclo.';}
     if(remaining()<=0){state.status='quota';state.detail='Cupo diario alcanzado. La cola se conserva para mañana.';}
-    if (state.blocked && state.fallbackBlocked && outcome.checked) {
-      state.status = 'error';
-      state.detail = `Fuentes de búsqueda bloqueadas. Páginas oficiales revisadas de la cola: ${state.pagesReviewed || 0} hoy.`;
-    }
     campaign.researchLastOutcome=outcome;
     db.addLog('info','contactos',`Investigación ${app.name}: ${outcome.created} contactos nuevos, ${outcome.checked} páginas revisadas.`,{campaignId:campaign.id,...outcome,pendingPages:queue.length,requestsToday:state.requests});
     return { created: outcome.created, reused: outcome.reused, checked: outcome.checked };
