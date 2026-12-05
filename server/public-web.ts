@@ -54,7 +54,7 @@ export async function fetchPublicText(value: string): Promise<{ url: string; tex
   const controller = new AbortController();
   let isOverpass = false;
   try { isOverpass = new URL(value).hostname === 'overpass-api.de'; } catch {}
-  const timer = setTimeout(() => controller.abort(new Error('Tiempo de consulta agotado.')), isOverpass ? 25_000 : 10_000);
+  const timer = setTimeout(() => controller.abort(new Error('Tiempo de consulta agotado.')), isOverpass ? 14_000 : 10_000);
   try { return await fetchPublicPage(value, controller.signal, 0); }
   finally { clearTimeout(timer); }
 }
@@ -76,16 +76,25 @@ async function fetchPublicPage(value: string, signal: AbortSignal, redirects: nu
   const address = addresses[0].address;
   return new Promise((resolve, reject) => {
     const mapRequest = url.hostname === 'overpass-api.de' && url.pathname === '/api/interpreter';
-    const request = https.get(url, { headers: { 'User-Agent': 'CentralComercial/1.0 (public business contact research)', Accept: mapRequest ? 'application/json' : 'text/html,application/xhtml+xml,application/rss+xml,application/xml;q=0.9,*/*;q=0.8', 'Accept-Language': 'es-419,es;q=0.9,en;q=0.8' }, family: 4, lookup: (_host, _options, callback) => callback(null, address, 4), signal, timeout: mapRequest ? 22_000 : 8000 }, response => {
+    const isDuck = url.hostname === 'html.duckduckgo.com';
+    const isBing = url.hostname === 'www.bing.com';
+    const userAgent = isDuck
+      ? 'Mozilla/5.0 (compatible; Lynx/2.8.9)'
+      : isBing
+        ? 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0'
+        : 'CentralComercial/1.0 (public business contact research)';
+    const accept = mapRequest
+      ? 'application/json'
+      : 'text/html,application/xhtml+xml,application/rss+xml,application/xml;q=0.9,*/*;q=0.8';
+    const request = https.get(url, { headers: { 'User-Agent': userAgent, Accept: accept, 'Accept-Language': 'es-419,es;q=0.9,en;q=0.8' }, family: 4, lookup: (_host, _options, callback) => callback(null, address, 4), signal, timeout: mapRequest ? 12_000 : 8000 }, response => {
       const status = response.statusCode || 0;
       if ([301, 302, 303, 307, 308].includes(status)) {
         response.resume();
         if (redirects >= 3 || !response.headers.location) { reject(new Error('Demasiadas redirecciones.')); return; }
         fetchPublicPage(new URL(response.headers.location, url).href, signal, redirects + 1).then(resolve, reject); return;
       }
-      if (status === 429) {
-        const isSearch = (url.hostname === 'www.bing.com' && url.pathname === '/search') ||
-          (url.hostname === 'html.duckduckgo.com' && url.pathname === '/html/');
+      const isSearch = (isBing && url.pathname === '/search') || (isDuck && url.pathname === '/html/');
+      if (status === 429 || (isSearch && status === 202)) {
         const limit = new PublicRateLimit(response.headers['retry-after'], Date.now(),
           isSearch ? searchRetryInterval : undefined);
         for (const [host, previous] of publicRateLimits) {
@@ -289,23 +298,52 @@ export function extractContact(html:string,url:string,app:Application,country:st
 
 // Search summaries select candidate pages; they never prove a contact's country,
 // activity or permission. Those facts are checked again on the official page.
-export function relevantSearchLinks(document:string,app:Application,country:string,html=false){
- const plain=(s:string)=>decode(s).replace(/<[^>]+>/g,' ').replace(/\s+/g,' ');
- const entries:{url:string;text:string}[]=[];
- if(!html){for(const m of document.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)){
-  const item=m[1],link=item.match(/<link(?:\s[^>]*)?>([\s\S]*?)<\/link>/i)?.[1];
-  if(link)entries.push({url:decode(link).trim(),text:plain((item.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]||'')+' '+(item.match(/<description[^>]*>([\s\S]*?)<\/description>/i)?.[1]||''))});
- }}else{
-  const matches=[...document.matchAll(/<a\b([^>]*class=["'][^"']*result__a[^"']*["'][^>]*)>([\s\S]*?)<\/a>/gi)];
-  for(let i=0;i<matches.length;i++){
-   const m=matches[i],href=m[1].match(/href=["']([^"']+)["']/i)?.[1];if(!href)continue;
-   try{const link=new URL(decode(href),'https://html.duckduckgo.com');const target=link.hostname.endsWith('duckduckgo.com')?link.searchParams.get('uddg'):link.href;if(!target)continue;
-    const tail=document.slice((m.index||0)+m[0].length,matches[i+1]?.index||Math.min(document.length,(m.index||0)+5000));
-    const snippet=tail.match(/<(?:a|div)[^>]*class=["'][^"']*result__snippet[^"']*["'][^>]*>([\s\S]*?)<\/(?:a|div)>/i)?.[1]||'';
-    entries.push({url:target,text:plain(m[2]+' '+snippet)});
-   }catch{}
+export function searchResultEntries(document: string, html = false): Array<{ url: string; text: string }> {
+ const plain = (s: string) => decode(s).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+ const entries: { url: string; text: string }[] = [];
+ if (!html) {
+  for (const m of document.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)) {
+   const item = m[1], link = item.match(/<link(?:\s[^>]*)?>([\s\S]*?)<\/link>/i)?.[1];
+   if (link) entries.push({ url: decode(link).trim(), text: plain((item.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || '') + ' ' + (item.match(/<description[^>]*>([\s\S]*?)<\/description>/i)?.[1] || '')) });
+  }
+  for (const m of document.matchAll(/<li\b[^>]*class=["'][^"']*b_algo[^"']*["'][^>]*>([\s\S]*?)<\/li>/gi)) {
+   const block = m[1];
+   const rawHref = block.match(/<h2[^>]*>[\s\S]*?<a\b[^>]*href=["']([^"']+)["']/i)?.[1];
+   if (!rawHref) continue;
+   let target = decode(rawHref).trim();
+   try {
+    const parsed = new URL(target, 'https://www.bing.com');
+    if (parsed.hostname.endsWith('bing.com') && parsed.pathname.startsWith('/ck/')) {
+     const uParam = parsed.searchParams.get('u');
+     if (uParam?.startsWith('a1')) {
+      const b64 = uParam.slice(2).replace(/-/g, '+').replace(/_/g, '/');
+      target = Buffer.from(b64, 'base64').toString('utf8');
+     }
+    }
+   } catch {}
+   const title = block.match(/<h2[^>]*>([\s\S]*?)<\/h2>/i)?.[1] || '';
+   const snippet = block.match(/<div\b[^>]*class=["'][^"']*b_caption[^"']*["'][^>]*>([\s\S]*?)<\/div>/i)?.[1] || block;
+   entries.push({ url: target, text: plain(title + ' ' + snippet) });
+  }
+ } else {
+  const matches = [...document.matchAll(/<a\b([^>]*class=["'][^"']*result__a[^"']*["'][^>]*)>([\s\S]*?)<\/a>/gi)];
+  for (let i = 0; i < matches.length; i++) {
+   const m = matches[i], href = m[1].match(/href=["']([^"']+)["']/i)?.[1]; if (!href) continue;
+   try {
+    const link = new URL(decode(href), 'https://html.duckduckgo.com');
+    const target = link.hostname.endsWith('duckduckgo.com') ? link.searchParams.get('uddg') : link.href;
+    if (!target) continue;
+    const tail = document.slice((m.index || 0) + m[0].length, matches[i + 1]?.index || Math.min(document.length, (m.index || 0) + 5000));
+    const snippet = tail.match(/<(?:a|div)[^>]*class=["'][^"']*result__snippet[^"']*["'][^>]*>([\s\S]*?)<\/(?:a|div)>/i)?.[1] || '';
+    entries.push({ url: target, text: plain(m[2] + ' ' + snippet) });
+   } catch {}
   }
  }
+ return entries;
+}
+
+export function relevantSearchLinks(document:string,app:Application,country:string,html=false){
+ const entries = searchResultEntries(document, html);
  const rule=marketFor(country);
  const otherMarkets = directorMarkets.filter(m => normalize(m) !== normalize(country));
  return [...new Set(entries.flatMap(item=>{try{const u=publicUrl(item.url),text=item.text+' '+u.hostname+u.pathname;

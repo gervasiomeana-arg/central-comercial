@@ -28,7 +28,7 @@ export function mapDiscoveryUrl(slug: string, country: string, cursor: MapSearch
     `${element}${filter}["${website}"](area.market)(if:id()>${after});`,
   )).join('');
   return mapDirectory + '?data=' + encodeURIComponent(
-    `[out:json][timeout:20];area["ISO3166-1"="${iso}"]["admin_level"="2"]->.market;(${query});out tags asc ${pageSize};`,
+    `[out:json][timeout:10];area["ISO3166-1"="${iso}"]["admin_level"="2"]->.market;(${query});out tags asc ${pageSize};`,
   );
 }
 

@@ -38,6 +38,6 @@ export function searchRequest(query:string,country:string,html=false){
  const market=markets[normalize(country)]||[entry && ['US','CA','ES'].includes(entry.iso)?language+'-'+entry.iso:languageMarkets[language]||'en-US','wt-wt'];
  const url=new URL(html?'https://html.duckduckgo.com/html/':'https://www.bing.com/search');
  url.searchParams.set('q',query);
- if(html)url.searchParams.set('kl',market[1]);else{url.searchParams.set('format','rss');url.searchParams.set('mkt',market[0]);url.searchParams.set('setlang',market[0]);}
+ if(html)url.searchParams.set('kl',market[1]);else{const cc=market[0].split('-')[1];if(cc)url.searchParams.set('cc',cc);url.searchParams.set('mkt',market[0]);url.searchParams.set('setlang',market[0]);}
  return url.href;
 }

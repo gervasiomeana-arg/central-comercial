@@ -4,7 +4,7 @@ import path from 'node:path';
 import { DATA_DIR } from './data-directory.js';
 import { cloudMonitorMode, diagnosticMode } from './execution-role.js';
 import { mapDirectory, readMapDiscovery, type MapSearchCursor } from './map-discovery.js';
-import { fetchPublicText, isNonPageUrl, PublicRateLimit, publicUrl } from './public-web.js';
+import { fetchPublicText, isNonPageUrl, PublicRateLimit, publicUrl, searchResultEntries } from './public-web.js';
 import { isGovernmentAudience } from './campaign-audience.js';
 import { normalize } from './campaign-markets.js';
 import { normalizeContactEmail, usableContactEmail } from '../src/email-policy.js';
@@ -180,7 +180,8 @@ export function jobSearchRequest(query: string, mkt: [string, string], duck = fa
   if (duck) {
     url.searchParams.set('kl', mkt[1]);
   } else {
-    url.searchParams.set('format', 'rss');
+    const cc = mkt[0].split('-')[1];
+    if (cc) url.searchParams.set('cc', cc);
     url.searchParams.set('mkt', mkt[0]);
     url.searchParams.set('setlang', mkt[0]);
   }
@@ -188,26 +189,10 @@ export function jobSearchRequest(query: string, mkt: [string, string], duck = fa
 }
 
 export function jobSearchLinks(document: string, duck = false): string[] {
-  const entries: string[] = [];
-  if (!duck) {
-    for (const m of document.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)) {
-      const link = m[1].match(/<link(?:\s[^>]*)?>([\s\S]*?)<\/link>/i)?.[1];
-      if (link) entries.push(decode(link).trim());
-    }
-  } else {
-    for (const m of document.matchAll(/<a\b([^>]*class=["'][^"']*result__a[^"']*["'][^>]*)>/gi)) {
-      const href = m[1].match(/href=["']([^"']+)["']/i)?.[1];
-      if (!href) continue;
-      try {
-        const parsed = new URL(decode(href), 'https://html.duckduckgo.com');
-        const target = parsed.hostname.endsWith('duckduckgo.com') ? parsed.searchParams.get('uddg') : parsed.href;
-        if (target) entries.push(target);
-      } catch {}
-    }
-  }
+  const entries = searchResultEntries(document, duck);
   return [...new Set(entries.flatMap(entry => {
     try {
-      const u = publicUrl(entry);
+      const u = publicUrl(entry.url);
       if (isNonPageUrl(u) || excludedDomains.test(u.hostname) || isGovernmentAudience({ urls: [u.href] })) return [];
       return [u.href];
     } catch { return []; }
@@ -223,7 +208,7 @@ export function tucumanHealthMapUrl(cursor: MapSearchCursor) {
     `${element}${filter}["${attr}"](area.tuc)(if:id()>${after});`,
   )).join('');
   return mapDirectory + '?data=' + encodeURIComponent(
-    `[out:json][timeout:20];area["ISO3166-2"="AR-T"]->.tuc;(${query});out tags asc 40;`,
+    `[out:json][timeout:10];area["ISO3166-2"="AR-T"]->.tuc;(${query});out tags asc 40;`,
   );
 }
 

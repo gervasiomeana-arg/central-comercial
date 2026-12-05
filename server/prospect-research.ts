@@ -23,6 +23,7 @@ let publicConsultation: { campaignId: string; startedAt: string; kind: 'search' 
 export const getPublicConsultation = () => publicConsultation;
 let consecutiveQueueReviews = 0;
 let nextMapRequestAt = 0;
+let nextWebSearchAt = 0;
 let maintenanceRunning = false;
 let nextMaintenanceAt = 0;
 const emailReviewsInProgress = new Set<string>();
@@ -518,7 +519,8 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
         if (mapDiscoveryAvailable(app.slug, c.country) && mapCooldownValid &&
             (c.researchSourceRetryByUrl?.[mapDirectory] || 0) <= now) availableMapCampaigns.add(c.id);
         const queries = c.researchQueries?.length ? c.researchQueries : researchQueriesFor(app, c.country);
-        if (queries.length && ((c.researchSourceRetryByUrl?.[bingSearchKey] || 0) <= now ||
+        const searchReady = now >= nextWebSearchAt || nextWebSearchAt - now > 3_600_000;
+        if (queries.length && searchReady && ((c.researchSourceRetryByUrl?.[bingSearchKey] || 0) <= now ||
             (c.researchSourceRetryByUrl?.[duckSearchKey] || 0) <= now)) {
           availableSearchCampaigns.add(c.id);
         }
@@ -558,14 +560,16 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
       : searchCampaign || queuedCampaign;
     if (campaign) consecutiveQueueReviews = readyForReview.has(campaign.id) ? consecutiveQueueReviews + 1 : 0;
     if(!campaign){
-      const detail = 'No hay páginas listas ni fuentes pendientes en este ciclo.';
+      const detail = campaigns.length > 0 && (now < nextWebSearchAt || now < nextMapRequestAt)
+        ? 'En espera breve de fuentes públicas; retomando búsqueda en el próximo ciclo.'
+        : 'No hay páginas listas ni fuentes pendientes en este ciclo.';
       const status = 'waiting';
       if (state.status !== status || state.detail !== detail) {
         state.status = status;
         state.detail = detail;
         db.save();
       }
-      return;
+      return { created: 0, reused: 0, checked: 0 };
     }
     const app=db.getApplicationById(campaign.appId)!, country=campaign.country;
     campaign.researchQueue ||= [];
@@ -614,6 +618,7 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
           for (const engine of engines) {
             if (remaining() <= 0 || db.getSchedulerState().automationsPaused) break;
             try {
+              nextWebSearchAt = Date.now() + 2_500;
               const page = await fetchPage(searchRequest(query, country, engine.html), 'search');
               retryByUrl[engine.key] = Date.now() + 15_000;
               outcome.checked++;
@@ -658,9 +663,10 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
           state.detail = `Directorio cartográfico revisado. ${queue.length} páginas oficiales candidatas.`;
           reason(outcome, 'Directorio cartográfico revisado');
         } catch (error) {
-          retryByUrl[mapDirectory] = error instanceof PublicRateLimit ? error.retryAt : Date.now() + 5 * 60_000;
-          if (error instanceof PublicRateLimit) nextMapRequestAt = Math.max(nextMapRequestAt, error.retryAt);
-          state.detail = 'El directorio cartográfico no respondió. Se conserva la cola de sitios oficiales.';
+          const backoff = error instanceof PublicRateLimit ? error.retryAt : Date.now() + 5 * 60_000;
+          retryByUrl[mapDirectory] = backoff;
+          nextMapRequestAt = Math.max(nextMapRequestAt, backoff);
+          state.detail = 'El directorio cartográfico no respondió. Se continúa con búsqueda web.';
           reason(outcome, 'Directorio cartográfico no disponible');
         }
         state.status = remaining() <= 0 ? 'quota' : 'waiting';
