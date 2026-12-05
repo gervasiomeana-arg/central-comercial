@@ -124,12 +124,7 @@ class CommercialScheduler {
         if (!step) break;
         createdOrReused += step.created + step.reused;
         if (step.checked === 0 && step.created === 0 && step.reused === 0) {
-          const research = db.getResearchState();
-          const now = Date.now();
-          const healthyPrimary = !research.blocked && (research.primaryRetryAt || 0) <= now && (research.searchRetryAt || 0) <= now;
-          const healthyFallback = !research.fallbackBlocked && (research.fallbackRetryAt || 0) <= now;
-          emptySearches++;
-          if (emptySearches >= 8 || (!healthyPrimary && !healthyFallback)) break;
+          if (++emptySearches >= 8) break;
         } else {
           emptySearches = 0;
         }

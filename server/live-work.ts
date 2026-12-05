@@ -25,10 +25,7 @@ const verificationResults = {
 const newest = (a: WorkEvent, b: WorkEvent) => Date.parse(b.at) - Date.parse(a.at);
 type WorkTask = Omit<WorkActivity['tasks'][number], 'last'>;
 
-function searchSourceStatus(blocked: boolean | undefined, retryAt: number, now: number) {
-  if (blocked) return 'bloqueado';
-  return retryAt > now ? 'próximo intento a las ' + diagnosticTime.format(retryAt) : 'disponible';
-}
+
 
 export function liveWork(now: Date): WorkActivity {
   const events: WorkEvent[] = [];
@@ -168,37 +165,21 @@ export function liveWork(now: Date): WorkActivity {
 
   const probeCampaign = probe && campaigns.get(probe.campaignId);
   const probeApp = probeCampaign && apps.get(probeCampaign.appId);
-  const primaryRetry = Math.max(research.searchRetryAt || 0, research.primaryRetryAt || 0);
-  const fallbackRetry = research.fallbackRetryAt || 0;
-  const retry = Math.min(research.blocked ? Infinity : primaryRetry, research.fallbackBlocked ? Infinity : fallbackRetry);
   if (probe && probeCampaign && probeApp) {
     set('research', 'working', (probe.kind === 'search' ? 'Buscando en fuentes públicas' : 'Revisando una página oficial') +
       ` · ${probeApp.name}, ${probeCampaign.country}`, probe.startedAt);
   } else if (!goal.discoverContacts) set('research', 'paused', 'Búsqueda desactivada.');
-  else if (readyPages > 0 && ((research.blocked && research.fallbackBlocked) || (Number.isFinite(retry) && retry > sourceNow))) {
-    set('research', 'waiting', `Hay ${readyPages} páginas oficiales en cola listas para revisar mientras el buscador espera.`);
-  } else if (research.blocked && research.fallbackBlocked) set('research', 'blocked', 'Ambos buscadores requieren atención. La revisión de sitios oficiales en cola sigue disponible.');
+  else if (readyPages > 0) set('research', 'waiting', `Hay ${readyPages} páginas oficiales listas para revisar.`);
   else if (research.status === 'quota') set('research', 'waiting', 'La búsqueda continuará mañana. Se conservan las páginas pendientes.');
-  else if (research.blocked && fallbackRetry <= sourceNow)
-    set('research', 'waiting', 'El buscador principal está bloqueado. Sigue disponible el buscador alternativo.');
-  else if (Number.isFinite(retry) && retry > now.getTime()) set('research', 'waiting', 'Próximo intento en el buscador a las ' + localTime.format(retry) + '.');
-  else {
-    const lastResearch = recent.find(item => item.lane === 'research');
-    const idle = lastResearch && now.getTime() - Date.parse(lastResearch.at) >= 180000;
-    set('research', idle ? 'stalled' : 'waiting', idle ? 'La búsqueda no registra avances en los últimos tres minutos.' :
-      lastResearch ? 'La última acción figura abajo.' : 'Todavía no se registraron búsquedas en esta PC.');
-  }
+  else set('research', 'waiting', research.detail || 'Esperando la próxima revisión de fuentes institucionales.');
+
 
   const queueSummary = totalPages === 0 ? '0 páginas en cola' :
     readyPages === totalPages ? `${totalPages} páginas listas` :
     readyPages > 0 ? `${readyPages} listas de ${totalPages} páginas en cola` :
     `${totalPages} páginas en espera` + (Number.isFinite(nextPageRetry) ? ` (próxima ${diagnosticTime.format(nextPageRetry)})` : '');
-  const researchDiagnostic = [
-    probe?.provider ? 'Buscando en ' + probe.provider : undefined,
-    'Bing ' + searchSourceStatus(research.blocked, primaryRetry, sourceNow),
-    'DuckDuckGo ' + searchSourceStatus(research.fallbackBlocked, fallbackRetry, sourceNow),
-    queueSummary,
-  ].filter(Boolean).join(' · ');
+  const researchDiagnostic = 'Fuentes institucionales · ' + queueSummary;
+
 
   let eligibleEmail: boolean | undefined;
   try { eligibleEmail = hasEligibleCommercialEmail(now); }

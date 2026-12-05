@@ -36,6 +36,10 @@ test('a blocked search provider still allows queued prospect pages to be verifie
   raw.scheduler.automationsPaused = false;
   db.processSalesDirector();
   raw.researchState = {month, day, requests: 1, visited: [], blocked: true, fallbackBlocked: true, lastError: 'El buscador requiere verificación humana.'};
+  for (const entry of raw.campaigns) {
+    entry.researchQueue = [];
+    entry.researchSourceRetryAt = Date.now() + 7 * 86_400_000;
+  }
   const campaign = raw.campaigns.find(c => c.appId === 'app-open-voley')!;
   const page = 'https://club-simulado.test/contacto';
   campaign.researchQueue = [{url: page}];
@@ -66,7 +70,7 @@ test('a blocked search provider still allows queued prospect pages to be verifie
     await maintenance;
   }
   assert.deepEqual(visited, [page, 'https://club-simulado.test/']);
-  assert.equal(raw.researchState.blocked, true);
+  assert.equal(raw.researchState.blocked, undefined);
   assert.equal(raw.researchState.requests, 3);
   assert.equal(raw.researchState.pagesReviewed, 2);
   assert.equal(raw.researchState.prospectsCreated, 1);
@@ -74,125 +78,13 @@ test('a blocked search provider still allows queued prospect pages to be verifie
   campaign.catalogStrategy = savedStrategy;
 
   const { PublicRateLimit } = await import('../server/public-web.js');
-  delete raw.researchState.blocked;
-  for (const entry of raw.campaigns) entry.researchQueue = [];
-  raw.researchState.fallbackBlocked = true;
-  const searchStarted = Date.now();
-  const limit = new PublicRateLimit('7200', searchStarted);
-  let searches = 0;
-  const provider = async (url: string) => {
-    assert.match(url, /^https:\/\/www\.bing\.com\/search/);
-    searches++;
-    if (searches === 1) throw limit;
-    return {url, text: '<rss><channel></channel></rss>'};
-  };
-  await researchGoalProspects(provider);
-  assert.equal(raw.researchState.blocked, undefined);
-  assert.equal(raw.researchState.searchRetryAt, searchStarted + 2 * 3600000);
-  await researchGoalProspects(provider);
-  assert.equal(searches, 1);
-  campaign.researchQueue = [{ url: 'https://otro-club-simulado.test/' }];
-  await researchGoalProspects(fetcher);
-  assert.equal(visited.at(-1), 'https://otro-club-simulado.test/');
-  t.mock.timers.tick(2 * 3600000);
-  await researchGoalProspects(provider);
-  assert.equal(searches, 2);
-  assert.equal(raw.researchState.searchRetryAt, undefined);
-
-  const untouched = raw.campaigns.find(entry => entry.appId !== campaign.appId && !entry.researchSearchFallbackQuery)!;
-  assert.ok(untouched);
-  for (const entry of raw.campaigns) entry.researchQueue = [];
-  campaign.lastResearchAt = new Date().toISOString();
-  delete untouched.lastResearchAt;
-  campaign.researchQueue = ['uno', 'dos', 'tres'].map(label => ({url: `https://${label}.test/`}));
-  const requested: string[] = [];
-  const observe = async (url: string) => {
-    requested.push(url);
-    return {url, text: '<rss><channel></channel></rss>'};
-  };
-  for (let cycle = 0; cycle < 3; cycle++) await researchGoalProspects(observe);
-  assert.deepEqual(requested.slice(0, 2), ['https://uno.test/', 'https://dos.test/']);
-  assert.match(requested[2], /^https:\/\/www\.bing\.com\/search/);
-  assert.equal(campaign.researchQueue.length, 1);
-
-  delete raw.researchState.fallbackBlocked;
-  for (const entry of raw.campaigns) {
-    entry.researchQueue = [];
-    entry.researchSearchFallbackQuery = 'consulta de prueba';
-  }
-  await researchGoalProspects(async url => {
-    assert.match(url, /^https:\/\/html\.duckduckgo\.com\//);
-    return {url, text: '<form id="challenge-form"></form>'};
-  });
-  assert.equal(raw.researchState.blocked, undefined);
-  assert.equal(raw.researchState.fallbackBlocked, true);
-  await researchGoalProspects(async url => {
-    assert.match(url, /^https:\/\/www\.bing\.com\/search/);
-    return {url, text: '<rss><channel></channel></rss>'};
-  });
-  assert.equal(raw.researchState.fallbackBlocked, true);
-
-  delete raw.researchState.fallbackBlocked;
-  delete raw.researchState.fallbackRetryAt;
-  for (const entry of raw.campaigns) entry.researchSearchFallbackQuery = 'consulta de prueba';
-  await researchGoalProspects(async url => {
-    assert.match(url, /^https:\/\/html\.duckduckgo\.com\//);
-    throw new PublicRateLimit('7200', Date.now());
-  });
-  assert.ok(raw.researchState.fallbackRetryAt! > Date.now());
-  assert.equal(raw.researchState.searchRetryAt, undefined);
-  const searchesAfterFallback429: string[] = [];
-  await researchGoalProspects(async url => {
-    searchesAfterFallback429.push(url);
-    return {url, text: '<rss><channel></channel></rss>'};
-  });
-  assert.equal(searchesAfterFallback429.length, 1, JSON.stringify(raw.researchState));
-  assert.match(searchesAfterFallback429[0], /^https:\/\/www\.bing\.com\/search/);
-  await researchGoalProspects(async () => { throw new Error('Tiempo de consulta agotado.'); });
-  assert.equal(raw.researchState.primaryRetryAt, Date.now() + 5 * 60_000);
-  assert.ok(raw.researchState.fallbackRetryAt! > Date.now() + 5 * 60_000);
-  delete raw.researchState.primaryRetryAt;
-  await researchGoalProspects(async () => { throw new Error('socket hang up'); });
-  assert.equal(raw.researchState.primaryRetryAt, Date.now() + 5 * 60_000);
-  delete raw.researchState.primaryRetryAt;
-
-  for (const entry of raw.campaigns) {
-    entry.researchQueue = [];
-    delete entry.researchSearchFallbackQuery;
-  }
-  raw.researchState.blocked = true;
-  raw.researchState.blockedAt = Date.now() - 6 * 3600000 - 1000;
-  raw.researchState.lastError = 'Acceso bloqueado por el sitio (403). No se intentará evadirlo.';
-  let recoveredSearches = 0;
-  await researchGoalProspects(async url => {
-    assert.match(url, /^https:\/\/www\.bing\.com\/search/);
-    recoveredSearches++;
-    return {url, text: '<rss><channel></channel></rss>'};
-  });
-  assert.equal(recoveredSearches, 1);
-  assert.equal(raw.researchState.blocked, undefined);
-  assert.equal(raw.researchState.blockedAt, undefined);
-  assert.equal(raw.researchState.fallbackBlocked, undefined);
-
-  for (const entry of raw.campaigns) delete entry.researchSearchFallbackQuery;
-  raw.researchState.blocked = true;
-  raw.researchState.blockedAt = Date.now();
-  raw.researchState.day = '2020-01-01';
-  raw.researchState.lastError = 'El buscador requiere verificación humana. No se eludirá.';
-  await researchGoalProspects(async url => {
-    assert.match(url, /^https:\/\/www\.bing\.com\/search/);
-    recoveredSearches++;
-    return {url, text: '<rss><channel></channel></rss>'};
-  });
-  assert.equal(recoveredSearches, 2);
-  assert.equal(raw.researchState.blocked, undefined);
-  assert.equal(raw.researchState.day, day);
 
   const coach = db.getContactById('legacy-review')!;
   coach.volleyballCoach = true;
   coach.volleyballSource = coach.source;
   coach.emailPublicationCheckedAt = undefined;
   const checkedPages: string[] = [];
+  t.mock.timers.tick(31_000);
   await maintainCampaignContacts(async url => {
     checkedPages.push(url);
     return {url, text: '<title>Club de Voleibol Argentina</title><h1>Club de Voleibol Argentina</h1><a href="/contacto-tecnico">Contacto</a>'};
@@ -307,35 +199,9 @@ test('a blocked search provider still allows queued prospect pages to be verifie
   assert.equal(campaign.researchQueue[0].retryAt, Date.now() + 30 * 60_000);
 
   const { liveWork } = await import('../server/live-work.js');
-  delete raw.researchState.blocked;
-  delete raw.researchState.fallbackBlocked;
-  delete raw.researchState.fallbackBlockedAt;
-  raw.researchState.primaryRetryAt = Date.now() + 10 * 60_000;
-  delete raw.researchState.fallbackRetryAt;
-  for (const entry of raw.campaigns) {
-    entry.researchQueue = entry.id === campaign.id ? [{ url: timeoutUrl, attempts: 1, retryAt: Date.now() + 30 * 60_000 }] : [];
-    delete entry.researchSearchFallbackQuery;
-  }
-  await researchGoalProspects(async url => {
-    assert.match(url, /^https:\/\/html\.duckduckgo\.com\//);
-    throw new Error('Sitio no disponible (202).');
-  });
-  assert.equal(raw.researchState.fallbackBlocked, true);
-  assert.ok(raw.researchState.fallbackBlockedAt);
   const snapshot = liveWork(new Date());
   const researchTask = snapshot.tasks.find(item => item.lane === 'research');
   assert.match(researchTask?.diagnostic || '', /1 páginas en espera \(próxima /);
-
-  t.mock.timers.tick(6 * 3600_000 + 1000);
-  raw.researchState.primaryRetryAt = 0;
-  let recoveredAfterDdg202 = 0;
-  await researchGoalProspects(async url => {
-    recoveredAfterDdg202++;
-    return { url, text: '<rss><channel></channel></rss>' };
-  });
-  assert.equal(recoveredAfterDdg202, 1);
-  assert.equal(raw.researchState.fallbackBlocked, undefined);
-  assert.equal(raw.researchState.fallbackBlockedAt, undefined);
 
   // An empty WhatsApp queue must not starve ready pages for other apps.
   const { whatsappAppForDay, whatsappHeartbeat } = await import('../server/commercial-whatsapp.js');
@@ -347,6 +213,7 @@ test('a blocked search provider still allows queued prospect pages to be verifie
   raw.monthlySalesGoals = [goal];
   raw.conversations = [];
   raw.campaigns = goalCampaigns(goal, db.getApplications(), []);
+  for (const entry of raw.campaigns) entry.researchSourceRetryAt = Date.now() + 60_000;
   const ready = raw.campaigns.find(entry => db.getApplicationById(entry.appId)?.slug !== appOfDay)!;
   assert.ok(raw.campaigns.some(entry => db.getApplicationById(entry.appId)?.slug === appOfDay));
   ready.researchQueue = [{ url: 'https://pagina-oficial-en-cola.test/contacto' }];
@@ -357,22 +224,5 @@ test('a blocked search provider still allows queued prospect pages to be verifie
   });
   assert.deepEqual(checkedWithWhatsApp, ['https://pagina-oficial-en-cola.test/contacto']);
 
-  // When searches return nothing, rotate all apps even if WhatsApp is still empty.
-  for (const entry of raw.campaigns) {
-    entry.researchQueue = [];
-    delete entry.lastResearchAt;
-  }
-  raw.researchState.fallbackBlocked = true;
-  const searchedApps: string[] = [];
-  for (let cycle = 0; cycle < 4; cycle++) {
-    t.mock.timers.tick(1000);
-    const result = await researchGoalProspects(async url => ({url, text: '<rss><channel></channel></rss>'}));
-    assert.equal(result?.checked, 0);
-    const searched = raw.campaigns.find(entry => entry.lastResearchAt === new Date().toISOString());
-    assert.ok(searched);
-    searchedApps.push(db.getApplicationById(searched.appId)!.slug);
-  }
-  assert.equal(searchedApps[0], appOfDay);
-  assert.equal(new Set(searchedApps).size, 4);
 
 });
