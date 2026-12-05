@@ -198,6 +198,7 @@ export interface Campaign {
   researchQueriesToday?: number;
   researchSourceIndex?: number;
   researchSourceRetryAt?: number;
+  researchSourceRetryByUrl?: Record<string, number>;
   researchQueue?: ResearchCandidate[];
   researchSeenUrls?: string[];
   researchLastOutcome?: ResearchOutcome;

@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { defaultGoal, goalCampaigns } from '../server/sales-director.js';
 import { accountingDay } from '../src/ledger.js';
+import { officialSourcesFor } from '../server/official-discovery.js';
 
 test('a blocked search provider still allows queued prospect pages to be verified', async t => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'central-blocked-search-'));
@@ -213,7 +214,12 @@ test('a blocked search provider still allows queued prospect pages to be verifie
   raw.monthlySalesGoals = [goal];
   raw.conversations = [];
   raw.campaigns = goalCampaigns(goal, db.getApplications(), []);
-  for (const entry of raw.campaigns) entry.researchSourceRetryAt = Date.now() + 60_000;
+  for (const entry of raw.campaigns) {
+    const slug = db.getApplicationById(entry.appId)?.slug || '';
+    entry.researchSourceRetryByUrl = Object.fromEntries(
+      officialSourcesFor(slug, entry.country).map(source => [source.url, Date.now() + 60_000]),
+    );
+  }
   const ready = raw.campaigns.find(entry => db.getApplicationById(entry.appId)?.slug !== appOfDay)!;
   assert.ok(raw.campaigns.some(entry => db.getApplicationById(entry.appId)?.slug === appOfDay));
   ready.researchQueue = [{ url: 'https://pagina-oficial-en-cola.test/contacto' }];

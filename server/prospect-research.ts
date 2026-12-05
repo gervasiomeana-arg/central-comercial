@@ -493,18 +493,30 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
       countEligibleWhatsAppPromotions(new Date(now)) < whatsappDailyLimit - waUsedToday ? waSlug : undefined;
     const readyForReview = new Set<string>();
     const directoryCampaigns = new Set<string>();
+    const availableSourceIndexes = new Map<string, number>();
     const eligible=campaigns.filter(c=>{
       if(c.researchDay!==day){c.researchDay=day;c.researchCount=0;c.researchQueriesToday=0;}
       const app = db.getApplicationById(c.appId);
       const market = JSON.stringify([c.appId, normalize(c.country)]);
       const sources = app && officialSourcesFor(app.slug, c.country);
-      const canDiscover = Boolean(sources?.length && campaignStrategyReady(c, app) && !directoryCampaigns.has(market));
-      if (canDiscover) directoryCampaigns.add(market);
+      if (sources?.length && campaignStrategyReady(c, app) && !directoryCampaigns.has(market)) {
+        directoryCampaigns.add(market);
+        const start = (c.researchSourceIndex || 0) % sources.length;
+        if (c.researchSourceRetryAt) {
+          const retryByUrl = c.researchSourceRetryByUrl ||= {};
+          const url = sources[start].url;
+          retryByUrl[url] = Math.max(retryByUrl[url] || 0, c.researchSourceRetryAt);
+          delete c.researchSourceRetryAt;
+        }
+        const offset = sources.findIndex((_, offset) =>
+          (c.researchSourceRetryByUrl?.[sources[(start + offset) % sources.length].url] || 0) <= now);
+        if (offset >= 0) availableSourceIndexes.set(c.id, (start + offset) % sources.length);
+      }
       if(c.researchQueue?.some(item=>(item.retryAt||0)<=now)) {
         readyForReview.add(c.id);
         return true;
       }
-      return canDiscover && (c.researchSourceRetryAt || 0) <= now;
+      return availableSourceIndexes.has(c.id);
     }).sort((a,b)=>{
       const aWa = prioritizeWaApp && db.getApplicationById(a.appId)?.slug === prioritizeWaApp ? 1 : 0;
       const bWa = prioritizeWaApp && db.getApplicationById(b.appId)?.slug === prioritizeWaApp ? 1 : 0;
@@ -558,12 +570,12 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
     let index=queue.findIndex(item=>(item.retryAt||0)<=Date.now());
     if (index < 0) {
       const sources = officialSourcesFor(app.slug, country);
-      const cursor = (campaign.researchSourceIndex || 0) % sources.length;
+      const cursor = availableSourceIndexes.get(campaign.id);
+      if (cursor === undefined) return;
       const source = sources[cursor];
-      const next = (cursor + 1) % sources.length;
-      const nextRun = next === 0 ? 24 * 60 * 60_000 : 10_000;
-      campaign.researchSourceIndex = next;
-      campaign.researchSourceRetryAt = now + nextRun;
+      const retryByUrl = campaign.researchSourceRetryByUrl ||= {};
+      campaign.researchSourceIndex = (cursor + 1) % sources.length;
+      retryByUrl[source.url] = now + 24 * 60 * 60_000;
       if (source.linkLabel) {
         try {
           const page = await fetchPage(source.url, 'search');
@@ -575,9 +587,9 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
           state.detail = `Directorio institucional revisado. ${queue.length} páginas en cola.`;
           db.addLog('info', 'contactos', state.detail, {campaignId: campaign.id, url: source.url}, false);
         } catch (error) {
-          if (error instanceof PublicRateLimit) {
-            campaign.researchSourceIndex = cursor;
-            campaign.researchSourceRetryAt = error.retryAt;
+          if (error instanceof PublicRateLimit) retryByUrl[source.url] = error.retryAt;
+          else if (!/acceso bloqueado|sitio no disponible \((?:404|410)\)/i.test(String(error))) {
+            retryByUrl[source.url] = Date.now() + 5 * 60_000;
           }
           state.detail = 'No se pudo consultar el directorio institucional. Se conserva la cola.';
           db.addLog('warning', 'contactos', state.detail, {campaignId: campaign.id, url: source.url}, false);
