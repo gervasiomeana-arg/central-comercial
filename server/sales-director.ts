@@ -5,7 +5,7 @@ import { accountingDay, validDay } from '../src/ledger.js';
 import {usableContactEmail} from '../src/email-policy.js';
 import {whatsappCampaignEligible} from '../src/whatsapp-policy.js';
 
-import { americanMarkets, hispanicMarkets, spanishAudienceRequired, campaignCountryAllowed, marketLanguage, marketSearchName, mexicoRegions, normalize } from './campaign-markets.js';
+import { directorMarkets, spanishAudienceRequired, campaignCountryAllowed, marketLanguage, marketSearchName, mexicoRegions, normalize } from './campaign-markets.js';
 export { normalize } from './campaign-markets.js';
 
 // Give each application an opportunity before one with more drafts takes another turn.
@@ -42,7 +42,7 @@ export function configureDecemberGoal(goals: MonthlySalesGoal[]) {
     enabled: true,
     directorEnabled: true,
     directorChannels: november?.directorChannels || ['email', 'whatsapp'],
-    countries: [...hispanicMarkets],
+    countries: [...directorMarkets],
   });
   return true;
 }
@@ -50,7 +50,7 @@ export function validateGoal(input: MonthlySalesGoal) {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(input.month)) throw new Error('Mes no válido.');
   if (!Number.isInteger(input.targetClients) || input.targetClients < 0 || input.targetClients > 10000) throw new Error('La meta debe ser un entero entre 0 y 10.000 clientes.');
   if (!Number.isInteger(input.dailyResearchLimit) || input.dailyResearchLimit < 0) throw new Error('Configuración de investigación inválida.');
-  if (!Array.isArray(input.countries) || !input.countries.length || input.countries.length > americanMarkets.length || input.countries.some(c => typeof c !== 'string' || !c.trim() || c.length > 60)) throw new Error('Indicá hasta 35 países de búsqueda.');
+  if (!Array.isArray(input.countries) || !input.countries.length || input.countries.length > directorMarkets.length || input.countries.some(c => typeof c !== 'string' || !c.trim() || c.length > 60)) throw new Error(`Indicá hasta ${directorMarkets.length} países de búsqueda.`);
   for (const field of ['enabled', 'discoverContacts', 'sendEmail', 'answerEmail'] as const) if (typeof input[field] !== 'boolean') throw new Error('Configuración de autonomía no válida.');
 }
 export function playbook(app: Application) {
@@ -142,7 +142,7 @@ export function goalProgress(goal: MonthlySalesGoal, applications: Application[]
   const daysRemaining = today.slice(0, 7) === goal.month ? Math.max(0, Math.round((Date.parse(end.toISOString().slice(0, 10)) - Date.parse(today)) / 86400000) + 1) : today.slice(0, 7) > goal.month ? 0 : end.getUTCDate();
   return { goal, achieved, remaining: Math.max(0, goal.targetClients - achieved), daysRemaining, apps: applications.map(app => ({ id: app.id, name: app.name, ready: appIds.has(app.id), clients: [...firstApp.values()].filter(p => p.appId === app.id && belongs(p)).length, ...playbook(app) })) };
 }
-export function promotionalTemplate(app: Application, country: string) {
+export function legacyPromotionalTemplate(app: Application, country: string) {
   const language = marketLanguage(country);
   if (language === 'en') return `Hello, {organizacion} team.
 
@@ -169,6 +169,25 @@ Antwoord STOP als u geen verdere berichten wilt ontvangen.`;
     ? `Olá, equipe de {organizacion}.\n\nGostaríamos de apresentar ${app.name}. ${description}\n\nVocê pode conhecer os serviços e as condições em ${app.website}. Gostaria de receber mais informações para sua organização?\n\nEquipe ${app.name}\nSe este contato não for adequado ou você preferir não receber novas mensagens, responda BAJA ou SAIR.`
     : `Hola, equipo de {organizacion}:\n\nDesde ${app.name} queremos presentarles nuestros servicios. ${description}\n\nPueden conocer las funciones y condiciones en ${app.website}. ¿Les interesaría recibir una presentación para evaluar si puede ser útil para su organización?\n\nQuedamos a disposición para responder sus consultas.\nEquipo de ${app.name}\nSi este contacto no corresponde o prefieren no recibir más mensajes, respondan BAJA y no volveremos a contactarlos.`;
 }
+export function promotionalTemplate(app: Application, country: string) {
+  const canOfferTrial = app.trialAvailable && app.trialVerified;
+  const trialUrl = app.registerUrl || app.website;
+  const invitations: Record<ReturnType<typeof marketLanguage>, [string, string]> = {
+    es: ['¿Les interesaría recibir una presentación para evaluar si puede ser útil para su organización?',
+      canOfferTrial ? `Pueden probar la aplicación desde ${trialUrl}.` : 'Si quieren evaluar el servicio, respondan a este mensaje y coordinamos una demostración.'],
+    en: ['Would you like a brief introduction to see if it fits your organisation?',
+      canOfferTrial ? `Try the application at ${trialUrl}.` : 'Reply to this message if you would like to see a demonstration.'],
+    fr: ['Souhaitez-vous recevoir une présentation pour votre organisation ?',
+      canOfferTrial ? `Vous pouvez essayer l’application sur ${trialUrl}.` : 'Répondez à ce message pour demander une démonstration.'],
+    nl: ['Wilt u een korte introductie voor uw organisatie ontvangen?',
+      canOfferTrial ? `U kunt de toepassing proberen op ${trialUrl}.` : 'Antwoord op dit bericht om een demonstratie aan te vragen.'],
+    'pt-BR': ['Gostaria de receber mais informações para sua organização?',
+      canOfferTrial ? `Experimente o aplicativo em ${trialUrl}.` : 'Responda a esta mensagem para solicitar uma demonstração.'],
+  };
+  const [oldInvitation, newInvitation] = invitations[marketLanguage(country)];
+  return legacyPromotionalTemplate(app, country).replace(oldInvitation, newInvitation);
+}
+
 export function goalCampaigns(goal: MonthlySalesGoal, apps: Application[], existing: Campaign[], now = new Date()) {
   if (!goal.enabled || goal.targetClients <= 0 || accountingDay(now).slice(0, 7) !== goal.month) return [];
   const result: Campaign[] = [];

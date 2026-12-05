@@ -1,11 +1,9 @@
 import { campaignEmailDeliveryHolds } from '../src/email-policy.js';
-import { campaignWhatsAppPaused, whatsappCampaignEligible, whatsappPhone } from '../src/whatsapp-policy.js';
-import { campaignAudienceAllowed } from './campaign-audience.js';
-import { campaignStrategyReady, normalize } from './sales-director.js';
+import { normalize } from './sales-director.js';
 import { maintainCampaignContacts, researchGoalProspects } from './prospect-research.js';
 import { db } from './db.js';
-import { whatsappDispatchApp } from './commercial-whatsapp.js';
-import { priorMonthlyPromotions, type PromotionCapacity } from './campaign-preparation.js';
+import { countEligibleWhatsAppPromotions, dailyWhatsAppRecipients, whatsappDailyLimit, whatsappDispatchApp } from './commercial-whatsapp.js';
+import type { PromotionCapacity } from './campaign-preparation.js';
 import {intelligenceCycle} from './intelligence-cycle.js';
 import { cloudBatchesEnabled, cloudMonitorMode, diagnosticMode } from './execution-role.js';
 import { batchWindow, type CommercialBatch } from './batch-window.js';
@@ -71,53 +69,19 @@ class CommercialScheduler {
     const goal = db.getSalesGoalProgress();
     const marketsWithContacts = new Set(contacts.flatMap(contact => (contact.interestedAppIds || [])
       .map(appId => JSON.stringify([appId,normalize(contact.country).trim()]))));
-    // Only the WhatsApp queue has a preparation capacity.
-    const active = new Map(campaigns.filter(c => db.campaignInActiveRun(c.id) &&
-      !['pausada', 'finalizada'].includes(c.status)).map(c => [c.id, c]));
-    const contactById = new Map(contacts.map(c => [c.id, c]));
-    const capacities = new Map(db.getApplications().map(app => [
-      app.id, { whatsapp: 10 } satisfies PromotionCapacity,
-    ]));
     const conversations = db.getConversations();
     const deliveryHolds = campaignEmailDeliveryHolds(conversations, now.getTime());
-    const pendingReview = new Set(db.getTasks().filter(task => task.status === 'pendiente').map(task => task.relatedId));
-    const alreadyPromoted = priorMonthlyPromotions(conversations, goal.goal.month);
-    for (const thread of conversations) {
-      const campaign = thread.campaignId && active.get(thread.campaignId);
-      const capacity = capacities.get(thread.appId);
-      const contact = contactById.get(thread.contactId);
-      const app = db.getApplicationById(thread.appId);
-      if (!campaign || !capacity || !contact || !app || app.status !== 'lista' || !app.campaignsAllowed ||
-          !campaignAudienceAllowed(app, contact) ||
-          ['cliente', 'descartado', 'baja_solicitada'].includes(contact.status) || contact.permission === 'revocado' ||
-          !contact.source?.trim() || !Number.isFinite(Date.parse(contact.sourceReviewDate)) ||
-          Date.parse(contact.sourceReviewDate) > now.getTime() ||
-          !campaignStrategyReady(campaign, app) ||
-          (campaign.goalMonth && (campaign.goalMonth !== goal.goal.month || !goal.goal.enabled || !goal.remaining || !goal.goal.countries.includes(campaign.country))) ||
-          campaign.mode !== 'automatico' || (thread.requiresHumanIntervention && pendingReview.has(thread.id)) ||
-          thread.messages.some(message => message.direction === 'inbound')) continue;
-      let campaignDay = '';
-      try { campaignDay = new Intl.DateTimeFormat('en-CA', { timeZone: campaign.timezone }).format(now); }
-      catch { continue; }
-      if (campaignDay < campaign.startDate || campaignDay > campaign.endDate) continue;
-      for (const message of thread.messages) {
-        if (message.direction !== 'outbound' || message.replyToProviderId || message.replacementMessageId ||
-            message.reviewStatus === 'rejected' || message.attemptedAt || !['preparado','pendiente'].includes(message.status)) continue;
-        if (message.channel === 'whatsapp' && !campaignWhatsAppPaused && campaign.autoSendWhatsApp &&
-            campaign.channels.includes('whatsapp') && whatsappCampaignEligible(contact, now)) {
-          const recipient = whatsappPhone(contact.phone);
-          if ((message.approvedRecipient && message.approvedRecipient !== recipient) ||
-              (campaign.goalMonth && alreadyPromoted(app.id, contact.id, 'whatsapp', recipient))) continue;
-          capacity.whatsapp--;
-        }
-      }
-    }
+    const activity = dailyWhatsAppRecipients(now);
+    const whatsappApp = phase === 'revisar' ? undefined : whatsappDispatchApp(now, false, activity);
+    const whatsappCapacity: PromotionCapacity = { whatsapp: whatsappApp
+      ? Math.max(0, whatsappDailyLimit - activity.recipients.size - countEligibleWhatsAppPromotions(now, activity))
+      : 0 };
+    const noWhatsAppCapacity: PromotionCapacity = { whatsapp: 0 };
     const campaignsWithPendingDrafts = new Set(conversations.filter(thread =>
       thread.campaignId && thread.messages.some(message =>
         message.direction === 'outbound' && !message.replyToProviderId && !message.replacementMessageId &&
         !message.attemptedAt && message.reviewStatus !== 'rejected' && ['preparado', 'pendiente'].includes(message.status))
     ).map(thread => thread.campaignId!));
-    const whatsappApp = phase === 'revisar' ? undefined : whatsappDispatchApp(now);
     for (const campaign of phase === 'revisar' ? [] : campaigns) {
       if(!db.campaignInActiveRun(campaign.id))continue;
       if(goal.goal.directorEnabled && campaign.goalMonth && !campaignsWithPendingDrafts.has(campaign.id) &&
@@ -127,11 +91,12 @@ class CommercialScheduler {
         // All preparations in this synchronous loop are persisted together below.
         try {
           const automatic = campaign.mode === 'automatico';
+          const isWhatsAppTurn = Boolean(whatsappApp && db.getApplicationById(campaign.appId)?.slug === whatsappApp);
           db.prepareCampaignDrafts(campaign.id, {
             persist: false,
             deliveryHolds,
-            capacity: automatic ? capacities.get(campaign.appId) : undefined,
-            preferWhatsApp: !automatic || Boolean(whatsappApp && db.getApplicationById(campaign.appId)?.slug === whatsappApp),
+            capacity: automatic ? (isWhatsAppTurn ? whatsappCapacity : noWhatsAppCapacity) : undefined,
+            preferWhatsApp: !automatic || isWhatsAppTurn,
           });
         }
         catch (error) { db.addLog('error', 'campañas', `No se pudo preparar la campaña ${campaign.name}`, { error: String(error) }, false); }

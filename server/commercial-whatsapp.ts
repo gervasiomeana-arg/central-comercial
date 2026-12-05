@@ -48,7 +48,7 @@ export function whatsappDispatchApp(now: Date, allowExisting = false, activity =
 }
 
 // This selection is read-only. The dispatcher alone records attempts and reserves recipients.
-function* eligibleWhatsApp(now: Date, promotionsOnly = false, supportsPromoVideo = true) {
+function* eligibleWhatsApp(now: Date, promotionsOnly = false, supportsPromoVideo = true, activity = dailyWhatsAppRecipients(now)) {
  const report = db.getSalesGoalProgress();
  if (report.paused || !report.goal.enabled) return;
  const threads = db.getConversations().filter(c => c.channel === 'whatsapp');
@@ -57,7 +57,6 @@ function* eligibleWhatsApp(now: Date, promotionsOnly = false, supportsPromoVideo
  if (!candidates.length) return;
  const history = db.getConversations();
  const alreadyPromoted = priorMonthlyPromotions(history, report.goal.month);
- const activity = dailyWhatsAppRecipients(now);
  const scheduledApp = whatsappDispatchApp(now, true, activity);
  if (!scheduledApp) return;
  const directorUnlimited=unlimitedDirectorOutreach(report.goal);
@@ -115,8 +114,13 @@ function* eligibleWhatsApp(now: Date, promotionsOnly = false, supportsPromoVideo
  }
 }
 
-export function countEligibleWhatsAppPromotions(now = new Date()) {
-  return Array.from(eligibleWhatsApp(now, true)).length;
+export function countEligibleWhatsAppPromotions(now = new Date(), activity = dailyWhatsAppRecipients(now)) {
+  const newRecipients = new Set<string>();
+  for (const { recipient } of eligibleWhatsApp(now, true, true, activity)) {
+    const key = canonical(recipient);
+    if (!activity.recipients.has(key)) newRecipients.add(key);
+  }
+  return newRecipients.size;
 }
 
 export function hasEligibleWhatsAppPromotion(now = new Date()) {

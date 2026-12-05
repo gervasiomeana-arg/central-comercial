@@ -297,7 +297,7 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
           const queue = promotionQueue(channel, contact, app.id, deliveryHolds);
           if (!queue) continue;
           if (queue === 'whatsapp' && capacity && capacity.whatsapp <= 0) { skip('Cola de promociones ocupada'); continue; }
-          if (capacity) capacity.whatsapp += channel === 'whatsapp' ? -1 : 1;
+          if (channel === 'whatsapp' && capacity) capacity.whatsapp--;
           usedRecipients.add(key);
           moves.push({ thread, message, channel });
           continue;

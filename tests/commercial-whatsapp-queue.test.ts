@@ -104,6 +104,7 @@ test('dailyLimit 0 enables WhatsApp up to global 10/day, extracts parenthesized 
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const script = `
     import assert from 'node:assert/strict';
+    import { mock } from 'node:test';
     import { db } from './server/db.ts';
     import { defaultGoal } from './server/sales-director.ts';
     import { whatsappHeartbeat, countEligibleWhatsAppPromotions, claimWhatsApp } from './server/commercial-whatsapp.ts';
@@ -112,6 +113,7 @@ test('dailyLimit 0 enables WhatsApp up to global 10/day, extracts parenthesized 
     import { maintainCampaignContacts } from './server/prospect-research.ts';
 
     const now = new Date('2026-12-03T18:00:00Z');
+    mock.timers.enable({ apis: ['Date'], now });
     const raw = db.getRaw();
     const funeraria = raw.applications.find(a => a.slug === 'funeraria');
     raw.monthlySalesGoals = [{ ...defaultGoal('2026-12'), enabled: true, targetClients: 10, directorEnabled: false }];
@@ -152,6 +154,14 @@ test('dailyLimit 0 enables WhatsApp up to global 10/day, extracts parenthesized 
     }];
 
     whatsappHeartbeat('wa-test-worker', true, TEST_RECIPIENTS.whatsapp);
+    const original = raw.conversations[0];
+    raw.conversations.push({
+      ...original, id: 'conv-duplicate',
+      messages: [{ ...original.messages[0], id: 'msg-duplicate', conversationId: 'conv-duplicate' }],
+    });
+    raw.tasks.push({ id: 'review-required', status: 'pendiente', relatedId: original.id });
+    assert.equal(countEligibleWhatsAppPromotions(now), 1);
+    raw.tasks.pop();
     assert.equal(countEligibleWhatsAppPromotions(now), 1);
     const claimed = claimWhatsApp('wa-test-worker', now);
     assert.equal(claimed?.recipient, '525512345678');
