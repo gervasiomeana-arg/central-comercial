@@ -2,7 +2,7 @@ import { campaignAudienceAllowed, governmentCampaignContact, mediaCampaignContac
 import {repairDiscoveryPlan} from './discovery-plan.js';
 import {nonInterestOnlyContacts,campaignEmailAddress,funerariaMaganaEmail,normalizeContactEmail,ownerEmailCorrection,campaignEmailDeliveryHolds,type CampaignEmailDeliveryHolds,exampleContactEmail,isAutomaticNotice,isReferralAcknowledgement,usableContactEmail} from '../src/email-policy.js';
 import {campaignWhatsAppPaused, whatsappCampaignEligible} from '../src/whatsapp-policy.js';
-import { createFuneralShiftPilot, funeralShiftQueries,  campaignStrategyReady, configureDecemberGoal, legacyPromotionalTemplate, promotionalTemplate, defaultGoal, goalProgress, goalCampaigns, unlimitedDirectorOutreach, validateGoal, playbook, operationalSummary, researchQueriesFor, normalize } from './sales-director.js';
+import { createFuneralShiftPilot, funeralShiftQueries,  campaignStrategyReady, configureDecemberGoal, rollForwardMonthlyGoals, legacyPromotionalTemplate, promotionalTemplate, defaultGoal, goalProgress, goalCampaigns, unlimitedDirectorOutreach, validateGoal, playbook, operationalSummary, researchQueriesFor, normalize } from './sales-director.js';
 import { accountingDay, generateCharges, validateLedgerSubscription, clientLedger, cents, validDay } from '../src/ledger.js';
 import { commercialCatalog, mergeCommercialCatalog } from './commercial-catalog.js';
 import { DATA_DIR } from './data-directory.js';
@@ -248,7 +248,7 @@ class DatabaseManager {
   }
 
   private migrateData(schema: DatabaseSchema): boolean {
-    let changed = configureDecemberGoal(schema.monthlySalesGoals);
+    let changed = rollForwardMonthlyGoals(schema.monthlySalesGoals);
     for (const goal of schema.monthlySalesGoals) {
       if (goal.dailyEmailLimit !== 0) {
         goal.dailyEmailLimit = 0;
@@ -268,7 +268,7 @@ class DatabaseManager {
       }
     }
 
-    if (localOperationsEnabled()) {
+    if (!cloudMonitorMode()) {
       const currentMonth = accountingDay().slice(0, 7);
       for (const goal of schema.monthlySalesGoals) {
         if (goal.month >= currentMonth && goal.dailyResearchLimit !== 0) {
@@ -542,7 +542,7 @@ class DatabaseManager {
       ]
     };
 
-    configureDecemberGoal(initial.monthlySalesGoals);
+    rollForwardMonthlyGoals(initial.monthlySalesGoals);
     this.saveDirect(initial);
     return initial;
   }
@@ -878,8 +878,7 @@ class DatabaseManager {
   }
 
   public getMonthlyGoal(month = accountingDay().slice(0, 7)) {
-    const goal = this.data.monthlySalesGoals.find(g => g.month === month) || defaultGoal(month);
-    return goal.directorEnabled && localOperationsEnabled() ? { ...goal, countries: [...directorMarkets] } : goal;
+    return this.data.monthlySalesGoals.find(g => g.month === month) || defaultGoal(month);
   }
   public getSalesGoalProgress(month = accountingDay().slice(0, 7)) {
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error('Mes no válido.');
@@ -890,12 +889,12 @@ class DatabaseManager {
   public getSalesGoalReport(month = accountingDay().slice(0, 7)) {
     const progress = this.getSalesGoalProgress(month);
     const apps = progress.apps.map(app => ({ ...app, operations: operationalSummary(this.getApplicationById(app.id)!, month, this.data.contacts, this.data.campaigns, this.data.conversations, this.data.payments, this.data.tasks) }));
-    return { ...progress, apps, worker: this.getCommercialEmailStatus(), unlimitedOutreach: unlimitedDirectorOutreach(progress.goal), research: { ...this.data.researchState, visited: this.data.researchState.visited.length, unlimited: localOperationsEnabled() } };
+    return { ...progress, apps, worker: this.getCommercialEmailStatus(), unlimitedOutreach: unlimitedDirectorOutreach(progress.goal), research: { ...this.data.researchState, visited: this.data.researchState.visited.length, unlimited: !cloudMonitorMode() } };
   }
   public saveMonthlyGoal(input: MonthlySalesGoal) {
     validateGoal(input);
     const previous = this.getMonthlyGoal(input.month);
-    const goal: MonthlySalesGoal = { directorEnabled: previous.directorEnabled, directorChannels: previous.directorChannels, month: input.month, targetClients: input.targetClients, enabled: input.enabled, discoverContacts: input.discoverContacts, sendEmail: input.sendEmail, answerEmail: input.answerEmail, countries: localOperationsEnabled() && previous.directorEnabled ? [...directorMarkets] : [...new Set(input.countries.map(c => c.trim()))], dailyEmailLimit: 0, dailyResearchLimit: localOperationsEnabled() ? 0 : input.dailyResearchLimit, updatedAt: new Date().toISOString() };
+    const goal: MonthlySalesGoal = { directorEnabled: previous.directorEnabled, directorChannels: previous.directorChannels, month: input.month, targetClients: input.targetClients, enabled: input.enabled, discoverContacts: input.discoverContacts, sendEmail: input.sendEmail, answerEmail: input.answerEmail, countries: [...new Set(input.countries.map(c => c.trim()))], dailyEmailLimit: 0, dailyResearchLimit: !cloudMonitorMode() ? 0 : input.dailyResearchLimit, updatedAt: new Date().toISOString() };
     const index = this.data.monthlySalesGoals.findIndex(g => g.month === goal.month);
     if (index < 0) this.data.monthlySalesGoals.push(goal); else this.data.monthlySalesGoals[index] = goal;
     this.addLog('info', 'campañas', `Objetivo ${goal.month}: ${goal.targetClients} clientes nuevos con primer pago confirmado.`, { enabled: goal.enabled });
@@ -913,7 +912,7 @@ class DatabaseManager {
     validateGoal(current);
     if (current.targetClients < 1) throw new Error('Definí primero el objetivo mensual de clientes.');
     if (!this.data.applications.some(a => a.status === 'lista' && a.campaignsAllowed)) throw new Error('No hay aplicaciones habilitadas para vender.');
-    const goal: MonthlySalesGoal = { ...current, enabled: true, directorEnabled: true, ...(localOperationsEnabled() ? { countries: [...directorMarkets], sendEmail: true } : {}),
+    const goal: MonthlySalesGoal = { ...current, enabled: true, directorEnabled: true, ...(!cloudMonitorMode() ? { sendEmail: true } : {}),
       directorChannels: campaignWhatsAppPaused ? ['email'] : (preferredChannel ?? current.directorChannels?.[0]) === 'whatsapp'
         ? ['whatsapp', 'email'] : ['email', 'whatsapp'], updatedAt: new Date().toISOString() };
     const i = this.data.monthlySalesGoals.findIndex(g => g.month === goal.month);
@@ -924,19 +923,29 @@ class DatabaseManager {
     this.processSalesDirector(); this.save();
   }
   public processSalesDirector() {
+    const rolledGoal = rollForwardMonthlyGoals(this.data.monthlySalesGoals);
     const report = this.getSalesGoalProgress();
-    if (!report.goal.enabled || report.goal.targetClients <= 0 || report.remaining === 0 || this.data.scheduler.automationsPaused) return;
+    if (!report.goal.enabled || report.goal.targetClients <= 0 || report.remaining === 0 || this.data.scheduler.automationsPaused) {
+      if (rolledGoal) this.save();
+      return;
+    }
     const created = goalCampaigns(report.goal, this.data.applications, this.data.campaigns);
     const pilot = !campaignWhatsAppPaused && createFuneralShiftPilot(report.goal, this.data.applications, this.data.campaigns);
     if (pilot) this.data.campaigns.unshift(pilot);
-    if (localOperationsEnabled() && report.goal.month === '2026-12') {
+    if (!cloudMonitorMode()) {
       for (const campaign of created) {
-        const previous = this.getCampaignById(campaign.id.replace('goal-2026-12-', 'goal-2026-11-'));
-        if (!previous || ['pausada', 'finalizada'].includes(previous.status) || previous.researchDiscoveryVersion !== 4) continue;
+        const previous = this.data.campaigns
+          .filter(c => c.goalMonth && c.goalMonth < report.goal.month && c.appId === campaign.appId &&
+            normalize(c.country) === normalize(campaign.country) && !c.funeralShiftPilot && !c.chatManaged &&
+            !['pausada', 'finalizada'].includes(c.status) && c.researchDiscoveryVersion === 4)
+          .sort((a, b) => (b.goalMonth || '').localeCompare(a.goalMonth || ''))[0];
+        if (!previous) continue;
         campaign.researchDiscoveryVersion = previous.researchDiscoveryVersion;
         campaign.catalogStrategy = {version: 1, appId: campaign.appId, country: campaign.country};
         campaign.researchQueue = previous.researchQueue?.map(item => ({ ...item }));
         campaign.researchSeenUrls = previous.researchSeenUrls?.slice();
+        campaign.researchMapCursor = previous.researchMapCursor ? { ...previous.researchMapCursor } : undefined;
+        campaign.researchSourceIndex = previous.researchSourceIndex;
         if (previous.researchQueries?.join('\n') === campaign.researchQueries?.join('\n')) {
           campaign.researchQueryIndex = previous.researchQueryIndex;
           campaign.researchSearchFallbackQuery = previous.researchSearchFallbackQuery;
@@ -1053,7 +1062,7 @@ class DatabaseManager {
     }
     if (pilot) this.addLog('info', 'campañas', 'Campaña de refuerzo de Funeraria Control para México creada.', { campaignId: pilot.id }, false);
     if (created.length) this.addLog('info', 'campañas', `${created.length} campañas creadas por Central para el objetivo ${report.goal.month}.`);
-    if (changed) this.save();
+    if (changed || rolledGoal) this.save();
   }
   public getResearchState() { return this.data.researchState; }
   public commercialEmailHeartbeat(id: string, send: boolean, read: boolean, sender: string) {
@@ -1092,7 +1101,7 @@ class DatabaseManager {
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(sendWindowStart) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(sendWindowEnd) || sendWindowStart >= sendWindowEnd) throw new Error('Revisá el horario de envío.');
     if (!campaignCountryAllowed(app, country)) throw new Error('El país está fuera del alcance geográfico de la aplicación.');
     const day = accountingDay(), month = day.slice(0,7);
-    const goal = { ...this.getMonthlyGoal(month), directorEnabled:false, targetClients:input.targetClients, enabled:true, discoverContacts:true, sendEmail:true, answerEmail:true, countries:[country], dailyResearchLimit:localOperationsEnabled()?0:20, updatedAt:new Date().toISOString() };
+    const goal = { ...this.getMonthlyGoal(month), directorEnabled:false, targetClients:input.targetClients, enabled:true, discoverContacts:true, sendEmail:true, answerEmail:true, countries:[country], dailyResearchLimit:!cloudMonitorMode()?0:20, updatedAt:new Date().toISOString() };
     validateGoal(goal);
     if(goal.targetClients<1)throw new Error('El objetivo mensual debe ser de al menos un cliente.');
     const template = goalCampaigns(goal, [app], [])[0];

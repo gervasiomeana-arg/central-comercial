@@ -1,6 +1,6 @@
 import type { Application, Campaign, Conversation, MonthlySalesGoal, PaymentRecord, Client, Message } from '../src/types.js';
 import { campaignAudienceAllowed } from './campaign-audience.js';
-import { localOperationsEnabled } from './execution-role.js';
+import { cloudMonitorMode } from './execution-role.js';
 import { accountingDay, validDay } from '../src/ledger.js';
 import {usableContactEmail} from '../src/email-policy.js';
 import {whatsappCampaignEligible} from '../src/whatsapp-policy.js';
@@ -22,7 +22,7 @@ export function orderCommercialConversations(conversations: Conversation[], now:
 }
 
 export function unlimitedDirectorOutreach(goal: MonthlySalesGoal) {
-  return localOperationsEnabled() && Boolean(goal.directorEnabled);
+  return !cloudMonitorMode() && Boolean(goal.directorEnabled);
 }
 
 export function unlimitedCampaignOutreach(campaign: Campaign) {
@@ -31,20 +31,37 @@ export function unlimitedCampaignOutreach(campaign: Campaign) {
 }
 
 export function defaultGoal(month: string): MonthlySalesGoal {
-  return { month, targetClients: month === '2026-11' ? 5 : 0, enabled: month === '2026-11', discoverContacts: true, sendEmail: true, answerEmail: true, countries: ['Argentina'], dailyEmailLimit: 0, dailyResearchLimit: localOperationsEnabled() ? 0 : 40, updatedAt: new Date().toISOString() };
+  return { month, targetClients: month === '2026-11' ? 5 : 0, enabled: month === '2026-11', discoverContacts: true, sendEmail: true, answerEmail: true, countries: ['Argentina'], dailyEmailLimit: 0, dailyResearchLimit: !cloudMonitorMode() ? 0 : 40, updatedAt: new Date().toISOString() };
+}
+export function rollForwardMonthlyGoals(goals: MonthlySalesGoal[], now = new Date()) {
+  if (cloudMonitorMode()) return false;
+  const activeMonth = accountingDay(now).slice(0, 7);
+  const targets = activeMonth === '2026-11' ? ['2026-12'] : [activeMonth];
+  let changed = false;
+  for (const month of targets) {
+    if (goals.some(goal => goal.month === month)) continue;
+    const previous = goals.filter(goal => goal.month < month).sort((a, b) => b.month.localeCompare(a.month))[0];
+    if (previous && !previous.enabled) continue;
+    const baseTarget = month === '2026-12' ? 10 : Math.max(1, previous?.targetClients || 10);
+    goals.push({
+      ...defaultGoal(month),
+      targetClients: baseTarget,
+      enabled: true,
+      directorEnabled: true,
+      discoverContacts: previous?.discoverContacts ?? true,
+      sendEmail: previous?.sendEmail ?? true,
+      answerEmail: previous?.answerEmail ?? true,
+      directorChannels: previous?.directorChannels || ['email', 'whatsapp'],
+      countries: [...directorMarkets],
+      dailyEmailLimit: 0,
+      dailyResearchLimit: 0,
+    });
+    changed = true;
+  }
+  return changed;
 }
 export function configureDecemberGoal(goals: MonthlySalesGoal[]) {
-  if (!localOperationsEnabled() || goals.some(goal => goal.month === '2026-12')) return false;
-  const november = goals.find(goal => goal.month === '2026-11');
-  goals.push({
-    ...defaultGoal('2026-12'),
-    targetClients: 10,
-    enabled: true,
-    directorEnabled: true,
-    directorChannels: november?.directorChannels || ['email', 'whatsapp'],
-    countries: [...directorMarkets],
-  });
-  return true;
+  return rollForwardMonthlyGoals(goals);
 }
 export function validateGoal(input: MonthlySalesGoal) {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(input.month)) throw new Error('Mes no válido.');

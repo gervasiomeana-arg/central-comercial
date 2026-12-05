@@ -1,23 +1,41 @@
-import { useEffect, useState } from 'react';
-import { api } from '../api.js';
+import { useCallback, useEffect, useState } from 'react';
+import { api, type JobSearchSummary } from '../api.js';
+
+const statusLabels: Record<string, string> = {
+  preparada: 'Lista para enviar CV',
+  encontrada: 'Esperando CV PDF',
+  envio_intentado: 'Enviando...',
+  aceptado_proveedor: 'CV enviado (SMTP)',
+  fallido: 'Envío fallido',
+  resultado_desconocido: 'Resultado pendiente',
+  pendiente_portal: 'Requiere portal web',
+};
 
 export function JobProfileView({ local }: { local: boolean }) {
   const [updated, setUpdated] = useState<string | null>(null);
+  const [search, setSearch] = useState<JobSearchSummary | null>(null);
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [searching, setSearching] = useState(false);
   const [message, setMessage] = useState('');
+
+  const refresh = useCallback(async () => {
+    try {
+      const result = await api.getJobProfile();
+      setUpdated(result.cvUpdatedAt);
+      if (result.search) setSearch(result.search);
+      setReady(true);
+    } catch {
+      setMessage('No se pudo consultar el estado de búsqueda laboral.');
+    }
+  }, []);
 
   useEffect(() => {
     if (!local) return;
-    let active = true;
-    api.getJobProfile().then(result => {
-      if (active) {
-        setUpdated(result.cvUpdatedAt);
-        setReady(true);
-      }
-    }).catch(() => { if (active) setMessage('No se pudo consultar el estado del CV.'); });
-    return () => { active = false; };
-  }, [local]);
+    void refresh();
+    const timer = setInterval(() => void refresh(), 20000);
+    return () => clearInterval(timer);
+  }, [local, refresh]);
 
   async function upload(file: File) {
     if (file.size > 5 * 1024 * 1024) {
@@ -29,10 +47,35 @@ export function JobProfileView({ local }: { local: boolean }) {
     try {
       const result = await api.uploadJobCv(file);
       setUpdated(result.cvUpdatedAt);
-      setMessage('Guardamos el CV en esta PC.');
+      if (result.search) setSearch(result.search);
+      setMessage('CV guardado y habilitado para envíos automáticos.');
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'No se pudo guardar el CV.');
     } finally { setBusy(false); }
+  }
+
+  async function runSearchNow() {
+    setSearching(true);
+    setMessage('');
+    try {
+      const result = await api.triggerJobSearch();
+      setUpdated(result.cvUpdatedAt);
+      setSearch(result.search);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'No se pudo ejecutar la búsqueda laboral.');
+    } finally { setSearching(false); }
+  }
+
+  async function toggle24h() {
+    setSearching(true);
+    setMessage('');
+    try {
+      const result = await api.toggleJobSearch();
+      setUpdated(result.cvUpdatedAt);
+      setSearch(result.search);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'No se pudo cambiar el estado de búsqueda.');
+    } finally { setSearching(false); }
   }
 
   async function download() {
@@ -48,8 +91,8 @@ export function JobProfileView({ local }: { local: boolean }) {
 
   return <section className="cc-dashboard space-y-5" aria-label="Búsqueda laboral">
     <header className="cc-page-hero"><div>
-      <h1>Búsqueda laboral</h1>
-      <p className="cc-hero-description">CV, criterios de búsqueda y seguimiento de postulaciones.</p>
+      <h1>Búsqueda laboral 24 hs</h1>
+      <p className="cc-hero-description">Búsqueda continua en Bing, DuckDuckGo y mapa público, con envío automático de carta + CV.</p>
     </div></header>
     <div className="grid gap-4 md:grid-cols-2">
       <section className="rounded-2xl border border-stone-200 bg-white p-5">
@@ -64,23 +107,95 @@ export function JobProfileView({ local }: { local: boolean }) {
     <section className="rounded-2xl border border-stone-200 bg-white p-5 space-y-3">
       <h2 className="text-lg font-semibold">CV privado</h2>
       {local ? <>
-        <p>{updated ? `PDF guardado el ${new Date(updated).toLocaleDateString('es-AR')}.` : ready ? 'Todavía no hay un PDF cargado en esta PC.' : 'Consultando el CV guardado.'}</p>
-        <label className="block">
-          <span>{updated ? 'Reemplazar PDF' : 'Cargar PDF'}</span>
-          <input className="block mt-1" type="file" accept="application/pdf,.pdf" disabled={busy} onChange={event => {
-            const file = event.currentTarget.files?.[0];
-            event.currentTarget.value = '';
-            if (file) void upload(file);
-          }} />
-        </label>
-        {updated && <button type="button" className="cc-button" onClick={download}>Descargar PDF</button>}
-      </> : <p>Para guardar el CV en privado, abrí <a className="underline" href="http://127.0.0.1:39300">Central Comercial en tu PC</a>.</p>}
-      {message && <p role="status">{message}</p>}
+        <p>{updated ? `PDF guardado el ${new Date(updated).toLocaleDateString('es-AR')}. Los envíos automáticos adjuntan CV.pdf.` : ready ? 'Todavía no hay un PDF cargado. Cargá tu CV.pdf para activar el envío automático por correo.' : 'Consultando el CV guardado.'}</p>
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="block">
+            <span className="text-sm font-medium">{updated ? 'Reemplazar PDF' : 'Cargar PDF'}</span>
+            <input className="block mt-1" type="file" accept="application/pdf,.pdf" disabled={busy} onChange={event => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = '';
+              if (file) void upload(file);
+            }} />
+          </label>
+          {updated && <button type="button" className="cc-button" onClick={download}>Descargar PDF</button>}
+        </div>
+      </> : <p>La ficha de empleo está en modo solo lectura.</p>}
+      {message && <p role="status" className="text-sm text-stone-700">{message}</p>}
     </section>
-    <section className="rounded-2xl border border-stone-200 bg-white p-5 space-y-3">
-      <h2 className="text-lg font-semibold">Postulaciones e informes</h2>
-      <p>La carta se adapta a la vacante y el CV se envía a un correo de selección verificable. Si el portal es obligatorio, la postulación queda pendiente con su enlace.</p>
-      <a className="cc-button" href="https://mail.google.com/mail/#search/label%3Acentral-empleo" target="_blank" rel="noopener noreferrer">Abrir seguimiento en Gmail</a>
+    <section className="rounded-2xl border border-stone-200 bg-white p-5 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold">Postulaciones e informes 24 hs</h2>
+          <p className="text-sm text-stone-600">{search?.lastOutcome || 'La carta se adapta a cada organización y el CV se envía automáticamente a correos de selección.'}</p>
+        </div>
+        {local && (
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="cc-button" disabled={searching} onClick={runSearchNow}>
+              {searching ? 'Buscando...' : 'Buscar ahora'}
+            </button>
+            {search && (
+              <button type="button" className="cc-button" disabled={searching} onClick={toggle24h}>
+                {search.enabled ? 'Pausar 24 hs' : 'Activar 24 hs'}
+              </button>
+            )}
+            <a className="cc-button" href="https://mail.google.com/mail/#search/label%3Acentral-empleo" target="_blank" rel="noopener noreferrer">Abrir en Gmail</a>
+          </div>
+        )}
+      </div>
+      {search && (
+        <>
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-sm">
+            <div className="rounded-xl bg-stone-50 p-3 border border-stone-200">
+              <div className="text-stone-500">En cola</div>
+              <div className="text-lg font-semibold">{search.queueLength}</div>
+            </div>
+            <div className="rounded-xl bg-stone-50 p-3 border border-stone-200">
+              <div className="text-stone-500">Revisadas</div>
+              <div className="text-lg font-semibold">{search.pagesReviewed}</div>
+            </div>
+            <div className="rounded-xl bg-stone-50 p-3 border border-stone-200">
+              <div className="text-stone-500">Listas p/ enviar</div>
+              <div className="text-lg font-semibold">{search.counts.preparada}</div>
+            </div>
+            <div className="rounded-xl bg-stone-50 p-3 border border-stone-200">
+              <div className="text-stone-500">CV enviados</div>
+              <div className="text-lg font-semibold">{search.counts.enviada}</div>
+            </div>
+            <div className="rounded-xl bg-stone-50 p-3 border border-stone-200">
+              <div className="text-stone-500">Portal manual</div>
+              <div className="text-lg font-semibold">{search.counts.pendiente_portal}</div>
+            </div>
+          </div>
+          {search.applications.length > 0 && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm border-collapse">
+                <thead>
+                  <tr className="border-b border-stone-200 text-stone-500">
+                    <th className="py-2 pr-3">Organización</th>
+                    <th className="py-2 pr-3">Perfil</th>
+                    <th className="py-2 pr-3">Destino</th>
+                    <th className="py-2 pr-3">Estado</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {search.applications.map(item => (
+                    <tr key={item.id} className="border-b border-stone-100">
+                      <td className="py-2 pr-3 font-medium">
+                        <a href={item.sourceUrl} target="_blank" rel="noopener noreferrer" className="underline">{item.organization}</a>
+                      </td>
+                      <td className="py-2 pr-3 text-stone-600">{item.target === 'tucuman_salud' ? 'Tucumán Salud' : 'Remoto Español'}</td>
+                      <td className="py-2 pr-3">
+                        {item.email ? <span>{item.email}</span> : item.portalUrl ? <a href={item.portalUrl} target="_blank" rel="noopener noreferrer" className="underline">Abrir portal</a> : '—'}
+                      </td>
+                      <td className="py-2 pr-3">{statusLabels[item.status] || item.status}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
     </section>
   </section>;
 }

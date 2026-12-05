@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { directorMarkets, marketFor } from '../server/campaign-markets.js';
 import { mapDirectory, mapDiscoveryUrl, readMapDiscovery } from '../server/map-discovery.js';
+import { officialSourcesFor } from '../server/official-discovery.js';
 import { defaultGoal, goalCampaigns } from '../server/sales-director.js';
 
 test('el directorio cubre todos los mercados autorizados y pagina resultados', () => {
@@ -49,6 +50,9 @@ test('NeuroPlaneta descubre en Chile y entrega propuestas verificadas a ambos ej
   db.processSalesDirector();
   const campaign = raw.campaigns.find(c => c.appId === 'app-neuroplaneta')!;
   assert.ok(campaign);
+  campaign.researchSourceRetryByUrl = Object.fromEntries(
+    officialSourcesFor('neuroplaneta', 'Chile').map(source => [source.url, now.getTime() + 86_400_000]),
+  );
   raw.campaigns = [campaign];
   const emailSite = 'https://fundacioncorreo.cl/';
   const waSite = 'https://fundacionwa.cl/';

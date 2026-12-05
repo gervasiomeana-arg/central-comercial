@@ -10,11 +10,11 @@ import {goalCampaigns,defaultGoal,researchQueriesFor,promotionalTemplate} from '
 import {prospectQuery} from '../server/discovery-plan.js';
 import {extractContact} from '../server/public-web.js';
 
-async function withServer(local:boolean,run:(base:string,key:string)=>Promise<void>){
+async function withServer(local:boolean,run:(base:string,key:string)=>Promise<void>,monitor = !local){
  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'central-role-'));
  const port=await new Promise<number>(resolve=>{const socket=net.createServer();socket.listen(0,'127.0.0.1',()=>{const port=(socket.address() as net.AddressInfo).port;socket.close(()=>resolve(port));});});
  const key='isolated-worker-fixture-'.repeat(3);
- const child=spawn(process.execPath,['--import','tsx','server.ts'],{env:{...process.env,NODE_ENV:'production',CENTRAL_LOCAL_MODE:String(local),CENTRAL_DIAGNOSTIC_MODE:String(local),CENTRAL_DATA_DIR:directory,CHANNEL_TEST_WORKER_KEY:key,PORT:String(port)},stdio:['ignore','pipe','pipe']});
+ const child=spawn(process.execPath,['--import','tsx','server.ts'],{env:{...process.env,NODE_ENV:'production',CENTRAL_LOCAL_MODE:String(local),CENTRAL_CLOUD_MONITOR:String(monitor),CENTRAL_DIAGNOSTIC_MODE:String(local),CENTRAL_DATA_DIR:directory,CHANNEL_TEST_WORKER_KEY:key,PORT:String(port)},stdio:['ignore','pipe','pipe']});
  let errors='';child.stderr.on('data',data=>errors+=data);
  try{
   const base=`http://127.0.0.1:${port}`;let ready=false;
@@ -75,11 +75,24 @@ test('Funeraria participates in autonomous research, preserving IDs, history, co
 });
 
 
-test('preview and development are monitors too; only explicit local mode can execute',async()=>{
+test('unlocked execution runs by default; explicit monitor mode disables execution',async()=>{
  const {cloudMonitorMode}=await import('../server/execution-role.js');
- const previous=process.env.CENTRAL_LOCAL_MODE,mode=process.env.NODE_ENV;
- try{for(const env of ['production','development','test']){process.env.NODE_ENV=env;delete process.env.CENTRAL_LOCAL_MODE;assert.equal(cloudMonitorMode(),true);process.env.CENTRAL_LOCAL_MODE='true';assert.equal(cloudMonitorMode(),false);}}
- finally{if(previous===undefined)delete process.env.CENTRAL_LOCAL_MODE;else process.env.CENTRAL_LOCAL_MODE=previous;if(mode===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=mode;}
+ const previous=process.env.CENTRAL_LOCAL_MODE,mode=process.env.NODE_ENV,monitor=process.env.CENTRAL_CLOUD_MONITOR;
+ try{
+  for(const env of ['production','development','test']){
+   process.env.NODE_ENV=env;delete process.env.CENTRAL_LOCAL_MODE;delete process.env.CENTRAL_CLOUD_MONITOR;
+   assert.equal(cloudMonitorMode(),false);
+   process.env.CENTRAL_CLOUD_MONITOR='true';
+   assert.equal(cloudMonitorMode(),true);
+   process.env.CENTRAL_LOCAL_MODE='true';
+   assert.equal(cloudMonitorMode(),false);
+  }
+ }
+ finally{
+  if(previous===undefined)delete process.env.CENTRAL_LOCAL_MODE;else process.env.CENTRAL_LOCAL_MODE=previous;
+  if(mode===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=mode;
+  if(monitor===undefined)delete process.env.CENTRAL_CLOUD_MONITOR;else process.env.CENTRAL_CLOUD_MONITOR=monitor;
+ }
 });
 
 test('the cloud OpenJarvis bridge requires admin authentication and its own key', async () => {

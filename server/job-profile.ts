@@ -1,19 +1,44 @@
-import express, { type Router } from 'express';
+import express, { type Express, type Router } from 'express';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { DATA_DIR } from './data-directory.js';
-import { localOperationsEnabled } from './execution-role.js';
+import { cloudMonitorMode } from './execution-role.js';
+import { workerAuthorized } from './channelTests.js';
+import { getJobProfileSummary, promotePreparedJobApplications, runJobSearchCycle, toggleJobSearchEnabled } from './job-search.js';
 
-const profilePath = path.join(DATA_DIR, 'empleo-privado', 'CV.pdf');
+const profilePath = () => path.join(DATA_DIR, 'empleo-privado', 'CV.pdf');
 const pdfHeader = Buffer.from('%PDF-');
 const maxPdfSize = 5 * 1024 * 1024;
 
-export function registerJobProfileRoutes(router: Router) {
+async function cvUpdatedAtIso(): Promise<string | null> {
+  try {
+    const info = await fs.stat(profilePath());
+    return info.mtime.toISOString();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+export function registerJobProfileRoutes(app: Express, router: Router) {
+  app.get('/api/job-profile/worker/cv', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.set('X-Content-Type-Options', 'nosniff');
+    if (!workerAuthorized(req.headers.authorization)) {
+      res.status(401).json({ error: 'Ejecutor no autorizado.' });
+      return;
+    }
+    res.type('application/pdf');
+    res.sendFile(profilePath(), { dotfiles: 'allow' }, error => {
+      if (error && !res.headersSent) res.status(404).json({ error: 'CV no cargado.' });
+    });
+  });
+
   router.use('/job-profile', (_req, res, next) => {
     res.set('Cache-Control', 'no-store');
-    if (!localOperationsEnabled()) {
-      res.status(403).json({ error: 'La ficha de empleo se administra en tu PC.' });
+    if (cloudMonitorMode()) {
+      res.status(403).json({ error: 'La ficha de empleo está en modo solo lectura.' });
       return;
     }
     next();
@@ -21,11 +46,27 @@ export function registerJobProfileRoutes(router: Router) {
 
   router.get('/job-profile', async (_req, res, next) => {
     try {
-      const info = await fs.stat(profilePath);
-      res.json({ cvUpdatedAt: info.mtime.toISOString() });
+      res.json({ cvUpdatedAt: await cvUpdatedAtIso(), search: getJobProfileSummary() });
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') res.json({ cvUpdatedAt: null });
-      else next(error);
+      next(error);
+    }
+  });
+
+  router.post('/job-profile/search', async (_req, res, next) => {
+    try {
+      const search = await runJobSearchCycle(undefined, true);
+      res.json({ cvUpdatedAt: await cvUpdatedAtIso(), search: search || getJobProfileSummary() });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post('/job-profile/toggle', async (_req, res, next) => {
+    try {
+      const search = toggleJobSearchEnabled();
+      res.json({ cvUpdatedAt: await cvUpdatedAtIso(), search });
+    } catch (error) {
+      next(error);
     }
   });
 
@@ -35,12 +76,14 @@ export function registerJobProfileRoutes(router: Router) {
       res.status(400).json({ error: 'Elegí un PDF válido de hasta 5 MB.' });
       return;
     }
-    const temp = path.join(path.dirname(profilePath), `${randomUUID()}.tmp`);
+    const target = profilePath();
+    const temp = path.join(path.dirname(target), `${randomUUID()}.tmp`);
     try {
-      await fs.mkdir(path.dirname(profilePath), { recursive: true, mode: 0o700 });
+      await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
       await fs.writeFile(temp, req.body, { flag: 'wx', mode: 0o600 });
-      await fs.rename(temp, profilePath);
-      res.json({ cvUpdatedAt: (await fs.stat(profilePath)).mtime.toISOString() });
+      await fs.rename(temp, target);
+      promotePreparedJobApplications();
+      res.json({ cvUpdatedAt: (await fs.stat(target)).mtime.toISOString(), search: getJobProfileSummary() });
     } catch (error) {
       await fs.rm(temp, { force: true }).catch(() => {});
       next(error);
@@ -49,7 +92,7 @@ export function registerJobProfileRoutes(router: Router) {
 
   router.get('/job-profile/cv', (_req, res) => {
     res.set('X-Content-Type-Options', 'nosniff');
-    res.download(profilePath, 'CV.pdf', error => {
+    res.download(profilePath(), 'CV.pdf', error => {
       if (error && !res.headersSent) res.status(404).json({ error: 'Todavía no hay un CV cargado.' });
     });
   });

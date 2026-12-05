@@ -13,6 +13,7 @@ import { workerAuthorized } from './channelTests.js';
 import { accountingDay } from '../src/ledger.js';
 import { normalize } from './sales-director.js';
 import { verifiedPriceSummary } from './commercial-catalog.js';
+import { claimJobApplicationEmail, completeJobApplicationEmail, hasEligibleJobApplicationEmail } from './job-search.js';
 import type { Application, Contact, Conversation, Message } from '../src/types.js';
 
 const whatsappInvitations = {
@@ -44,10 +45,10 @@ function worker(id: string) {
   db.commercialEmailHeartbeat(id, status.send, status.read, status.sender!);
   return status;
 }
-export function claimCommercialEmail(id: string, now = new Date(), supportsPromoVideo = false) {
+export function claimCommercialEmail(id: string, now = new Date(), supportsPromoVideo = false, supportsJobCv = false) {
   const status = worker(id);
   const job = selectCommercialEmail(status, now, true, supportsPromoVideo);
-  if (!job) return null;
+  if (!job) return supportsJobCv && status.send ? claimJobApplicationEmail(id, now) : null;
   const {conv, msg, recipient, campaign, replying, app, contact, discoveredPromotion, video} = job;
   if (video) {
     msg.promoVideoId = video.id;
@@ -69,7 +70,8 @@ export function claimCommercialEmail(id: string, now = new Date(), supportsPromo
 }
 
 export function hasEligibleCommercialEmail(now: Date) {
-  return Boolean(selectCommercialEmail(db.getCommercialEmailStatus(), now, false));
+  return Boolean(selectCommercialEmail(db.getCommercialEmailStatus(), now, false)) ||
+    Boolean(db.getCommercialEmailStatus().send && hasEligibleJobApplicationEmail(now));
 }
 
 function selectCommercialEmail(status: ReturnType<typeof db.getCommercialEmailStatus>, now: Date, claim: boolean, supportsPromoVideo = true) {
@@ -138,6 +140,9 @@ function selectCommercialEmail(status: ReturnType<typeof db.getCommercialEmailSt
   return null;
 }
 export function completeCommercialEmail(input: any) {
+  if (typeof input?.conversationId === 'string' && input.conversationId.startsWith('job-')) {
+    return completeJobApplicationEmail(input);
+  }
   const conv = db.getConversationById(input.conversationId), msg = conv?.messages.find(m => m.id === input.messageId);
   if (!conv || !msg || !input.lease || msg.sendLease !== hash(input.lease) || msg.sendWorker !== input.workerId) throw new Error('Intento no válido.');
   if (msg.status === 'aceptado_proveedor' || msg.status === 'fallido') return { success: true };
@@ -363,7 +368,7 @@ export function registerCommercialEmailRoutes(app: Express) {
         case 'claim': {
           const at = new Date().toISOString();
           try {
-            const job = claimCommercialEmail(data.workerId, new Date(), data.supportsPromoVideo === true);
+            const job = claimCommercialEmail(data.workerId, new Date(), data.supportsPromoVideo === true, data.supportsJobCv === true);
             dispatchCheck = {at, outcome:job ? 'job' : 'empty'};
             return res.json({job});
           } catch (error) {

@@ -10,7 +10,7 @@ import { PcRecordsRelay, registerPcRecordsRoutes, registerPcRecordsUploadParser 
 
 test('Publish exige una cuenta de Google verificada y autorizada antes de abrir el resumen', async t => {
   const settings = {
-    CENTRAL_LOCAL_MODE: 'false', CENTRAL_CLOUD_OPERATIONS: 'false',
+    CENTRAL_LOCAL_MODE: 'false', CENTRAL_CLOUD_OPERATIONS: 'false', CENTRAL_CLOUD_MONITOR: 'true',
     GOOGLE_CLIENT_ID: 'fixture.apps.googleusercontent.com', GOOGLE_CLIENT_SECRET: 'fixture-secret',
     GOOGLE_ADMIN_EMAIL: 'owner@example.com', CHANNEL_TEST_WORKER_KEY: 'fixture-worker-key'.repeat(3),
   };

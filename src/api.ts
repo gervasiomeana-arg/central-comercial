@@ -90,9 +90,43 @@ async function jobCvRequest(options?: RequestInit) {
   return response;
 }
 
+export interface JobSearchSummary {
+  enabled: boolean;
+  queueLength: number;
+  pagesReviewed: number;
+  lastRunAt: string | null;
+  lastOutcome: string;
+  counts: {
+    total: number;
+    preparada: number;
+    encontrada: number;
+    enviada: number;
+    pendiente_portal: number;
+    fallido: number;
+  };
+  applications: Array<{
+    id: string;
+    target: 'tucuman_salud' | 'remoto_es';
+    organization: string;
+    role: string;
+    email?: string;
+    portalUrl?: string;
+    sourceUrl: string;
+    subject: string;
+    coverLetter: string;
+    status: string;
+    createdAt: string;
+    updatedAt: string;
+    sentAt?: string;
+    serviceError?: string;
+  }>;
+}
+
 export const api = {
-  getJobProfile: () => fetchJson<{ cvUpdatedAt: string | null }>('/api/job-profile'),
-  uploadJobCv: async (file: File): Promise<{ cvUpdatedAt: string }> =>
+  getJobProfile: () => fetchJson<{ cvUpdatedAt: string | null; search?: JobSearchSummary }>('/api/job-profile'),
+  triggerJobSearch: () => fetchJson<{ cvUpdatedAt: string | null; search: JobSearchSummary }>('/api/job-profile/search', { method: 'POST', body: '{}' }),
+  toggleJobSearch: () => fetchJson<{ cvUpdatedAt: string | null; search: JobSearchSummary }>('/api/job-profile/toggle', { method: 'POST', body: '{}' }),
+  uploadJobCv: async (file: File): Promise<{ cvUpdatedAt: string; search?: JobSearchSummary }> =>
     (await jobCvRequest({ method: 'PUT', headers: { 'Content-Type': 'application/pdf' }, body: file })).json(),
   downloadJobCv: async () => (await jobCvRequest()).blob(),
   getPcRecords: () => fetchJson<import('./pc-records-types.js').PcRecordsStatus>('/api/pc-records'),

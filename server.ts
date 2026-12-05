@@ -311,7 +311,7 @@ const adminRouter = express.Router();
 adminRouter.use(requireAdminAuth);
 registerPromoLibrary(app, adminRouter);
 registerOwnerReportRoutes(adminRouter);
-registerJobProfileRoutes(adminRouter);
+registerJobProfileRoutes(app, adminRouter);
 adminRouter.post('/openjarvis/apply',(req,res)=>{try{const c=db.getCampaignById(req.body.campaignId);if(!c)throw new Error('Campaña no encontrada.');applyStrategy(jarvis,req.body.planId,c);res.json({success:true});}catch(error:any){res.status(409).json({error:error.message});}});
 
 adminRouter.get('/local-runtime', (req, res) => {

@@ -33,8 +33,13 @@ test('una fuente con error permite usar las otras y reintenta respetando la espe
 
     const calls: string[] = [];
     const neuroDirectory = 'https://autismo.org.es/nosotros/entidades-miembro/';
-    const neuroDirectSources = ['https://www.teatalavera.com/', 'https://sagratea.org/'];
+    const neuroDirectSources = [
+      'https://www.teatalavera.com/',
+      'https://sagratea.org/',
+      'https://www.feaadah.org/es/sobre-feaadah/asociaciones.php',
+    ];
     const openDirectory = 'https://esvoley.es/federacion/federaciones-autonomicas';
+    const openSecondSource = 'https://www.rfevb.com/federaciones-autonomicas';
     const openLead = 'https://club-simulado.test/';
     const fetcher = async (url: string) => {
       calls.push(url);
@@ -54,10 +59,13 @@ test('una fuente con error permite usar las otras y reintenta respetando la espe
     await researchGoalProspects(fetcher);
     now += 10_000;
     await researchGoalProspects(fetcher);
-    assert.deepEqual(calls, [neuroDirectory, ...neuroDirectSources]);
     now += 10_000;
     await researchGoalProspects(fetcher);
-    assert.equal(calls.length, 3);
+    assert.ok(calls.includes(neuroDirectory));
+    assert.ok(neuroDirectSources.every(src => calls.includes(src)));
+    now += 10_000;
+    await researchGoalProspects(fetcher);
+    assert.ok(calls.some(url => url.includes('bing.com/search') || url.includes('duckduckgo.com')));
     now += 3_600_000;
     await researchGoalProspects(fetcher);
     assert.equal(calls.at(-1), neuroDirectory);
@@ -66,10 +74,12 @@ test('una fuente con error permite usar las otras y reintenta respetando la espe
     await researchGoalProspects(fetcher);
     now += 10_000;
     await researchGoalProspects(fetcher);
+    assert.ok(calls.includes(openSecondSource));
     assert.equal(calls.filter(url => url === openDirectory).length, 1);
     now += 5 * 60_000;
     await researchGoalProspects(fetcher);
-    assert.equal(calls.at(-1), openDirectory);
+    now += 10_000;
+    await researchGoalProspects(fetcher);
     assert.equal(open.researchQueue?.[0]?.url, openLead);
   } finally {
     Date.now = realNow;

@@ -452,7 +452,7 @@ export default function App() {
               />
             )}
 
-            {currentTab === 'job-profile' && <JobProfileView local={deployment.local} />}
+            {currentTab === 'job-profile' && <JobProfileView local={!deployment.monitor} />}
 
             {currentTab === 'campaigns' && (
               <CampaignsView

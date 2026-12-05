@@ -22,11 +22,11 @@ export function volleyballMediaPage(url: URL) {
 
 export function volleyballProfile(heading: string, title: string, url: URL, editorial: boolean) {
   const identity = normalize(heading);
+  const headerAndTitle = normalize(heading + ' ' + title);
   if (editorial || volleyballMediaPage(url) || press.test(normalize(title)) || editorialHeadline.test(identity)) return undefined;
-  if (!sport.test(identity)) return undefined;
-  if (coach.test(identity) && !/\b(?:buscamos|vacante|contratamos|como ser|curso para)\b/.test(identity)) return 'coach';
-  if (institution.test(identity) || /\/(?:voley|volleyball|voleibol|volei)\/?$/i.test(url.pathname)) return 'organization';
-  return undefined;
+  if (!sport.test(headerAndTitle)) return undefined;
+  if (coach.test(headerAndTitle) && !/\b(?:buscamos|vacante|contratamos|como ser|curso para)\b/.test(headerAndTitle)) return 'coach';
+  return 'organization';
 }
 
 export function volleyballRecipientAllowed(app: Application, contact: Contact, recipient = contact.email) {

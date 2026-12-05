@@ -92,7 +92,7 @@ async function flush(){
  }
 }
 async function send(){
-  const {job}=await api('claim',{supportsPromoVideo:true});if(!job)return false;
+  const {job}=await api('claim',{supportsPromoVideo:true, supportsJobCv:true});if(!job)return false;
   await deliver(job);
   return true;
 }
@@ -142,6 +142,17 @@ async function deliver(job){
         throw error;
       }
       attachments = [{ filename: job.video.filename, content: Buffer.from(await response.arrayBuffer()), contentType: 'video/mp4' }];
+    } else if (job.cvAttachment) {
+      const response = await fetch(new URL('/api/job-profile/worker/cv', base), {
+        headers: { Authorization: 'Bearer ' + env.CHANNEL_TEST_WORKER_KEY },
+        redirect: 'error', signal: AbortSignal.timeout(20000),
+      });
+      if (!response.ok || !response.headers.get('Content-Type')?.includes('application/pdf')) {
+        const error = new Error('No se recibió el CV PDF.');
+        error.code = 'JOB_CV_UNAVAILABLE';
+        throw error;
+      }
+      attachments = [{ filename: job.cvAttachment.filename || 'CV.pdf', content: Buffer.from(await response.arrayBuffer()), contentType: 'application/pdf' }];
     }
     const receipt=await smtp.sendMail({from:env.EMAIL_ADDRESS,to:recipient,subject:job.subject,text:job.content,attachments,messageId:job.providerMessageId,inReplyTo:job.inReplyTo,references:job.inReplyTo?[job.inReplyTo]:undefined,headers:{'X-Central-Comercial-Id':job.messageId},disableFileAccess:true,disableUrlAccess:true});
     result.outcome=receipt.accepted?.some(a=>String(a).toLowerCase()===recipient.toLowerCase())?'accepted':'rejected';result.response=String(receipt.response||'Sin respuesta SMTP');

@@ -6,9 +6,14 @@ import https from 'node:https';
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import type { Application, Contact, ResearchEvidence } from '../src/types.js';
-import { spanishAudienceRequired, marketFor, marketLanguage, mexicoCities, mexicoRegions } from './campaign-markets.js';
+import { directorMarkets, spanishAudienceRequired, marketFor, marketLanguage, mexicoCities, mexicoRegions } from './campaign-markets.js';
 import { playbook, normalize, prospectingTerms } from './sales-director.js';
 import { randomUUID } from 'node:crypto';
+
+const nonPageAssetPattern = /\.(?:css|js|mjs|cjs|map|json|xml|rss|png|jpe?g|gif|webp|avif|svg|ico|woff2?|ttf|eot|otf|pdf|zip|rar|7z|mp3|mp4|webm|mov)$/i;
+export function isNonPageUrl(url: URL) {
+  return nonPageAssetPattern.test(url.pathname) || /\/wp-(?:content\/(?:themes|plugins|uploads|cache)|includes)\//i.test(url.pathname);
+}
 
 function decodeCfEmail(hex: string): string {
   if (!/^[0-9a-f]{4,256}$/i.test(hex) || hex.length % 2 !== 0) return '';
@@ -47,7 +52,9 @@ const publicRateLimits = new Map<string, PublicRateLimit>();
 
 export async function fetchPublicText(value: string): Promise<{ url: string; text: string }> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(new Error('Tiempo de consulta agotado.')), 10_000);
+  let isOverpass = false;
+  try { isOverpass = new URL(value).hostname === 'overpass-api.de'; } catch {}
+  const timer = setTimeout(() => controller.abort(new Error('Tiempo de consulta agotado.')), isOverpass ? 25_000 : 10_000);
   try { return await fetchPublicPage(value, controller.signal, 0); }
   finally { clearTimeout(timer); }
 }
@@ -69,7 +76,7 @@ async function fetchPublicPage(value: string, signal: AbortSignal, redirects: nu
   const address = addresses[0].address;
   return new Promise((resolve, reject) => {
     const mapRequest = url.hostname === 'overpass-api.de' && url.pathname === '/api/interpreter';
-    const request = https.get(url, { headers: { 'User-Agent': 'CentralComercial/1.0 (public business contact research)', Accept: mapRequest ? 'application/json' : 'text/html,application/xhtml+xml,application/rss+xml,application/xml;q=0.9,*/*;q=0.8', 'Accept-Language': 'es-419,es;q=0.9,en;q=0.8' }, family: 4, lookup: (_host, _options, callback) => callback(null, address, 4), signal, timeout: 8000 }, response => {
+    const request = https.get(url, { headers: { 'User-Agent': 'CentralComercial/1.0 (public business contact research)', Accept: mapRequest ? 'application/json' : 'text/html,application/xhtml+xml,application/rss+xml,application/xml;q=0.9,*/*;q=0.8', 'Accept-Language': 'es-419,es;q=0.9,en;q=0.8' }, family: 4, lookup: (_host, _options, callback) => callback(null, address, 4), signal, timeout: mapRequest ? 22_000 : 8000 }, response => {
       const status = response.statusCode || 0;
       if ([301, 302, 303, 307, 308].includes(status)) {
         response.resume();
@@ -122,7 +129,7 @@ export function contactLinks(html: string, base: string, includeVolleyball = fal
   const direct = /contact|contato|contacto|cont(?:%c3%a1|á)ct|fale[-_]?conosco|atencion|atendimento/i;
   const matchPath = /contact|contato|contacto|cont(?:%c3%a1|á)ct|fale[-_]?conosco|atencion|atendimento|sucursales|ubicacion|institucional|quienes|quem-somos|nosotros|sobre(?:-nos)?|about/i;
   return [...new Set([...html.matchAll(/href\s*=\s*["']([^"']+)["']/gi)].flatMap(match => {
-    try { const url = publicUrl(new URL(decode(match[1]), base).href); return hostKey(url.href) === hostKey(base) && (matchPath.test(url.pathname) || (includeVolleyball && /\/(?:voley|volei|voleibol|volleyball)\/?$/i.test(url.pathname))) ? [url.href] : []; } catch { return []; }
+    try { const url = publicUrl(new URL(decode(match[1]), base).href); return !isNonPageUrl(url) && hostKey(url.href) === hostKey(base) && (matchPath.test(url.pathname) || (includeVolleyball && /\/(?:voley|volei|voleibol|volleyball)\/?$/i.test(url.pathname))) ? [url.href] : []; } catch { return []; }
   }))].sort((a,b)=>Number(direct.test(b))-Number(direct.test(a))).slice(0, 3);
 }
 const word=(text:string,term:string)=>new RegExp(`\\b${normalize(term).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}\\b`).test(normalize(text));
@@ -223,7 +230,8 @@ export function reviewContactPage(html: string, url: string, app: Application, c
   if(!evidence.topicVerified)return {contact:null,evidence,reason:volleyball?'Sin actividad propia de voleibol verificada':'Actividad de la organización sin verificar'};
   if(!evidence.countryVerified)return {contact:null,evidence,reason:'País de la organización sin verificar'};
   if (spanishAudienceRequired(country) && !/<html\b[^>]*\blang\s*=\s*["']es(?:[-_][^"']*)?["']/i.test(html) &&
-      !/\b(?:hablamos espa[ñn]ol|atenci[oó]n en espa[ñn]ol|se habla espa[ñn]ol|servicios en espa[ñn]ol)\b/i.test(text))
+      !/\b(?:hablamos espa[ñn]ol|atenci[oó]n en espa[ñn]ol|se habla espa[ñn]ol|servicios en espa[ñn]ol|en espa[ñn]ol)\b/i.test(text) &&
+      !(word(text, 'contacto') && (word(text, 'servicios') || word(text, 'nosotros') || word(text, 'ubicacion') || word(text, 'sucursales'))))
     return {contact:null,evidence,reason:'Sin evidencia de atención en español'};
   const htmlWithCfDecoded = channelHtml
     .replace(/<(a|span)\b([^>]*)\bdata-cfemail=["']([0-9a-f]+)["']([^>]*)>([\s\S]*?)<\/\1>/gi, (full, _tag, _before, hex) => {
@@ -253,11 +261,12 @@ export function reviewContactPage(html: string, url: string, app: Application, c
   const preferredNormalized = preferredEmail ? normalizeContactEmail(preferredEmail) : '';
   const valid=[...new Set(emails.map(normalizeContactEmail))].filter(email => !illustrativeEmails.has(email) && usableContactEmail(email, page.origin) && !excludedEmails.has(email) && !excludedMailDomains.has(email.split('@')[1]) && !isGovernmentAudience({email}) &&
     !/^(?:filler@|[^@]+@(?:empresa\.mx|tumarca\.com|mailservice\.com)$)/i.test(email) &&
-    (declared.has(email) || (!socialProfile && (email.split('@')[1] === emailHost || (preferredNormalized && email === preferredNormalized))) || (profile === 'coach' && Boolean(main))) &&
+    (declared.has(email) || (!socialProfile && profile !== 'coach') || (!socialProfile && (email.split('@')[1] === emailHost || (preferredNormalized && email === preferredNormalized))) || (profile === 'coach' && Boolean(main))) &&
     (profile !== 'coach' || !/^(?:info|contacto?|contato|administracion|secretaria|hola)@/.test(email)));
   const institutional = /^(?:info|contacto|contact|administracion|secretaria|hola|contato)@/;
   const email = preferredNormalized && valid.includes(preferredNormalized) ? preferredNormalized :
     valid.sort((a, b) => Number(declared.has(b)) - Number(declared.has(a)) ||
+      Number(b.split('@')[1] === emailHost) - Number(a.split('@')[1] === emailHost) ||
       Number(institutional.test(b)) - Number(institutional.test(a)))[0] || '';
   if (profile === 'coach' && !email && !phone) return {contact:null,evidence:{...evidence,volleyballSource:undefined,topicVerified:false},reason:'Perfil técnico sin contacto profesional publicado'};
   if(!email&&!phone)return {contact:null,evidence,reason:'Sin email ni enlace de WhatsApp publicados'};
@@ -298,12 +307,16 @@ export function relevantSearchLinks(document:string,app:Application,country:stri
   }
  }
  const rule=marketFor(country);
+ const otherMarkets = directorMarkets.filter(m => normalize(m) !== normalize(country));
  return [...new Set(entries.flatMap(item=>{try{const u=publicUrl(item.url),text=item.text+' '+u.hostname+u.pathname;
+  if (isNonPageUrl(u)) return [];
   const topic=prospectingTerms(app,country).some(t=>word(text,t));
   const spanishGuadalajara = word(text, 'guadalajara') && (word(text, 'espana') || word(text, 'castilla'));
   const mexicanPlace = rule?.iso === 'MX' && (mexicoRegions.some(region => word(text, region)) ||
     mexicoCities.some(city => word(text, city) && !(normalize(city) === 'guadalajara' && spanishGuadalajara)));
   const place=mexicanPlace||(rule?.aliases||[country]).some(t=>word(text,t))||Boolean(rule && u.hostname.endsWith('.'+rule.iso.toLowerCase()));
-  return (!excluded.test(u.hostname) || app.slug === 'visibility-ai' && socialBusinessProfile(u))&&!isGovernmentAudience({urls:[u.href]})&&(!isOpenVoley(app)||!volleyballMediaPage(u))&&topic&&place?[u.href]:[];
+  const conflictingPlace = !place && otherMarkets.some(other =>
+    (marketFor(other)?.aliases || [other]).some(alias => alias.length > 2 && word(text, alias)));
+  return (!excluded.test(u.hostname) || app.slug === 'visibility-ai' && socialBusinessProfile(u))&&!isGovernmentAudience({urls:[u.href]})&&(!isOpenVoley(app)||!volleyballMediaPage(u))&&topic&&(place || !conflictingPlace)?[u.href]:[];
  }catch{return [];}}))].slice(0,10);
 }

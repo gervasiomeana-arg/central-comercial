@@ -7,6 +7,7 @@ import type { PromotionCapacity } from './campaign-preparation.js';
 import {intelligenceCycle} from './intelligence-cycle.js';
 import { cloudBatchesEnabled, cloudMonitorMode, diagnosticMode } from './execution-role.js';
 import { batchWindow, type CommercialBatch } from './batch-window.js';
+import { runJobSearchCycle } from './job-search.js';
 const batchWindowActive = (phase: CommercialBatch) => batchWindow() === phase;
 
 class CommercialScheduler {
@@ -129,9 +130,11 @@ class CommercialScheduler {
           emptySearches = 0;
         }
       }
-      if (createdOrReused > 0 &&
-          !db.getSchedulerState().automationsPaused && !this.isProcessing) {
-        this.prepareEligibleCampaigns();
+      if (createdOrReused > 0 && !db.getSchedulerState().automationsPaused) {
+        if (!this.isProcessing) this.prepareEligibleCampaigns();
+        else setTimeout(() => {
+          if (!this.isProcessing && !db.getSchedulerState().automationsPaused) this.prepareEligibleCampaigns();
+        }, 250);
       }
     } finally {
       this.localResearchRunning = false;
@@ -196,6 +199,9 @@ class CommercialScheduler {
       if (!phase || phase === 'buscar') {
         if (!phase) {
           void this.runLocalResearchCycle();
+          void runJobSearchCycle().catch(error => {
+            db.addLog('warning', 'sistema', 'Ciclo de búsqueda laboral en espera.', { error: String(error) }, false);
+          });
           void maintainCampaignContacts().then(changed => {
             if (changed && !db.getSchedulerState().automationsPaused && !this.isProcessing) {
               this.prepareEligibleCampaigns();
