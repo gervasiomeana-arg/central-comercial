@@ -1,5 +1,5 @@
 import type {Application,Campaign} from '../src/types.js';
-import { marketFor, marketLanguage } from './campaign-markets.js';
+import { internationalMarket, marketFor, marketLanguage } from './campaign-markets.js';
 import {normalize,researchQueriesFor,prospectingTerms} from './sales-director.js';
 export function prospectQuery(query:string,app:Application,country:string){
  const q=normalize(query),name=normalize(app.slug+' '+app.name);
@@ -35,7 +35,7 @@ export function searchRequest(query:string,country:string,html=false){
  const entry=marketFor(country);
  const language=marketLanguage(country).split('-')[0];
  const languageMarkets: Record<string,string> = { en:'en-US', fr:'fr-CA', nl:'nl-NL', es:'es-US' };
- const market=markets[normalize(country)]||[entry && ['US','CA','ES'].includes(entry.iso)?language+'-'+entry.iso:languageMarkets[language]||'en-US','wt-wt'];
+ const market=markets[normalize(country)] || (entry && internationalMarket(country) ? [language + '-' + entry.iso, (entry.iso === 'GB' ? 'uk' : entry.iso.toLowerCase()) + '-' + language] : undefined) ||[entry && ['US','CA','ES'].includes(entry.iso)?language+'-'+entry.iso:languageMarkets[language]||'en-US','wt-wt'];
  const url=new URL(html?'https://html.duckduckgo.com/html/':'https://www.bing.com/search');
  url.searchParams.set('q',query);
  if(html)url.searchParams.set('kl',market[1]);else{const cc=market[0].split('-')[1];if(cc)url.searchParams.set('cc',cc);url.searchParams.set('mkt',market[0]);url.searchParams.set('setlang',market[0]);}

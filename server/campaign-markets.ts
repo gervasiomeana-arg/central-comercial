@@ -16,6 +16,15 @@ const entries: [string, string, MarketLanguage, string?][] = [
   ['San Vicente y las Granadinas','VC','en','1784'], ['Trinidad y Tobago','TT','en','1868'],
 ];
 
+const internationalEntries: typeof entries = [
+  ['Reino Unido', 'GB', 'en', '44'], ['Irlanda', 'IE', 'en', '353'],
+  ['Australia', 'AU', 'en', '61'], ['Nueva Zelanda', 'NZ', 'en', '64'],
+  ['Francia', 'FR', 'fr', '33'], ['Bélgica', 'BE', 'fr', '32'],
+  ['Suiza', 'CH', 'fr', '41'],
+];
+const internationalCodes = new Set(internationalEntries.map(([, iso]) => iso));
+const internationalApps = new Set(['open-voley', 'neuroplaneta']);
+
 export const northAmericanMarkets = ['México', 'Estados Unidos', 'Canadá'];
 const priorityDirectorMarkets = [
   'México', 'Estados Unidos', 'Canadá',
@@ -25,15 +34,18 @@ const priorityDirectorMarkets = [
 ];
 export const spanishAudienceRequired = (country: string) => ['US', 'CA'].includes(marketFor(country)?.iso || '');
 export const americanMarkets = entries.map(([name]) => name);
-export const directorMarkets = [...new Set([...priorityDirectorMarkets, ...americanMarkets])];
+export const directorMarkets = [...new Set([...priorityDirectorMarkets, ...americanMarkets, ...internationalEntries.map(([name]) => name)])];
 const englishNames = new Intl.DisplayNames('en', { type: 'region' });
-const markets = new Map([...entries, ['España','ES','es','34'] as typeof entries[number]].map(([name, iso, language, prefix]) => [
-  normalize(name), { name, iso, language, prefix, aliases: [name, englishNames.of(iso) || name] },
+const frenchNames = new Intl.DisplayNames('fr', { type: 'region' });
+const markets = new Map([...entries, ...internationalEntries, ['España','ES','es','34'] as typeof entries[number]].map(([name, iso, language, prefix]) => [
+  normalize(name), { name, iso, language, prefix, aliases: [name, englishNames.of(iso) || name, frenchNames.of(iso) || name] },
 ]));
 export const marketFor = (country: string) => markets.get(normalize(country || '').trim());
+export const internationalMarket = (country: string) => internationalCodes.has(marketFor(country)?.iso || '');
 export const marketLanguage = (country: string) => spanishAudienceRequired(country) ? 'es' : marketFor(country)?.language || 'es';
 export const marketSearchName = (country: string) => {
   const market = marketFor(country);
+  if (market?.language === 'fr') return market.aliases[2];
   return market?.language === 'en' || market?.language === 'nl' ? market.aliases[1] : country;
 };
 
@@ -42,6 +54,7 @@ export const campaignCountryAllowed = (app: string | { id: string; slug: string 
   const key = typeof app === 'string' ? app.replace(/^app-/, '') : app.slug;
   const market = marketFor(country);
   if (key === 'funeraria') return market?.iso === 'MX';
+  if (internationalMarket(country)) return internationalApps.has(key);
   return !generalApps.has(key) || Boolean(market);
 };
 

@@ -1,3 +1,4 @@
+import { internationalMarket } from './campaign-markets.js';
 import { getPromoVideo } from './promo-library.js';
 import { campaignAudienceAllowed } from './campaign-audience.js';
 import { accountingDay } from '../src/ledger.js';
@@ -7,7 +8,7 @@ import {randomUUID,createHash} from 'node:crypto';
 import type {Express} from 'express';
 import {db} from './db.js';
 import {workerAuthorized,TEST_RECIPIENTS} from './channelTests.js';
-import {campaignWhatsAppPaused,whatsappCampaignEligible,whatsappPhone} from '../src/whatsapp-policy.js';
+import { whatsappAuthorized,campaignWhatsAppPaused,whatsappCampaignEligible,whatsappPhone} from '../src/whatsapp-policy.js';
 import { priorMonthlyPromotions } from './campaign-preparation.js';
 import {replyDecision,currentReplyText,dailyCommercialDigest} from './commercial-email.js';
 const hash=(s:string)=>createHash('sha256').update(s).digest('hex');
@@ -75,6 +76,7 @@ function* eligibleWhatsApp(now: Date, promotionsOnly = false, supportsPromoVideo
    if (campaignWhatsAppPaused && (conv.campaignId || !reply)) continue;
    if(reply){if(!report.goal.answerEmail||msg.reviewStatus!=='approved')continue;}
    else{
+    if (internationalMarket(contact.country) && !whatsappAuthorized(contact, now)) continue;
     if ((campaign?.goalMonth && campaign.language !== contact.language) || !campaignAudienceAllowed(app, contact) || contact.status === 'cliente') continue;
     const reviewedAt = Date.parse(contact.sourceReviewDate);
     if (!contact.source?.trim() || !Number.isFinite(reviewedAt) || reviewedAt > now.getTime()) continue;
