@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import dns from 'node:dns/promises';
 import path from 'node:path';
-import { americanMarkets, directorMarkets, mexicoRegions } from '../server/campaign-markets.js';
+import { americanMarkets, directorMarkets, internationalMarket, mexicoRegions } from '../server/campaign-markets.js';
 import { accountingDay } from '../src/ledger.js';
 import { createFuneralShiftPilot, defaultGoal, goalProgress, goalCampaigns, validateGoal } from '../server/sales-director.js';
 import { commercialCatalog } from '../server/commercial-catalog.js';
@@ -35,11 +35,24 @@ test('el alcance cubre América y reserva Funeraria Control exclusivamente para 
   assert.equal(new Set(americanMarkets).size, 35);
   assert.equal(new Set(mexicoRegions).size, 32);
   const campaigns = goalCampaigns(goal, apps, [], now);
-  assert.equal(campaigns.length, 109);
+  assert.equal(campaigns.length, 109 + 2 * directorMarkets.filter(internationalMarket).length);
   for (const app of apps) {
     const countries = campaigns.filter(c => c.appId === app.id).map(c => c.country);
-    assert.deepEqual(countries, app.slug === 'funeraria' ? ['México'] : directorMarkets);
+    assert.deepEqual(countries, app.slug === 'funeraria' ? ['México'] : app.slug === 'visibility-ai' ? directorMarkets.filter(country => !internationalMarket(country)) : directorMarkets);
   }
+  for (const [country, language] of [['Reino Unido', 'en'], ['Francia', 'fr'], ['Bélgica', 'fr']] as const) {
+    const expanded = campaigns.filter(c => c.country === country);
+    assert.equal(expanded.length, 2);
+    for (const campaign of expanded) {
+      assert.equal(campaign.language, language);
+      assert.equal(campaign.allowPublicEmail, false);
+      assert.ok(campaign.messageTemplate.includes(`?lang=${language}`));
+      assert.ok(campaign.researchQueries?.every(query => query.includes(language === 'en' ? 'United Kingdom' : country === 'Bélgica' ? 'Belgique' : 'France')));
+    }
+  }
+  const neuro = apps.find(app => app.slug === 'neuroplaneta')!;
+  assert.equal(extractContact('<html lang="nl"><h1>École privée</h1>info@fixture.be</html>', 'https://fixture.be', neuro, 'Bélgica', now), null);
+  assert.equal(extractContact('<html lang="fr"><h1>École privée</h1>info@fixture.be</html>', 'https://fixture.be', neuro, 'Bélgica', now)?.language, 'fr');
   const canada = campaigns.find(c => c.appId === apps[0].id && c.country === 'Canadá')!;
   assert.equal(canada.language, 'es');
   assert.ok(canada.researchQueries?.every(query => query.includes('en español Canadá')));
@@ -136,7 +149,7 @@ test('el iniciador retoma la cola con una base que ya consumió las 24 consultas
   assert.notEqual(db.getResearchState().status, 'quota');
   db.processSalesDirector();
   const scheduled = db.getCampaigns().filter(item => db.campaignInActiveRun(item.id));
-  assert.equal(scheduled.length, 3 * directorMarkets.length + 2);
+  assert.equal(scheduled.length, 3 * directorMarkets.length + 2 - directorMarkets.filter(internationalMarket).length);
   assert.deepEqual(scheduled.filter(item => item.appId === 'app-funeraria').map(item => item.country), ['México', 'México']);
   assert.equal(db.getCampaignById(funeralOutsideMexico.id)?.status, 'pausada');
 

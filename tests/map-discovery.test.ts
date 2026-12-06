@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { directorMarkets, marketFor } from '../server/campaign-markets.js';
+import { directorMarkets, internationalMarket, marketFor } from '../server/campaign-markets.js';
 import { mapDirectory, mapDiscoveryUrl, readMapDiscovery } from '../server/map-discovery.js';
 import { officialSourcesFor } from '../server/official-discovery.js';
 import { defaultGoal, goalCampaigns } from '../server/sales-director.js';
@@ -12,6 +12,10 @@ test('el directorio cubre todos los mercados autorizados y pagina resultados', (
   const cursor = { element: 0, after: 0 };
   for (const slug of ['open-voley', 'visibility-ai', 'neuroplaneta']) {
     for (const country of directorMarkets) {
+      if (slug === 'visibility-ai' && internationalMarket(country)) {
+        assert.throws(() => mapDiscoveryUrl(slug, country, cursor));
+        continue;
+      }
       const url = new URL(mapDiscoveryUrl(slug, country, cursor));
       assert.equal(url.origin + url.pathname, mapDirectory);
       assert.ok(url.searchParams.get('data')?.includes(`["ISO3166-1"="${marketFor(country)?.iso}"]`));

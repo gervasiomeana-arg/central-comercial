@@ -1,10 +1,10 @@
 import { campaignAudienceAllowed, governmentCampaignContact } from './campaign-audience.js';
-import { campaignCountryAllowed } from './campaign-markets.js';
+import { campaignCountryAllowed, internationalMarket } from './campaign-markets.js';
 import {campaignEmailAddress, campaignEmailDeliveryHolds, recoverableEmailFailure, normalizeContactEmail, publishedCampaignRecipients, usableContactEmail, type CampaignEmailDeliveryHolds} from '../src/email-policy.js';
 import {campaignStrategyReady} from './sales-director.js';
 import { randomUUID } from 'node:crypto';
 import type { Application, Campaign, Contact, Conversation, Message } from '../src/types.js';
-import {whatsappCampaignEligible,whatsappPhone} from '../src/whatsapp-policy.js';
+import {whatsappAuthorized,whatsappCampaignEligible,whatsappPhone} from '../src/whatsapp-policy.js';
 
 const normalized = (value: string) => value.trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
@@ -139,6 +139,7 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
   const responded = new Set(conversations.filter(c => c.appId === app.id &&
     c.messages.some(m => m.direction === 'inbound')).map(c => c.contactId));
   const countries = campaign.country.split(',').map(normalized);
+  const permitsPublicAddress = campaign.allowPublicEmail === true && !internationalMarket(campaign.country);
   for (const thread of previous) {
     const contact = contactMap.get(thread.contactId);
     const reviewedAt = contact ? Date.parse(contact.sourceReviewDate) : NaN;
@@ -161,7 +162,7 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
         continue;
       }
       if (message.channel === 'email' && contact && contact.permission !== 'autorizado' &&
-          !(contact.permission === 'desconocido' && campaign.allowPublicEmail === true && contact.outreachBasis === 'public_business_contact')) {
+          !(contact.permission === 'desconocido' && permitsPublicAddress && contact.outreachBasis === 'public_business_contact')) {
         closed.push({ message, reason: 'Contacto sin autorización para correo comercial.' });
         continue;
       }
@@ -214,13 +215,14 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
       continue;
     }
     if (campaign.segment?.trim() && normalized(contact.orgType || '') !== normalized(campaign.segment)) { skip('Otro segmento'); continue; }
-    const whatsappAllowed = campaign.channels.includes('whatsapp') && whatsappCampaignEligible(contact, now) &&
+    const whatsappAllowed = campaign.channels.includes('whatsapp') &&
+      (internationalMarket(contact.country) ? whatsappAuthorized(contact, now) : whatsappCampaignEligible(contact, now)) &&
       !alreadyPromoted(app.id, contact.id, 'whatsapp', contact.phone || '');
     const whatsappSlot = !capacity || capacity.whatsapp > 0;
     const emailAllowed = campaign.channels.includes('email') &&
       !alreadyPromoted(app.id, contact.id, 'email', contact.email || '') &&
       (contact.permission === 'autorizado' || (contact.permission === 'desconocido' &&
-        campaign.allowPublicEmail === true && contact.outreachBasis === 'public_business_contact'));
+        permitsPublicAddress && contact.outreachBasis === 'public_business_contact'));
     if ((!emailAllowed && !whatsappAllowed) || ['cliente', 'descartado', 'baja_solicitada'].includes(contact.status)) { skip('Sin autorización o fuera de prospección'); continue; }
     const reviewedAt = Date.parse(contact.sourceReviewDate);
     if (!contact.source?.trim() || !Number.isFinite(reviewedAt) || reviewedAt > now.getTime()) { skip('Fuente sin revisar'); continue; }

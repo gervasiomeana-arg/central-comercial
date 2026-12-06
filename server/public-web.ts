@@ -6,7 +6,7 @@ import https from 'node:https';
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import type { Application, Contact, ResearchEvidence } from '../src/types.js';
-import { directorMarkets, spanishAudienceRequired, marketFor, marketLanguage, mexicoCities, mexicoRegions } from './campaign-markets.js';
+import { directorMarkets, internationalMarket, spanishAudienceRequired, marketFor, marketLanguage, mexicoCities, mexicoRegions } from './campaign-markets.js';
 import { playbook, normalize, prospectingTerms } from './sales-director.js';
 import { randomUUID } from 'node:crypto';
 
@@ -242,6 +242,10 @@ export function reviewContactPage(html: string, url: string, app: Application, c
       !/\b(?:hablamos espa[ñn]ol|atenci[oó]n en espa[ñn]ol|se habla espa[ñn]ol|servicios en espa[ñn]ol|en espa[ñn]ol)\b/i.test(text) &&
       !(word(text, 'contacto') && (word(text, 'servicios') || word(text, 'nosotros') || word(text, 'ubicacion') || word(text, 'sucursales'))))
     return {contact:null,evidence,reason:'Sin evidencia de atención en español'};
+  if (internationalMarket(country) && marketLanguage(country) === 'fr' &&
+      !/<html\b[^>]*\blang\s*=\s*["']fr(?:[-_][^"']*)?["']/i.test(html) &&
+      !/\b(?:nous contacter|contactez-nous|en fran[cç]ais|nous parlons fran[cç]ais|notre [eé]quipe|nos coordonn[eé]es)\b/i.test(text))
+    return {contact:null,evidence,reason:'Sin evidencia de atención en francés'};
   const htmlWithCfDecoded = channelHtml
     .replace(/<(a|span)\b([^>]*)\bdata-cfemail=["']([0-9a-f]+)["']([^>]*)>([\s\S]*?)<\/\1>/gi, (full, _tag, _before, hex) => {
       const decoded = decodeCfEmail(hex);

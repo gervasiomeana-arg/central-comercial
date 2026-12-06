@@ -5,7 +5,7 @@ import { accountingDay, validDay } from '../src/ledger.js';
 import {usableContactEmail} from '../src/email-policy.js';
 import {whatsappCampaignEligible} from '../src/whatsapp-policy.js';
 
-import { directorMarkets, spanishAudienceRequired, campaignCountryAllowed, marketLanguage, marketSearchName, mexicoRegions, normalize } from './campaign-markets.js';
+import { directorMarkets, internationalMarket, spanishAudienceRequired, campaignCountryAllowed, marketLanguage, marketSearchName, mexicoRegions, normalize } from './campaign-markets.js';
 export { normalize } from './campaign-markets.js';
 
 // Give each application an opportunity before one with more drafts takes another turn.
@@ -188,7 +188,40 @@ Antwoord STOP als u geen verdere berichten wilt ontvangen.`;
 }
 export function promotionalTemplate(app: Application, country: string) {
   const canOfferTrial = app.trialAvailable && app.trialVerified;
-  const trialUrl = app.registerUrl || app.website;
+  const language = marketLanguage(country);
+  const key = audienceKey(app);
+  const landingUrl = app.registerUrl || app.website;
+  if ((key === 'voley' || key === 'neuro') && (language === 'en' || language === 'fr')) {
+    let link: URL;
+    try { link = new URL(landingUrl); } catch { link = new URL(key === 'voley' ? 'https://openvoley.com/' : 'https://neuroplaneta.ai.studio/'); }
+    if (key === 'voley' && ['openvoley.com', 'www.openvoley.com'].includes(link.hostname)) link.hostname = 'open-voley-2026.ai.studio';
+    link.searchParams.set('lang', language);
+    if (language === 'en') {
+      const description = key === 'voley'
+        ? 'Open Voley helps volleyball coaches record plays and rotations, review match statistics and prepare for training.'
+        : 'NeuroPlaneta offers games and activities for attention, routines and visual communication, with adult support. It does not diagnose or treat any condition.';
+      return `Hello, {organizacion} team.
+
+${description}
+
+${canOfferTrial ? 'Try the app at' : 'Explore the app at'} ${link.href}
+
+The ${app.name} team
+If you prefer not to receive further messages, please reply UNSUBSCRIBE.`;
+    }
+    const description = key === 'voley'
+      ? 'Open Voley aide les entraîneurs de volley-ball à relever les actions et les rotations, à consulter les statistiques de match et à préparer les entraînements.'
+      : 'NeuroPlaneta propose des jeux et des activités liés à l’attention, aux routines et à la communication visuelle, avec l’accompagnement d’un adulte. Elle ne pose aucun diagnostic et ne propose aucun traitement.';
+    return `Bonjour à l’équipe de {organizacion},
+
+${description}
+
+${canOfferTrial ? 'Essayez l’application sur' : 'Découvrez l’application sur'} ${link.href}
+
+L’équipe ${app.name}
+Pour ne plus recevoir de messages, répondez STOP.`;
+  }
+  const trialUrl = landingUrl;
   const invitations: Record<ReturnType<typeof marketLanguage>, [string, string]> = {
     es: ['¿Les interesaría recibir una presentación para evaluar si puede ser útil para su organización?',
       canOfferTrial ? `Pueden probar la aplicación desde ${trialUrl}.` : 'Si quieren evaluar el servicio, respondan a este mensaje y coordinamos una demostración.'],
@@ -201,7 +234,7 @@ export function promotionalTemplate(app: Application, country: string) {
     'pt-BR': ['Gostaria de receber mais informações para sua organização?',
       canOfferTrial ? `Experimente o aplicativo em ${trialUrl}.` : 'Responda a esta mensagem para solicitar uma demonstração.'],
   };
-  const [oldInvitation, newInvitation] = invitations[marketLanguage(country)];
+  const [oldInvitation, newInvitation] = invitations[language];
   return legacyPromotionalTemplate(app, country).replace(oldInvitation, newInvitation);
 }
 
@@ -214,7 +247,7 @@ export function goalCampaigns(goal: MonthlySalesGoal, apps: Application[], exist
     const id = `goal-${goal.month}-${app.id}-${normalize(country).replace(/[^a-z0-9]+/g,'-')}`;
     if (existing.some(c => c.id === id)) continue;
     const end = new Date(`${goal.month}-01T12:00:00Z`); end.setUTCMonth(end.getUTCMonth() + 1); end.setUTCDate(0);
-    result.push({ id, appId: app.id, name: `${app.name} · Objetivo ${goal.month}`, goalMonth: goal.month, objective: `Contribuir al objetivo conjunto de ${goal.targetClients} clientes nuevos con primer pago confirmado.`, country, language: marketLanguage(country), segment: '', researchSegment: strategy.audience, researchQueryVersion: 2, researchQueries: researchQueriesFor(app,country), channels: ['email'], messageTemplate: promotionalTemplate(app, country), followUpTemplates: [], timezone: 'America/Argentina/Buenos_Aires', sendWindowStart: '00:00', sendWindowEnd: '23:59', dailyLimit: 0, startDate: accountingDay(now), endDate: end.toISOString().slice(0, 10), maxFollowUps: 0, followUpIntervalDays: 4, stopCriteria: ['respuesta_recibida', 'solicitud_baja', 'objetivo_alcanzado'], mode: 'automatico', status: 'lista', autoPrepare: true, autoSendEmail: goal.sendEmail, allowPublicEmail: true, stats: { contactsCount: 0, messagesPending: 0, messagesSent: 0, messagesFailed: 0, messagesUnknown: 0, responsesReceived: 0 }, createdAt: now.toISOString(), updatedAt: now.toISOString() });
+    result.push({ id, appId: app.id, name: `${app.name} · Objetivo ${goal.month}`, goalMonth: goal.month, objective: `Contribuir al objetivo conjunto de ${goal.targetClients} clientes nuevos con primer pago confirmado.`, country, language: marketLanguage(country), segment: '', researchSegment: strategy.audience, researchQueryVersion: 2, researchQueries: researchQueriesFor(app,country), channels: ['email'], messageTemplate: promotionalTemplate(app, country), followUpTemplates: [], timezone: 'America/Argentina/Buenos_Aires', sendWindowStart: '00:00', sendWindowEnd: '23:59', dailyLimit: 0, startDate: accountingDay(now), endDate: end.toISOString().slice(0, 10), maxFollowUps: 0, followUpIntervalDays: 4, stopCriteria: ['respuesta_recibida', 'solicitud_baja', 'objetivo_alcanzado'], mode: 'automatico', status: 'lista', autoPrepare: true, autoSendEmail: goal.sendEmail, allowPublicEmail: !internationalMarket(country), stats: { contactsCount: 0, messagesPending: 0, messagesSent: 0, messagesFailed: 0, messagesUnknown: 0, responsesReceived: 0 }, createdAt: now.toISOString(), updatedAt: now.toISOString() });
   }
   return result;
 }
