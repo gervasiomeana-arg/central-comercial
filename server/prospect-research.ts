@@ -440,6 +440,19 @@ async function recheckCampaignContact(contact: Contact, app: Application, now: n
   return updated;
 }
 
+let recoveryRunning = false;
+let nextRecoveryAt = 0;
+export async function runBounceRecovery(fetcher: typeof fetchPublicText = fetchPublicText) {
+  if (recoveryRunning || Date.now() < nextRecoveryAt || db.getSchedulerState().automationsPaused) return false;
+  recoveryRunning = true;
+  try {
+    return await recoverBouncedContacts(fetcher);
+  } finally {
+    recoveryRunning = false;
+    nextRecoveryAt = Date.now() + 10_000;
+  }
+}
+
 export async function maintainCampaignContacts(fetcher: typeof fetchPublicText = fetchPublicText) {
   if (maintenanceRunning || Date.now() < nextMaintenanceAt) return false;
   const report = db.getSalesGoalProgress();
@@ -448,10 +461,7 @@ export async function maintainCampaignContacts(fetcher: typeof fetchPublicText =
   let changed = false;
   try {
     if (await recheckCampaignContacts(fetcher, report.goal.sendEmail)) changed = true;
-    const current = db.getSalesGoalProgress();
-    if (current.goal.enabled && current.remaining && (current.goal.sendEmail || !campaignWhatsAppPaused) && !current.paused) {
-      if (await recoverBouncedContacts(fetcher)) changed = true;
-    }
+
   } finally {
     maintenanceRunning = false;
     nextMaintenanceAt = Date.now() + 10_000;
