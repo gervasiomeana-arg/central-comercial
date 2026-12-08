@@ -8,6 +8,7 @@ import {intelligenceCycle} from './intelligence-cycle.js';
 import { cloudBatchesEnabled, cloudMonitorMode, diagnosticMode } from './execution-role.js';
 import { batchWindow, type CommercialBatch } from './batch-window.js';
 import { runJobSearchCycle } from './job-search.js';
+import { runPortalApplications } from './job-portal.js';
 const batchWindowActive = (phase: CommercialBatch) => batchWindow() === phase;
 
 class CommercialScheduler {
@@ -204,6 +205,9 @@ class CommercialScheduler {
       if (!phase || phase === 'buscar') {
         if (!phase) {
           void this.runLocalResearchCycle();
+          void runPortalApplications().then(result => {
+            if (result.processed) db.addLog('info', 'sistema', 'Postulación web: ' + result.outcome);
+          }).catch(error => db.addLog('warning', 'sistema', 'Postulación web bloqueada', { error: String(error) }));
           void runJobSearchCycle().catch(error => {
             db.addLog('warning', 'sistema', 'Ciclo de búsqueda laboral en espera.', { error: String(error) }, false);
           });
