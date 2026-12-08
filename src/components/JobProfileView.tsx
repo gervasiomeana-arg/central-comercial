@@ -18,12 +18,19 @@ export function JobProfileView({ local }: { local: boolean }) {
   const [busy, setBusy] = useState(false);
   const [searching, setSearching] = useState(false);
   const [message, setMessage] = useState('');
+  const [applicant, setApplicant] = useState({name:'',email:'',phone:'',linkedin:'',city:'San Miguel de Tucumán',country:'Argentina'});
+  const [portalEnabled, setPortalEnabled] = useState(false);
+  const [portalAttempts, setPortalAttempts] = useState<Array<{applicationId:string;url:string;at:string;status:string;reason:string}>>([]);
 
   const refresh = useCallback(async () => {
     try {
       const result = await api.getJobProfile();
       setUpdated(result.cvUpdatedAt);
       if (result.search) setSearch(result.search);
+      const privateResult = await api.getJobApplicant();
+      if (privateResult.applicant) setApplicant({name:'',email:'',phone:'',linkedin:'',city:'',country:'',...privateResult.applicant});
+      setPortalEnabled(privateResult.portalEnabled);
+      setPortalAttempts(privateResult.attempts);
       setReady(true);
     } catch {
       setMessage('No se pudo consultar el estado de búsqueda laboral.');
@@ -122,6 +129,19 @@ export function JobProfileView({ local }: { local: boolean }) {
       </> : <p>La ficha de empleo está en modo solo lectura.</p>}
       {message && <p role="status" className="text-sm text-stone-700">{message}</p>}
     </section>
+    {local && <section className="rounded-2xl border border-stone-200 bg-white p-5 space-y-3">
+      <h2 className="text-lg font-semibold">Postulación automática por portales (Playwright)</h2>
+      <p className="text-sm">Datos privados para completar formularios. Los campos se conservan fuera de GitHub.</p>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {([['name','Nombre completo'],['email','Correo'],['phone','Teléfono'],['linkedin','LinkedIn'],['city','Ciudad'],['country','País']] as const).map(([key,label]) => <label key={key} className="text-sm">{label}<input className="block mt-1 w-full rounded border p-2" value={applicant[key]} onChange={event=>setApplicant(previous=>({...previous,[key]:event.target.value}))} /></label>)}
+      </div>
+      <div className="flex gap-3 items-center flex-wrap">
+        <button className="cc-button" type="button" onClick={async()=>{try {await api.saveJobApplicant(applicant);setMessage('Perfil privado guardado.');}catch(e){setMessage(String(e));}}}>Guardar datos reales</button>
+        <button className="cc-button" type="button" onClick={async()=>{try {const result=await api.runJobPortal();setMessage(result.outcome);void refresh();}catch(e){setMessage(String(e));}}}>Ejecutar portales ahora</button>
+        <span className="text-sm">Ejecutor: {portalEnabled ? 'habilitado' : 'requiere CENTRAL_JOB_PORTAL_ENABLED=true en la PC'}</span>
+      </div>
+      {portalAttempts.length>0 && <div className="space-y-2 text-sm">{portalAttempts.slice(0,5).map((item,index)=><p key={item.applicationId+'-'+index}>{item.status}: {item.reason}</p>)}</div>}
+    </section>}
     <section className="rounded-2xl border border-stone-200 bg-white p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
