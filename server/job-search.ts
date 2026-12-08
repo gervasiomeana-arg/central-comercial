@@ -5,7 +5,7 @@ import { DATA_DIR } from './data-directory.js';
 import { cloudMonitorMode, diagnosticMode } from './execution-role.js';
 import { mapDirectory, readMapDiscovery, type MapSearchCursor } from './map-discovery.js';
 import { fetchPublicText, isNonPageUrl, PublicRateLimit, publicUrl, searchResultEntries } from './public-web.js';
-import { isGovernmentAudience } from './campaign-audience.js';
+
 import { normalize } from './campaign-markets.js';
 import { normalizeContactEmail, usableContactEmail } from '../src/email-policy.js';
 import { db } from './db.js';
@@ -71,6 +71,10 @@ const duckKey = 'https://html.duckduckgo.com/html/';
 const excludedDomains = /(^|\.)(bing|microsoft|google|facebook|instagram|youtube|wikipedia|twitter|x|tiktok|pinterest)\.(com|org)$/i;
 
 const jobQueries: Array<{ target: JobTarget; query: string; mkt: [string, string] }> = [
+  { target: 'tucuman_salud', query: 'hospitales publicos privados geriatricos centros diagnostico San Miguel de Tucuman empleo RRHH CV', mkt: ['es-AR', 'ar-es'] },
+  { target: 'tucuman_salud', query: 'centros rehabilitacion kinesiologia San Miguel de Tucuman administracion empleo contacto', mkt: ['es-AR', 'ar-es'] },
+  { target: 'tucuman_salud', query: 'obras sociales medicina prepaga mutuales San Miguel de Tucuman trabaja con nosotros RRHH', mkt: ['es-AR', 'ar-es'] },
+  { target: 'remoto_es', query: 'empleo remoto recursos humanos RRHH seleccion personal español America España postular formulario', mkt: ['es-AR', 'ar-es'] },
   { target: 'tucuman_salud', query: 'sanatorio clinica centro medico administracion admision RRHH contacto "San Miguel de Tucumán"', mkt: ['es-AR', 'ar-es'] },
   { target: 'remoto_es', query: 'empleo remoto administracion gestion de datos atencion cliente español Argentina RRHH email', mkt: ['es-AR', 'ar-es'] },
   { target: 'tucuman_salud', query: 'clinica privada salud "Tucumán" trabaja con nosotros recursos humanos correo CV', mkt: ['es-AR', 'ar-es'] },
@@ -193,7 +197,7 @@ export function jobSearchLinks(document: string, duck = false): string[] {
   return [...new Set(entries.flatMap(entry => {
     try {
       const u = publicUrl(entry.url);
-      if (isNonPageUrl(u) || excludedDomains.test(u.hostname) || isGovernmentAudience({ urls: [u.href] })) return [];
+      if (isNonPageUrl(u) || excludedDomains.test(u.hostname)) return [];
       return [u.href];
     } catch { return []; }
   }))].slice(0, 12);
@@ -242,9 +246,6 @@ export function reviewJobPage(html: string, url: string, target: JobTarget, now 
   reason: string;
 } {
   const page = publicUrl(url);
-  if (isGovernmentAudience({ urls: [url] })) {
-    return { application: null, followLinks: [], reason: 'Organismo estatal descartado' };
-  }
   const clean = html
     .replace(/<!--[\s\S]*?-->/g, '')
     .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
@@ -253,14 +254,14 @@ export function reviewJobPage(html: string, url: string, target: JobTarget, now 
   const heading = decode(clean.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1]?.replace(/<[^>]+>/g, ' ').trim() || '');
   const text = normalize(decode(clean.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' '));
 
-  const tucumanMatch = /\b(?:tucuman|san miguel de tucuman|yerba buena|tafi viejo|banda del rio sali)\b/.test(text);
-  const saludMatch = /\b(?:clinica|sanatorio|centro medico|hospital|consultorios?|medicina|salud|asistencial|paciente|turnos medicos|obras sociales|diagnostico)\b/.test(text);
+  const tucumanMatch = /\b(?:san miguel de tucuman|capital tucuman|tucuman capital)\b/.test(text);
+  const saludMatch = /\b(?:clinica|sanatorio|centro medico|hospital|consultorios?|medicina|salud|asistencial|paciente|turnos medicos|obras? sociales?|diagnostico|geriatricos?|rehabilitacion|kinesiologia|prepagas?|mutuales?)\b/.test(text);
   const remotoMatch = /\b(?:remoto|teletrabajo|home office|desde casa|trabajar desde argentina|modalidad remota|100% remoto|remote)\b/.test(text);
   const adminOrJobMatch = /\b(?:administraci[oó]n|administrativ[oa]|admision|recepcion|coordinaci[oó]n|atencion al (?:paciente|cliente)|gestion de datos|datos|rrhh|recursos humanos|seleccion|trabaja con nosotros|vacante|empleo|postular|curriculum|cv)\b/.test(text);
 
   const relevant = target === 'tucuman_salud'
-    ? (saludMatch && (tucumanMatch || /\b(?:rrhh|recursos humanos|trabaja con nosotros|cv|empleo|administracion|admision|contacto)\b/.test(text)))
-    : ((remotoMatch && adminOrJobMatch) || (remotoMatch && /\b(?:espanol|argentina|latam|america|espana)\b/.test(text)) || /\b(?:vacante|trabaja con nosotros|empleo|postular)\b/.test(text) && /\b(?:administracion|datos|salud|soporte|atencion)\b/.test(text));
+    ? (saludMatch && tucumanMatch)
+    : (remotoMatch && adminOrJobMatch);
 
   const { contactLinks, portalUrl } = findJobLinksInPage(clean, url);
 
@@ -286,7 +287,7 @@ export function reviewJobPage(html: string, url: string, target: JobTarget, now 
   )].map(m => normalizeContactEmail(m[1])));
 
   const emails = [...new Set(rawEmails.map(normalizeContactEmail))].filter(email =>
-    !illustrative.has(email) && usableContactEmail(email, page.origin) && !isGovernmentAudience({ email }));
+    !illustrative.has(email) && usableContactEmail(email, page.origin));
 
   const hrPriority = /^(?:rrhh|recursoshumanos|recursos\.humanos|seleccion|talento|empleo|empleos|postulaciones|cv|curriculum|gerencia|administracion|admision|info|contacto)@/i;
   const email = emails.sort((a, b) => Number(hrPriority.test(b)) - Number(hrPriority.test(a)))[0];
@@ -299,12 +300,12 @@ export function reviewJobPage(html: string, url: string, target: JobTarget, now 
     ? heading : title.split(/\s+[|–—-]\s+/)[0] || page.hostname;
   const role = target === 'tucuman_salud'
     ? 'Administración de salud, admisión, coordinación y gestión de datos'
-    : 'Administración remota, atención al cliente y gestión de datos';
+    : 'Administración remota, atención al cliente, gestión de datos y recursos humanos';
 
   const subject = `Postulación laboral · ${role} · ${org}`;
   const coverLetter = target === 'tucuman_salud'
     ? `Estimado equipo de ${org}:\n\nMe pongo en contacto para acercar mi currículum vitae y postularme a oportunidades en las áreas de administración de salud, admisión de pacientes, coordinación operativa y gestión de datos en San Miguel de Tucumán.\n\nCuento con experiencia en organización administrativa, atención al paciente y manejo ordenado de registros e información clínica/administrativa.\n\nAdjunto mi CV en PDF para su consideración y quedo a total disposición para una entrevista.\n\nSaludos cordiales.`
-    : `Estimado equipo de ${org}:\n\nMe comunico para acercar mi postulación a posiciones remotas en español (desde Argentina) vinculadas a administración, gestión de datos, atención al cliente y soporte operativo, con especial interés en organizaciones del sector salud.\n\nAporto experiencia en gestión ordenada de datos, seguimiento administrativo y comunicación clara con usuarios y equipos de trabajo.\n\nAdjunto mi CV en PDF y quedo a disposición para conversar cuando lo consideren oportuno.\n\nMuchas gracias y saludos cordiales.`;
+    : `Estimado equipo de ${org}:\n\nMe comunico para acercar mi postulación a posiciones remotas en español (desde Argentina) vinculadas a administración, gestión de datos, atención al cliente, recursos humanos y soporte operativo, con especial interés en organizaciones del sector salud.\n\nAporto experiencia en gestión ordenada de datos, seguimiento administrativo y comunicación clara con usuarios y equipos de trabajo.\n\nAdjunto mi CV en PDF y quedo a disposición para conversar cuando lo consideren oportuno.\n\nMuchas gracias y saludos cordiales.`;
 
   return {
     application: {
