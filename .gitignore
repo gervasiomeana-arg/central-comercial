@@ -16,3 +16,8 @@ data/openjarvis_plans.json*
 openjarvis-worker/private-state/
 data/assistant_history.json*
 
+
+# Personally identifiable job-application materials and portal evidence
+data/empleo-privado/CV.pdf
+data/empleo-privado/applicant.json
+data/empleo-privado/portal_attempts.json
