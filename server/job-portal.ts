@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomUUID, createHash } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { chromium, type Page } from 'playwright';
 import { DATA_DIR } from './data-directory.js';
 import { cloudMonitorMode, diagnosticMode } from './execution-role.js';
@@ -18,7 +18,6 @@ const profileFile = () => path.join(dir(), 'applicant.json');
 const BLOCK = /captcha|recaptcha|hcaptcha|verific[aá].*humano|iniciar sesi[oó]n|sign in|log in|inicia sesi[oó]n|2fa|two.factor|one.time.password/i;
 const SUCCESS = /postulaci[oó]n (?:enviada|recibida|completada)|application (?:submitted|received)|gracias por (?:postular|enviar)|thank you for (?:applying|your application)|solicitud (?:enviada|recibida)/i;
 const SUBMIT = /^(?:enviar (?:postulaci[oó]n|solicitud|cv)|postular(?:me)?|enviar candidatura|apply|submit application|send application|finalizar postulaci[oó]n)$/i;
-const clean = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 function writeJson(filename: string, value: unknown) {
   fs.mkdirSync(path.dirname(filename), { recursive: true, mode: 0o700 });
   const tmp = filename + '.' + randomUUID() + '.tmp';
@@ -120,8 +119,19 @@ export async function runPortalApplications(now = new Date()): Promise<{ process
   try {
     const state = JSON.parse(fs.readFileSync(stateFile(), 'utf8')) as JobSearchState;
     const history = attempts();
-    const visited = new Set(history.filter(x => ['portal_enviado', 'portal_en_proceso', 'portal_resultado_desconocido'].includes(x.status)).map(x => x.applicationId));
-    const candidate = state.applications.find(a => a.portalUrl && a.status === 'pendiente_portal' && !visited.has(a.id));
+    const visited = new Set(history.map(x => x.applicationId));
+    // Legacy search results can contain unrelated businesses or messaging links.
+    const validPortal = (a: JobApplication) => {
+      if (!a.portalUrl) return false;
+      try {
+        const url = publicUrl(a.portalUrl);
+        const host = url.hostname.toLowerCase();
+        if (/(?:^|\\.)(?:wa\\.link|whatsapp\\.com|facebook\\.com|instagram\\.com|infobae\\.com|tripadvisor\\.com|sucursales24\\.com\\.ar)$/.test(host)) return false;
+        return /(?:apply|jobs?|vacan|emple|trabaj|career|postul|solicitud|candidatura|recruit)/i.test(url.pathname) ||
+          /(?:^|\\.)(?:greenhouse\\.io|lever\\.co|workable\\.com|smartrecruiters\\.com|myworkdayjobs\\.com|bamboohr\\.com)$/.test(host);
+      } catch { return false; }
+    };
+    const candidate = state.applications.find(a => a.status === 'pendiente_portal' && validPortal(a) && !visited.has(a.id));
     if (!candidate?.portalUrl) return { processed: 0, outcome: 'Sin formularios nuevos para procesar.' };
     const id = candidate.id;
     const url = await allowed(candidate.portalUrl);
@@ -147,14 +157,9 @@ export async function runPortalApplications(now = new Date()): Promise<{ process
     const last = history.find(x => x.applicationId === id && x.status === 'portal_en_proceso');
     if (last) Object.assign(last, outcome);
     writeJson(file(), history);
-    const actual = state.applications.find(a => a.id === id);
-    if (actual && actual.status === 'pendiente_portal') {
-      actual.status = outcome.status as JobApplication['status'];
-      actual.updatedAt = new Date().toISOString();
-      actual.serviceError = outcome.status === 'portal_enviado' ? undefined : outcome.reason;
-      if (outcome.status === 'portal_enviado') { actual.sentAt = actual.updatedAt; actual.providerEvidence = outcome.evidence || outcome.reason; }
-      writeJson(stateFile(), state);
-    }
+    // Intentionally never rewrite job_search_state.json: the discovery/email
+    // process owns that file and may be saving concurrently. Portal outcomes
+    // live in their independent, durable journal.
     return { processed: 1, outcome: outcome.reason };
   } finally { running = false; }
 }
