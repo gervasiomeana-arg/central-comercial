@@ -123,6 +123,9 @@ export interface JobSearchSummary {
 }
 
 export const api = {
+  getJobApplicant: () => fetchJson<{ applicant: {name:string;email:string;phone:string;linkedin?:string;city?:string;country?:string}|null; attempts: Array<{applicationId:string;url:string;at:string;status:string;reason:string}>;portalEnabled:boolean }>('/api/job-profile/applicant'),
+  saveJobApplicant: (applicant: {name:string;email:string;phone:string;linkedin?:string;city?:string;country?:string}) => fetchJson<{configured:boolean}>('/api/job-profile/applicant',{method:'PUT',body:JSON.stringify(applicant)}),
+  runJobPortal: () => fetchJson<{processed:number;outcome:string}>('/api/job-profile/portal/run',{method:'POST',body:'{}'}),
   getJobProfile: () => fetchJson<{ cvUpdatedAt: string | null; search?: JobSearchSummary }>('/api/job-profile'),
   triggerJobSearch: () => fetchJson<{ cvUpdatedAt: string | null; search: JobSearchSummary }>('/api/job-profile/search', { method: 'POST', body: '{}' }),
   toggleJobSearch: () => fetchJson<{ cvUpdatedAt: string | null; search: JobSearchSummary }>('/api/job-profile/toggle', { method: 'POST', body: '{}' }),
