@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { DATA_DIR } from './data-directory.js';
 import { cloudMonitorMode } from './execution-role.js';
 import { workerAuthorized } from './channelTests.js';
+import { readApplicant, readPortalAttempts, runPortalApplications, saveApplicant } from './job-portal.js';
 import { getJobProfileSummary, promotePreparedJobApplications, runJobSearchCycle, toggleJobSearchEnabled } from './job-search.js';
 
 const profilePath = () => path.join(DATA_DIR, 'empleo-privado', 'CV.pdf');
@@ -42,6 +43,18 @@ export function registerJobProfileRoutes(app: Express, router: Router) {
       return;
     }
     next();
+  });
+
+  router.get('/job-profile/applicant', (_req, res) => res.json({ applicant: readApplicant(), attempts: readPortalAttempts(), portalEnabled: process.env.CENTRAL_JOB_PORTAL_ENABLED === 'true' }));
+
+  router.put('/job-profile/applicant', (req, res) => {
+    try { res.json(saveApplicant(req.body || {})); }
+    catch (error) { res.status(400).json({ error: String(error) }); }
+  });
+
+  router.post('/job-profile/portal/run', async (_req, res, next) => {
+    try { res.json(await runPortalApplications()); }
+    catch (error) { next(error); }
   });
 
   router.get('/job-profile', async (_req, res, next) => {
