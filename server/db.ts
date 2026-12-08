@@ -590,6 +590,27 @@ class DatabaseManager {
     fs.fsyncSync(fd);
     fs.closeSync(fd);
     fs.renameSync(tempFile, DB_FILE);
+    // Independent, rebuildable bounce register. The primary ledger remains authoritative.
+    try {
+      const threads = this.getConversations();
+      const messages = new Map(threads.flatMap(thread => thread.messages.map(message => [message.id, message] as const)));
+      const records = threads.flatMap(thread => thread.messages.filter(message =>
+        message.direction === 'outbound' && message.channel === 'email' &&
+        (message.emailFailureAt || message.status === 'fallido')
+      ).map(message => ({
+        id: message.id, contactId: thread.contactId, appId: thread.appId,
+        campaignId: thread.campaignId, originalRecipient: message.approvedRecipient,
+        failureAt: message.emailFailureAt || message.attemptedAt,
+        error: message.serviceError, replacementMessageId: message.replacementMessageId,
+        replacement: message.replacementMessageId ? messages.get(message.replacementMessageId) : undefined,
+        recoveryCheckedAt: this.getContactById(thread.contactId)?.emailRecoveryCheckedAt,
+      })));
+      const bounceFile = path.join(DATA_DIR, 'central_comercial_bounces.json');
+      fs.writeFileSync(bounceFile + '.tmp', JSON.stringify({ updatedAt: data.updatedAt, records }, null, 2), 'utf-8');
+      fs.renameSync(bounceFile + '.tmp', bounceFile);
+    } catch (error) {
+      console.error('No se pudo actualizar el registro independiente de rebotes:', error);
+    }
   }
 
   public save() {
