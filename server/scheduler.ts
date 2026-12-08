@@ -1,6 +1,6 @@
 import { campaignEmailDeliveryHolds } from '../src/email-policy.js';
 import { normalize } from './sales-director.js';
-import { maintainCampaignContacts, researchGoalProspects } from './prospect-research.js';
+import { maintainCampaignContacts, researchGoalProspects, runBounceRecovery } from './prospect-research.js';
 import { db } from './db.js';
 import { countEligibleWhatsAppPromotions, dailyWhatsAppRecipients, whatsappDailyLimit, whatsappDispatchApp } from './commercial-whatsapp.js';
 import type { PromotionCapacity } from './campaign-preparation.js';
@@ -195,6 +195,11 @@ class CommercialScheduler {
       }
 
       this.prepareEligibleCampaigns(phase);
+
+      // Recovery has its own lock and never blocks new prospect research.
+      void runBounceRecovery().then(changed => {
+        if (changed && !db.getSchedulerState().automationsPaused && !this.isProcessing) this.prepareEligibleCampaigns();
+      }).catch(error => db.addLog('error', 'contactos', 'Falló el proceso independiente de recuperación de rebotes.', {error: String(error)}));
 
       if (!phase || phase === 'buscar') {
         if (!phase) {
