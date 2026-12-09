@@ -3,6 +3,7 @@ import { internationalMarket, marketFor, marketLanguage } from './campaign-marke
 import {normalize,researchQueriesFor,prospectingTerms} from './sales-director.js';
 export function prospectQuery(query:string,app:Application,country:string){
  const q=normalize(query),name=normalize(app.slug+' '+app.name);
+ if(app.slug==='clinic-control-ai') return researchQueriesFor(app,country).some(candidate=>normalize(candidate)===q);
  const audience=name.includes('voley')?/(entrenador|tecnico|treinador|coach|entraineur|volleyballtrainer|club|federac|asociac|associac|associat|escuela|escola|school|equipe|equipo|team|vereniging)/:name.includes('visibility')?/(agencia|agency|agence|bureau|consult|empresa|business|pyme|hotel)/:name.includes('funer')?/(funer|velator|funebr)/:/(centro|institu|escuela|escola|colegio|fundac|asociac|associac|clinica|consultorio|educativ|jardin|center|school|foundation|clinic|education|stichting|onderwijs|fondation|ecole|clinique)/;
  return (marketFor(country)?.aliases || [country]).some(alias=>q.includes(normalize(alias)))&&
    (audience.test(q) || researchQueriesFor(app,country).some(candidate=>normalize(candidate)===q))&&prospectingTerms(app,country).some(t=>q.includes(normalize(t)))&&!q.includes(normalize(app.name));
