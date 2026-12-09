@@ -23,7 +23,7 @@ const internationalEntries: typeof entries = [
   ['Suiza', 'CH', 'fr', '41'],
 ];
 const internationalCodes = new Set(internationalEntries.map(([, iso]) => iso));
-const internationalApps = new Set(['open-voley', 'neuroplaneta']);
+const internationalApps = new Set(['open-voley', 'neuroplaneta', 'clinic-control-ai']);
 
 export const northAmericanMarkets = ['México', 'Estados Unidos', 'Canadá'];
 const priorityDirectorMarkets = [
