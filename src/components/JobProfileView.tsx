@@ -28,7 +28,10 @@ export function JobProfileView({ local }: { local: boolean }) {
       setUpdated(result.cvUpdatedAt);
       if (result.search) setSearch(result.search);
       const privateResult = await api.getJobApplicant();
-      if (privateResult.applicant) setApplicant({name:'',email:'',phone:'',linkedin:'',city:'',country:'',...privateResult.applicant});
+      if (privateResult.applicant) {
+        const { name, email, phone, linkedin = '', city = '', country = '' } = privateResult.applicant;
+        setApplicant({ name, email, phone, linkedin, city, country });
+      }
       setPortalEnabled(privateResult.portalEnabled);
       setPortalAttempts(privateResult.attempts);
       setReady(true);
