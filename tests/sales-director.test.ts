@@ -25,8 +25,8 @@ test('goal counts unique first paying clients; renewals, pending, duplicates and
 });
 test('director creates only ready apps, deduplicates, stops outside month and separates countries/languages',()=>{
   const goal={...defaultGoal('2026-11'),countries:['Argentina','Brasil','México']};const campaigns=goalCampaigns(goal,apps,[],now);
-  assert.equal(campaigns.length,10);assert.ok(campaigns.every(c=>c.channels.join()==='email'));
-  assert.ok(campaigns.filter(c=>c.country==='Brasil').every(c=>c.language==='pt-BR'&&c.messageTemplate.includes('Olá')));
+  assert.equal(campaigns.filter(c=>c.appId!=='app-clinic-control-ai').length,10); assert.ok(campaigns.some(c=>c.appId==='app-clinic-control-ai' && c.country==='Alemania' && c.language==='de'));assert.ok(campaigns.every(c=>c.channels.join()==='email'));
+  assert.ok(campaigns.filter(c=>c.country==='Brasil' && c.appId!=='app-clinic-control-ai').every(c=>c.language==='pt-BR'&&c.messageTemplate.includes('Olá')));
   assert.equal(goalCampaigns(goal,apps,campaigns,now).length,0);assert.equal(goalCampaigns(goal,apps,[],new Date('2026-12-01T15:00:00Z')).length,0);
 });
 test('el alcance cubre América y reserva Funeraria Control exclusivamente para México', () => {
@@ -35,13 +35,13 @@ test('el alcance cubre América y reserva Funeraria Control exclusivamente para 
   assert.equal(new Set(americanMarkets).size, 35);
   assert.equal(new Set(mexicoRegions).size, 32);
   const campaigns = goalCampaigns(goal, apps, [], now);
-  assert.equal(campaigns.length, 109 + 2 * directorMarkets.filter(internationalMarket).length);
-  for (const app of apps) {
+  assert.equal(campaigns.filter(c=>c.appId!=='app-clinic-control-ai').length, 109 + 2 * directorMarkets.filter(internationalMarket).length);
+  for (const app of apps.filter(a=>a.slug!=='clinic-control-ai')) {
     const countries = campaigns.filter(c => c.appId === app.id).map(c => c.country);
     assert.deepEqual(countries, app.slug === 'funeraria' ? ['México'] : app.slug === 'visibility-ai' ? directorMarkets.filter(country => !internationalMarket(country)) : directorMarkets);
   }
   for (const [country, language] of [['Reino Unido', 'en'], ['Francia', 'fr'], ['Bélgica', 'fr']] as const) {
-    const expanded = campaigns.filter(c => c.country === country);
+    const expanded = campaigns.filter(c => c.country === country && c.appId !== 'app-clinic-control-ai');
     assert.equal(expanded.length, 2);
     for (const campaign of expanded) {
       assert.equal(campaign.language, language);
@@ -149,7 +149,7 @@ test('el iniciador retoma la cola con una base que ya consumió las 24 consultas
   assert.notEqual(db.getResearchState().status, 'quota');
   db.processSalesDirector();
   const scheduled = db.getCampaigns().filter(item => db.campaignInActiveRun(item.id));
-  assert.equal(scheduled.length, 3 * directorMarkets.length + 2 - directorMarkets.filter(internationalMarket).length);
+  assert.equal(scheduled.filter(c=>c.appId!=='app-clinic-control-ai').length, 3 * directorMarkets.length + 2 - directorMarkets.filter(internationalMarket).length);
   assert.deepEqual(scheduled.filter(item => item.appId === 'app-funeraria').map(item => item.country), ['México', 'México']);
   assert.equal(db.getCampaignById(funeralOutsideMexico.id)?.status, 'pausada');
 
