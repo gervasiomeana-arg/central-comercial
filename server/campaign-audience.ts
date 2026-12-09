@@ -41,7 +41,7 @@ export function campaignAudienceAllowed(app: Application, contact: Contact, emai
     if (!volleyballRecipientAllowed(app, contact, email)) return false;
     return !commercialPageExcluded('', '', new URL(contact.volleyballSource!), false);
   }
-  if (!['funeraria', 'neuroplaneta', 'visibility-ai'].includes(app.slug)) return true;
+  if (!['funeraria', 'neuroplaneta', 'visibility-ai', 'clinic-control-ai'].includes(app.slug)) return true;
   try {
     const site = new URL(contact.website);
     const proof = new URL(contact.audienceSources?.[app.id] || '');
@@ -62,6 +62,12 @@ export function commercialAudienceEvidence(app: Application, identity: string, b
   const text = normalize(body);
   const combined = name + ' ' + text;
   const schema = types.join(' ');
+  if (app.slug === 'clinic-control-ai') {
+    if (/\b(?:public hospital|hospital publico|hospital municipal|hospital estatal|government hospital|hopital public|ospedale pubblico|offentliches krankenhaus|ministerio)\b/.test(combined)) return false;
+    const medical = /\b(?:clinica|clinic|clinique|klinik|praxis|ambulatorio|consultorio|cabinet medical|centro medico|medical cent(?:er|re)|dental|odontolog\w*|zahnarzt\w*|rehabilitation|rehabilitacion|riabilitazione|fisioterapia|physiotherapy|diagnostic center|centro diagnostico)\b/;
+    const privateEvidence = /\b(?:privad[oa]|private|prive[ee]?|privat[ae]?|independent|independiente|self-pay|particular|privatpraxis)\b/;
+    return (medical.test(name) || /\b(?:MedicalClinic|Dentist|Physician|MedicalBusiness)\b/i.test(schema)) && privateEvidence.test(combined);
+  }
   if (app.slug === 'funeraria') {
     return /\bFuneralHome\b/i.test(schema) ||
       /\b(?:funeraria(?:s)?|funerales|sala(?:s)? velatoria(?:s)?|velatorio(?:s)?|crematorio(?:s)?|servicios funerarios|servicios funebres|agencia funeraria|capillas funerarias|prevision funeraria|inhumaciones)\b/.test(name) ||
