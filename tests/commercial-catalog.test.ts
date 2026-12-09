@@ -6,16 +6,19 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { commercialCatalog, mergeCommercialCatalog, verifiedPriceSummary } from '../server/commercial-catalog.js';
 
-test('empty databases receive all four products with source-backed prices for each product', () => {
+test('empty databases receive all five products with source-backed prices for each product', () => {
   const result = mergeCommercialCatalog([]);
-  assert.equal(result.applications.length, 4);
-  const [voley, visibility, neuro, funeraria] = result.applications;
+  assert.equal(result.applications.length, 5);
+  const [voley, visibility, neuro, clinic, funeraria] = result.applications;
   assert.deepEqual(voley.plans.filter(p => p.currency === 'ARS').map(p => p.price), [30000, 52500, 148500]);
   assert.deepEqual(voley.plans.filter(p => p.currency === 'USD' && p.price !== null).map(p => p.price), [20, 35, 99]);
   assert.deepEqual(visibility.plans.map(p => p.price), [30, 50, 100, 200, 350]);
   assert.equal(visibility.plans[0].interval, 'unico');
   assert.equal(neuro.plans[0].price, 20); assert.equal(neuro.trialDurationDays, 2);
   for (const app of [voley, visibility, neuro, funeraria]) for (const p of app.plans) { assert.ok(p.sourceUrl?.startsWith('https://')); assert.ok(p.verifiedAt); assert.equal(p.verified, true); }
+  assert.equal(clinic.plans[0].price, 49);
+  assert.equal(clinic.trialDurationDays, 2);
+  assert.equal(clinic.campaignsAllowed, true);
   assert.equal(funeraria.status, 'lista');
   assert.equal(funeraria.campaignsAllowed, true);
   assert.deepEqual(funeraria.plans.map(({ price, currency, interval }) => ({ price, currency, interval })),
@@ -28,7 +31,7 @@ test('migration keeps existing IDs, custom tariffs, websites, notes and relation
   const previous = { ...source, id: 'owner-custom-id', commercialCatalogVersion: undefined, website: 'https://my-custom-domain.example', internalNotes: 'Información del propietario', plans: [{ id: 'custom-plan', name: 'Convenio especial', price: 75, currency: 'USD', interval: 'mensual' as const, features: [], verified: true }] };
   const before = JSON.stringify(previous);
   const result = mergeCommercialCatalog([previous]);
-  assert.equal(result.applications.length, 4);
+  assert.equal(result.applications.length, 5);
   assert.equal(result.applications[0].id, 'owner-custom-id');
   assert.equal(result.applications[0].website, previous.website);
   assert.equal(result.applications[0].internalNotes, previous.internalNotes);
@@ -80,7 +83,7 @@ test('database startup persists the catalog while preserving commercial records'
     await fs.writeFile(filename, JSON.stringify(original));
     const { db } = await import(pathToFileURL(path.join(directory, 'server', 'db.ts')).href);
     const saved = JSON.parse(await fs.readFile(filename, 'utf8'));
-    assert.equal(saved.applications.length, 4);
+    assert.equal(saved.applications.length, 5);
     for (const field of ['contacts', 'campaigns', 'conversations', 'clients', 'subscriptions', 'payments'] as const) assert.deepEqual(saved[field], original[field]);
     const { accountingDay, addBillingMonths, clientLedger } = await import('../src/ledger.js');
     const day = accountingDay();
