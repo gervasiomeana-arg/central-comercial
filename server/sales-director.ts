@@ -72,6 +72,7 @@ export function validateGoal(input: MonthlySalesGoal) {
 }
 export function playbook(app: Application) {
   const name = normalize(`${app.slug} ${app.name}`);
+  if (app.slug === 'clinic-control-ai') return { audience: 'Centros privados de salud, propietarios, directores y administradores', reason: 'Gestión administrativa de centros sanitarios', terms: ['clinica','clinic','medical','medico','clinique','odontologia','dental','rehabilitation','rehabilitacion','klinik','praxis','ambulatorio'], segments: ['clinica privada contacto institucional','centro medico privado contacto','consultorio odontologia contacto','centro rehabilitacion contacto'] };
   if (name.includes('voley')) return { audience: 'Técnicos y entrenadores de voleibol; también clubes, equipos, escuelas y asociaciones de vóley', reason: 'Sus entrenadores registran partidos y preparan análisis y entrenamientos.', terms: ['voleibol', 'voley', 'volley', 'vôlei', 'volleyball', 'volleybal'], segments: ['entrenador de voleibol contacto profesional', 'director técnico de vóley contacto profesional', 'club voleibol contacto', 'club vóley contacto', 'federación voleibol contacto', 'asociación voley contacto', 'escuela voleibol contacto'] };
   if (name.includes('visibility')) return { audience: 'Pymes con web comercial o presencia pública en redes sociales', reason: 'Pueden mejorar la visibilidad de su negocio en internet.', terms: ['pyme', 'pymes', 'mipyme', 'mipymes', 'negocio local', 'empresa familiar', 'pequena empresa', 'comercio local', 'small business', 'local business', 'family-owned', 'petite entreprise', 'commerce local', 'mkb', 'lokaal bedrijf', 'comercio', 'hotel', 'restaurante', 'tienda', 'agencia', 'consultora', 'marketing', 'digital', 'seo'], segments: ['pyme sitio web contacto', 'negocio local Instagram Facebook contacto', 'empresa familiar comercio sitio oficial contacto', 'hotel independiente o restaurante sitio oficial contacto', 'agencia digital independiente contacto'] };
   if (name.includes('funer')) return {audience:'Empresas funerarias y salas velatorias de todo México',reason:'Pueden organizar los servicios, recursos, agenda e inventario de su empresa.',terms:['funeraria','funerarias','funerario','funerarios','funeral','funerales','velatorio','velatorios','velatoria','velatorias','servicios funebres'],segments:['empresa funeraria contacto','servicios funerarios sucursales contacto','sala velatoria o crematorio privado contacto','funeraria local servicios velación contacto']};
@@ -109,6 +110,11 @@ export function prospectingTerms(app: Application, country: string) {
     : playbook(app).terms;
 }
 export function researchQueriesFor(app: Application, country: string) {
+  if (app.slug === 'clinic-control-ai') {
+    const lang = clinicLanguage(country);
+    const segments = clinicSegments[lang];
+    return segments.map(segment => segment + ' ' + country);
+  }
   const language = marketLanguage(country), key = audienceKey(app);
   const market = marketSearchName(country);
   if (key && spanishAudienceRequired(country)) return playbook(app).segments.map(segment => segment + ' en español ' + country);
@@ -186,7 +192,35 @@ Antwoord STOP als u geen verdere berichten wilt ontvangen.`;
     ? `Olá, equipe de {organizacion}.\n\nGostaríamos de apresentar ${app.name}. ${description}\n\nVocê pode conhecer os serviços e as condições em ${app.website}. Gostaria de receber mais informações para sua organização?\n\nEquipe ${app.name}\nSe este contato não for adequado ou você preferir não receber novas mensagens, responda BAJA ou SAIR.`
     : `Hola, equipo de {organizacion}:\n\nDesde ${app.name} queremos presentarles nuestros servicios. ${description}\n\nPueden conocer las funciones y condiciones en ${app.website}. ¿Les interesaría recibir una presentación para evaluar si puede ser útil para su organización?\n\nQuedamos a disposición para responder sus consultas.\nEquipo de ${app.name}\nSi este contacto no corresponde o prefieren no recibir más mensajes, respondan BAJA y no volveremos a contactarlos.`;
 }
+const clinicLanguage = (country: string): keyof typeof clinicSegments => {
+  const c = normalize(country);
+  if (['alemania','austria','liechtenstein'].includes(c)) return 'de';
+  if (['italia','san marino'].includes(c)) return 'it';
+  if (['brasil','portugal','angola','mozambique'].includes(c)) return 'pt';
+  if (['francia','belgica','suiza','senegal','haiti','costa de marfil','benin','togo','gabón'].includes(c)) return 'fr';
+  const lang = marketLanguage(country);
+  return lang === 'pt-BR' ? 'pt' : lang === 'fr' ? 'fr' : lang === 'es' && marketForClinicSpanish(country) ? 'es' : 'en';
+};
+const marketForClinicSpanish = (country: string) => ['argentina','mexico','espana','uruguay','paraguay','chile','colombia','peru','bolivia','ecuador','venezuela','costa rica','el salvador','guatemala','honduras','nicaragua','panama','cuba','republica dominicana'].includes(normalize(country));
+const clinicSegments = {
+ es: ['clinica privada contacto','centro medico privado contacto','consultorio dental contacto','centro rehabilitacion contacto'],
+ en: ['private medical clinic contact','private medical centre contact','dental clinic contact','rehabilitation clinic contact'],
+ fr: ['clinique privee contact','centre medical prive contact','cabinet dentaire contact'],
+ pt: ['clinica privada contato','centro medico privado contato','clinica dental contato'],
+ it: ['clinica privata contatti','centro medico privato contatti','ambulatorio odontoiatrico contatti'],
+ de: ['private Klinik Kontakt','medizinische Praxis Kontakt','Zahnklinik Kontakt']
+};
+const clinicMessages = {
+ es: 'Gestionen agenda, pacientes y administración de su centro de salud. Conozcan el Plan Profesional: USD 49 mensuales, con prueba gratuita de 48 horas sin cobro automático. Si no desean recibir más mensajes, respondan BAJA.',
+ en: 'Manage appointments, patients and clinic administration. Explore the Professional Plan: USD 49 per month, with a 48-hour free trial and no automatic charge. Reply UNSUBSCRIBE to opt out.',
+ fr: 'Gérez les rendez-vous, les patients et votre centre de santé. Offre professionnelle : 49 USD par mois, essai gratuit de 48 heures sans prélèvement automatique. Répondez STOP pour vous désinscrire.',
+ pt: 'Gerencie agendas, pacientes e sua clínica. Plano Profissional: USD 49 por mês, teste gratuito de 48 horas sem cobrança automática. Responda SAIR para cancelar mensagens.',
+ it: 'Gestite appuntamenti, pazienti e amministrazione. Piano Professionale: 49 USD al mese, prova gratuita di 48 ore senza addebito automatico. Rispondete STOP per non ricevere altri messaggi.',
+ de: 'Verwalten Sie Termine, Patienten und Ihre Praxis. Professioneller Tarif: 49 USD monatlich, 48 Stunden kostenlos testen, ohne automatische Abbuchung. Antworten Sie STOP, um keine weiteren Nachrichten zu erhalten.'
+};
 export function promotionalTemplate(app: Application, country: string) {
+  if (app.slug === 'clinic-control-ai') return 'Clinic Control AI — {organizacion}\n\n' + clinicMessages[clinicLanguage(country)] + '\n\n' + app.website;
+
   const canOfferTrial = app.trialAvailable && app.trialVerified;
   const language = marketLanguage(country);
   const key = audienceKey(app);
@@ -238,16 +272,17 @@ Pour ne plus recevoir de messages, répondez STOP.`;
   return legacyPromotionalTemplate(app, country).replace(oldInvitation, newInvitation);
 }
 
+const clinicWorldMarkets = ['Alemania','Austria','Italia','Portugal','Francia','Reino Unido','Irlanda','Australia','Nueva Zelanda','Sudáfrica','Nigeria','Kenia','Ghana','Senegal','India','Pakistán','Bangladés','Singapur','Malasia','Filipinas','Japón','Corea del Sur','China','Indonesia','Tailandia','Vietnam','Emiratos Árabes Unidos','Arabia Saudita','Qatar','Israel','Turquía','Egipto','Marruecos','Túnez','Angola','Mozambique','Bélgica','Suiza','Países Bajos','Suecia','Noruega','Dinamarca','Finlandia','Polonia','Grecia','República Checa','Rumania','Hungría','Ucrania','Estados Unidos','Canadá','Brasil','España'];
 export function goalCampaigns(goal: MonthlySalesGoal, apps: Application[], existing: Campaign[], now = new Date()) {
   if (!goal.enabled || goal.targetClients <= 0 || accountingDay(now).slice(0, 7) !== goal.month) return [];
   const result: Campaign[] = [];
-  for (const app of apps.filter(a => a.status === 'lista' && a.campaignsAllowed)) for (const country of goal.countries) {
+  for (const app of apps.filter(a => a.status === 'lista' && a.campaignsAllowed)) for (const country of (app.slug === 'clinic-control-ai' ? [...new Set([...goal.countries, ...clinicWorldMarkets])] : goal.countries)) {
     if (!campaignCountryAllowed(app, country)) continue;
     const strategy = playbook(app); if (!strategy.segments.length) continue;
     const id = `goal-${goal.month}-${app.id}-${normalize(country).replace(/[^a-z0-9]+/g,'-')}`;
     if (existing.some(c => c.id === id)) continue;
     const end = new Date(`${goal.month}-01T12:00:00Z`); end.setUTCMonth(end.getUTCMonth() + 1); end.setUTCDate(0);
-    result.push({ id, appId: app.id, name: `${app.name} · Objetivo ${goal.month}`, goalMonth: goal.month, objective: `Contribuir al objetivo conjunto de ${goal.targetClients} clientes nuevos con primer pago confirmado.`, country, language: marketLanguage(country), segment: '', researchSegment: strategy.audience, researchQueryVersion: 2, researchQueries: researchQueriesFor(app,country), channels: ['email'], messageTemplate: promotionalTemplate(app, country), followUpTemplates: [], timezone: 'America/Argentina/Buenos_Aires', sendWindowStart: '00:00', sendWindowEnd: '23:59', dailyLimit: 0, startDate: accountingDay(now), endDate: end.toISOString().slice(0, 10), maxFollowUps: 0, followUpIntervalDays: 4, stopCriteria: ['respuesta_recibida', 'solicitud_baja', 'objetivo_alcanzado'], mode: 'automatico', status: 'lista', autoPrepare: true, autoSendEmail: goal.sendEmail, allowPublicEmail: !internationalMarket(country), stats: { contactsCount: 0, messagesPending: 0, messagesSent: 0, messagesFailed: 0, messagesUnknown: 0, responsesReceived: 0 }, createdAt: now.toISOString(), updatedAt: now.toISOString() });
+    result.push({ id, appId: app.id, name: `${app.name} · Objetivo ${goal.month}`, goalMonth: goal.month, objective: `Contribuir al objetivo conjunto de ${goal.targetClients} clientes nuevos con primer pago confirmado.`, country, language: app.slug === 'clinic-control-ai' ? clinicLanguage(country) : marketLanguage(country), segment: '', researchSegment: strategy.audience, researchQueryVersion: 2, researchQueries: researchQueriesFor(app,country), channels: ['email'], messageTemplate: promotionalTemplate(app, country), followUpTemplates: [], timezone: 'America/Argentina/Buenos_Aires', sendWindowStart: '00:00', sendWindowEnd: '23:59', dailyLimit: 0, startDate: accountingDay(now), endDate: end.toISOString().slice(0, 10), maxFollowUps: 0, followUpIntervalDays: 4, stopCriteria: ['respuesta_recibida', 'solicitud_baja', 'objetivo_alcanzado'], mode: 'automatico', status: 'lista', autoPrepare: true, autoSendEmail: goal.sendEmail, allowPublicEmail: !internationalMarket(country), stats: { contactsCount: 0, messagesPending: 0, messagesSent: 0, messagesFailed: 0, messagesUnknown: 0, responsesReceived: 0 }, createdAt: now.toISOString(), updatedAt: now.toISOString() });
   }
   return result;
 }
