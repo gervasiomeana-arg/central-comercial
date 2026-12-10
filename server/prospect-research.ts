@@ -1,8 +1,7 @@
 import { campaignAudienceAllowed, governmentCampaignContact, mediaCampaignContact } from './campaign-audience.js';
 import { isOpenVoley } from './volleyball-outreach.js';
 import { organizationSourceHome, organizationSourceKey } from '../src/organization-source.js';
-import { Resolver } from 'node:dns/promises';
-import { emailDomainsWithDeliveryProblems, recoverableEmailFailure, normalizeContactEmail, ownerEmailCorrection, publishedCampaignRecipients, unexpectedEmailDomain } from '../src/email-policy.js';
+import { emailDomainsWithDeliveryProblems, recoverableEmailFailure, normalizeContactEmail, publishedCampaignRecipients } from '../src/email-policy.js';
 import { campaignWhatsAppPaused, whatsappCampaignEligible, whatsappPhone } from '../src/whatsapp-policy.js';
 import { countEligibleWhatsAppPromotions, dailyWhatsAppRecipients, whatsappAppForDay, whatsappDailyLimit, whatsappStatus } from './commercial-whatsapp.js';
 import { campaignCountryAllowed } from './campaign-markets.js';
@@ -43,14 +42,6 @@ class ResearchQuota extends Error {}
 const host = (url: string) => organizationSourceKey(new URL(url));
 const candidateKey=(candidate:ResearchCandidate)=>{const u=new URL(candidate.url);return `${u.hostname.toLowerCase().replace(/^www\./,'')}${u.pathname.replace(/\/$/,'')||'/'}${u.search}`;};
 const reason=(outcome:ResearchOutcome,label:string)=>{outcome.reasons[label]=(outcome.reasons[label]||0)+1;};
-
-async function domainReceivesEmail(email: string) {
-  const resolver = new Resolver({ timeout: 2000, tries: 2 });
-  try {
-    const records = await resolver.resolveMx(email.split('@')[1]);
-    return records.some(record => record.exchange && record.exchange !== '.');
-  } catch { return false; }
-}
 
 async function recoverBouncedContacts(fetcher: typeof fetchPublicText) {
   const now = new Date();
@@ -115,13 +106,29 @@ async function recoverBouncedContacts(fetcher: typeof fetchPublicText) {
     let context: ResearchCandidate['context'];
     const publications = new Map<string, { url: string; email: string }>();
     const rejectedAddress = normalizeContactEmail(failedRecipient);
-    for (let index = 0; index < Math.min(queue.length, 5); index++) {
+    let searchedByName = false;
+    const identityTokens = normalize(contact.orgName).split(/\s+/).filter(token => token.length >= 4 &&
+      !['programa','centro','clinica','empresa','contacto','oficial','servicios'].includes(token));
+    for (let index = 0; index < 8; index++) {
+      if (index >= queue.length && !searchedByName) {
+        searchedByName = true;
+        try {
+          const search = await fetcher(searchRequest(`${contact.orgName} ${contact.country} contacto email`, contact.country));
+          for (const link of relevantSearchLinks(search.text, app, contact.country).slice(0, 4)) {
+            if (!queue.includes(link)) queue.push(link);
+          }
+        } catch { /* Search can be retried on the next recovery cycle. */ }
+      }
+      if (index >= queue.length) break;
       const url = queue[index];
       try {
         const page = await fetcher(url);
-        if (host(page.url) !== host(site.href)) continue;
+        const differentSite = host(page.url) !== host(site.href);
+        if (differentSite && !identityTokens.length) continue;
         if (db.getSchedulerState().automationsPaused) return updated;
         const result = reviewContactPage(page.text, page.url, app, contact.country, now, context, excluded, blockedDomains);
+        if (differentSite && (!result.contact ||
+            identityTokens.filter(token => normalize(result.contact!.orgName).includes(token)).length < Math.min(2, identityTokens.length))) continue;
         context = result.evidence;
         for (const link of contactLinks(page.text, page.url, isOpenVoley(app))) if (!queue.includes(link)) queue.push(link);
         const latest = db.getContactById(contact.id);
@@ -147,8 +154,8 @@ async function recoverBouncedContacts(fetcher: typeof fetchPublicText) {
         publications.set(pageKey, entry);
         const matchingPublications = [...publications.values()].filter(publication => publication.email === entry.email);
         const officialSinglePage = publishedCampaignRecipients({
-          ...contact, website: site.href, source: entry.url, email: entry.email,
-          emailPublications: [entry], undeliverableEmail: rejectedAddress,
+          ...contact, website: result.contact.website, source: entry.url, email: entry.email,
+          emailPublications: [entry], undeliverableEmail: undefined,
         }, true).includes(entry.email);
         if ((matchingPublications.length >= 2 || officialSinglePage) &&
             await saveRecoveredAddress(contact.id, original, rejectedAddress, result.contact, matchingPublications)) {
@@ -163,17 +170,17 @@ async function recoverBouncedContacts(fetcher: typeof fetchPublicText) {
 
 async function saveRecoveredAddress(id: string, original: string, rejected: string, found: Contact, publications: NonNullable<Contact['emailPublications']>) {
   const nextEmail = found.email;
-  if (!nextEmail || !await domainReceivesEmail(nextEmail)) return false;
+  if (!nextEmail || !publications.some(entry => entry.email === nextEmail && entry.url === found.source)) return false;
   const latest = db.getContactById(id);
   if (!latest || db.getSchedulerState().automationsPaused || normalizeContactEmail(latest.email || '') !== original ||
       latest.permission === 'revocado' || ['baja_solicitada','descartado','cliente'].includes(latest.status)) return false;
   db.saveContact({
-    ...latest, email: nextEmail,
+    ...latest, email: nextEmail, website: found.website, status: 'prospecto',
     emailPublications: publications.filter(entry => entry.email === nextEmail),
     undeliverableEmail: rejected, source: found.source, sourceReviewDate: found.sourceReviewDate,
     audienceSources: { ...latest.audienceSources, ...found.audienceSources },
     history: [...(latest.history || []), { id: `recovered-${Date.now()}`, type: 'nota', timestamp: new Date().toISOString(),
-      description: `Dirección alternativa encontrada en dos páginas de la organización después de un rebote definitivo.`,
+      description: `Dirección alternativa ${nextEmail} publicada en ${found.source} después de un rebote definitivo.`,
       author: 'Central Comercial' }],
   });
   return true;
@@ -348,12 +355,6 @@ async function recheckCampaignContact(contact: Contact, app: Application, now: n
           updated = true;
         }
       }
-      const verifiedEmails = publishedCampaignRecipients(latest);
-      if (emailPending && unexpectedEmailDomain(latest.email, latest.website) &&
-          verifiedEmails.length === 1 && verifiedEmails[0] !== latest.undeliverableEmail) {
-        latest.email = verifiedEmails[0];
-        updated = true;
-      }
       db.save();
       const undeliverable = normalizeContactEmail(latest.undeliverableEmail || '');
       const waitMoreForWhatsApp = Boolean(whatsappPending && !latest.publishedWhatsApp && i + 1 < Math.min(pages.length, 6));
@@ -361,51 +362,6 @@ async function recheckCampaignContact(contact: Contact, app: Application, now: n
           (!emailPending || publishedCampaignRecipients({ ...latest, emailPublicationReview: provisionalVerified }, true).some(email => email !== undeliverable))) {
         reviewResult = 'verified';
         return updated;
-      }
-    }
-    const latestAfter = db.getContactById(contact.id);
-    if (emailPending && anyFetched && latestAfter && latestAfter.website === originalWebsite &&
-        latestAfter.source === reviewedSource && !latestAfter.volleyballCoach &&
-        latestAfter.permission !== 'revocado' && !['cliente', 'baja_solicitada', 'descartado'].includes(latestAfter.status)) {
-      const undeliverable = normalizeContactEmail(latestAfter.undeliverableEmail || '');
-      const currentOk = publishedCampaignRecipients({ ...latestAfter, emailPublicationReview: provisionalVerified }, true)
-        .some(email => email !== undeliverable);
-      const neverAttemptedEmail = !db.getConversations().some(conv => conv.contactId === latestAfter.id &&
-        conv.messages.some(m => m.channel === 'email' && m.direction === 'outbound' && (m.attemptedAt || m.sentAt || m.serviceConfirmationId)));
-      if (!currentOk && neverAttemptedEmail) {
-        const replacement = (latestAfter.emailPublications || []).slice().reverse().find(pub => {
-          const addr = normalizeContactEmail(pub.email);
-          return addr && addr !== undeliverable && publishedCampaignRecipients({
-            ...latestAfter, email: addr, source: pub.url, emailPublicationReview: provisionalVerified,
-          }, true).includes(addr);
-        });
-        if (replacement) {
-          const nextEmail = normalizeContactEmail(replacement.email);
-          latestAfter.history ||= [];
-          latestAfter.history.push({
-            id: `recheck-email-${Date.now()}`, timestamp: checkedAt, type: 'nota', author: 'Central Comercial',
-            description: `Correo actualizado a ${nextEmail} según publicación oficial en ${replacement.url}.`,
-          });
-          latestAfter.email = nextEmail;
-          latestAfter.source = replacement.url;
-          reviewedSource = replacement.url;
-          latestAfter.sourceReviewDate = checkedAt;
-          for (const conv of db.getConversations()) {
-            if (conv.contactId !== latestAfter.id) continue;
-            for (const msg of conv.messages) {
-              if (msg.channel === 'email' && msg.direction === 'outbound' && !msg.attemptedAt && !msg.sentAt &&
-                  msg.reviewStatus !== 'rejected' && ['preparado', 'pendiente'].includes(msg.status)) {
-                msg.campaignRecipient = nextEmail;
-              }
-            }
-          }
-          updated = true;
-          db.save();
-          if (campaignAudienceAllowed(app, latestAfter)) {
-            reviewResult = 'verified';
-            return updated;
-          }
-        }
       }
     }
     if (!anyFetched || sourceRetryAt > now + verificationInterval) {
@@ -736,7 +692,7 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
             try { return Boolean(host(page.url) && host(record.website) === host(page.url)); }
             catch { return false; }
           };
-          const foundEmail = ownerEmailCorrection(contact.email) || normalizeContactEmail(contact.email);
+          const foundEmail = normalizeContactEmail(contact.email);
           const existing = db.getContacts().find(c => contact.volleyballCoach || c.volleyballCoach
             ? Boolean(contact.volleyballCoach && c.volleyballCoach && c.source === contact.source)
             : Boolean((foundEmail && normalizeContactEmail(c.email || '') === foundEmail) || sameWebsite(c)));
