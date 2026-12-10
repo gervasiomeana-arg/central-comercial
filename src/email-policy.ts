@@ -202,6 +202,7 @@ export function publishedCampaignRecipients(contact: Contact, allowOfficialFirst
   const emails = [...pages.values()];
   const counts = new Map<string, number>();
   for (const email of emails) counts.set(email, (counts.get(email) || 0) + 1);
-  const repeated = [...counts].find(([, count]) => count >= 2)?.[0];
-  return repeated ? [repeated] : [...counts.keys()].slice(0, 2);
+  // Never switch the recipient implicitly. Bounce recovery must save the
+  // newly published address on the contact before preparing another send.
+  return counts.has(email) ? [email] : [];
 }
