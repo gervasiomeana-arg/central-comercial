@@ -8,7 +8,6 @@ const ownerEmailCorrections: ReadonlyMap<string, string> = new Map([
   ['contato@huiosweb.com.br', 'contact@huiosweb.com.br'],
   ['caring@jennyjennyfoundation.com', 'jennyjennyfoundation@gmail.com'],
 ]);
-const ownerConfirmedAddresses = new Set(ownerEmailCorrections.values());
 const sharedMailboxDomains = new Set([
   'gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com',
   'yahoo.com', 'yahoo.com.ar', 'icloud.com', 'aol.com', 'proton.me', 'protonmail.com',
@@ -180,7 +179,8 @@ export function nonInterestOnlyContacts(conversations: Conversation[]): Set<stri
 
 export function publishedCampaignRecipients(contact: Contact, allowOfficialFirstContact = false): string[] {
   const email = campaignEmailAddress(contact.email || '');
-  if (ownerConfirmedAddresses.has(email)) return [email];
+  // Historical corrections are candidate addresses, never proof of publication.
+  if (contact.emailPublicationReview && contact.emailPublicationReview.result !== 'verified') return [];
   const pages = new Map<string, string>();
   try {
     const host = organizationSourceKey(new URL(contact.website));
@@ -189,7 +189,7 @@ export function publishedCampaignRecipients(contact: Contact, allowOfficialFirst
       const page = new URL(entry.url);
       const raw = normalizeContactEmail(entry.email);
       const email = campaignEmailAddress(raw);
-      if (email === funerariaMaganaEmail && raw !== email) continue;
+      if (raw !== email) continue; // A corrected spelling is not published until the site shows it.
       if (page.protocol !== 'https:' || organizationSourceKey(page) !== host || !usableContactEmail(email, contact.website)) continue;
       pages.set(page.pathname.replace(/\/+$/, '') || '/', email);
     }
@@ -202,8 +202,7 @@ export function publishedCampaignRecipients(contact: Contact, allowOfficialFirst
       const hostname = website.hostname.replace(/^www\./, '');
       const path = source.pathname.replace(/\/+$/, '') || '/';
       const rechecked = Boolean(contact.emailPublicationReview?.officialSourceRechecked &&
-        contact.emailPublicationReview.result !== 'invalid_source' &&
-        contact.emailPublicationReview.result !== 'unavailable');
+        contact.emailPublicationReview.result === 'verified');
       const matchedPublishedPage = pages.get(path) === email || (rechecked && [...pages.values()][0] === email);
       const sameSource = website.protocol === 'https:' && source.protocol === 'https:' &&
         organizationSourceKey(source) === organizationSourceKey(website) &&
