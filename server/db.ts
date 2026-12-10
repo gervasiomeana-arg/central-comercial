@@ -326,6 +326,15 @@ class DatabaseManager {
     }
 
     for (const contact of schema.contacts) {
+      // Older versions discarded bounced leads; restore only contacts whose
+      // last state change was that automatic bounce disposition.
+      const lastState = [...(contact.history || [])].reverse().find(item => item.type === 'cambio_estado');
+      if (contact.status === 'descartado' && lastState?.description?.startsWith('Correo rebotado (')) {
+        contact.status = 'prospecto';
+        contact.history.push({id:`bounce-reopen-${contact.id}`,timestamp:new Date().toISOString(),type:'cambio_estado',
+          author:'Central Comercial',description:'Reabierto para investigación de un correo alternativo publicado.'});
+        changed = true;
+      }
       if (['cliente', 'baja_solicitada', 'descartado'].includes(contact.status)) continue;
       const related = schema.conversations.filter(c => c.contactId === contact.id);
       const hasDeliveredOrReply = related.some(c => c.messages.some(m =>
@@ -337,26 +346,24 @@ class DatabaseManager {
           /^5\d{2}(?:[ -]|$)/.test(m.serviceError || '') ||
           m.serviceError?.startsWith('Dominio descartado antes de enviar:') ||
           m.serviceError?.startsWith('Dirección descartada antes de SMTP:')));
-      if (!bouncedMsg) continue;
+      if (!bouncedMsg || contact.history?.some(item => item.id === `bounce-hold-${bouncedMsg.id}`)) continue;
       const now = new Date().toISOString();
-      contact.status = 'descartado';
-      contact.nextFollowUpDate = null;
       contact.updatedAt = now;
       if (bouncedMsg.approvedRecipient && !contact.undeliverableEmail) contact.undeliverableEmail = bouncedMsg.approvedRecipient;
       contact.history ||= [];
       contact.history.push({
-        id: `bounce-discard-${contact.id}`,
+        id: `bounce-hold-${bouncedMsg.id}`,
         timestamp: now,
         type: 'cambio_estado',
         author: 'Central Comercial',
-        description: `Correo rebotado (${bouncedMsg.approvedRecipient || contact.email}). Contacto descartado.`,
+        description: `Correo rebotado (${bouncedMsg.approvedRecipient || contact.email}). Pendiente de investigar otra dirección publicada.`,
       });
       for (const conv of related) {
         for (const msg of conv.messages) {
           if (msg.direction !== 'outbound' || msg.replyToProviderId || !['pendiente', 'preparado'].includes(msg.status) ||
               msg.attemptedAt || msg.sentAt || msg.serviceConfirmationId || msg.reviewStatus === 'rejected') continue;
           msg.reviewStatus = 'rejected';
-          msg.campaignRouteClosed = 'Correo rebotado. Contacto descartado.';
+          msg.campaignRouteClosed = 'Correo rebotado. Se buscará otra dirección publicada.';
         }
       }
       changed = true;
@@ -553,10 +560,15 @@ class DatabaseManager {
     fs.fsyncSync(fd);
     fs.closeSync(fd);
     fs.renameSync(tempFile, DB_FILE);
-    // Independent, rebuildable bounce register. The primary ledger remains authoritative.
+    // Independent, rebuildable registers for accepted/non-bounced mail and bounces.
+    // The primary ledger retains the full history and remains authoritative.
     try {
-      const threads = this.getConversations();
+      const threads = data.conversations;
+      const contacts = new Map(data.contacts.map(contact => [contact.id, contact]));
       const messages = new Map(threads.flatMap(thread => thread.messages.map(message => [message.id, message] as const)));
+      const bouncedRecipients = new Set(threads.flatMap(thread => thread.messages.filter(message =>
+        message.channel === 'email' && message.direction === 'outbound' && message.status === 'fallido'
+      ).map(message => `${thread.contactId}:${normalizeContactEmail(message.approvedRecipient || '')}`)));
       const records = threads.flatMap(thread => thread.messages.filter(message =>
         message.direction === 'outbound' && message.channel === 'email' &&
         (message.emailFailureAt || message.status === 'fallido')
@@ -566,11 +578,25 @@ class DatabaseManager {
         failureAt: message.emailFailureAt || message.attemptedAt,
         error: message.serviceError, replacementMessageId: message.replacementMessageId,
         replacement: message.replacementMessageId ? messages.get(message.replacementMessageId) : undefined,
-        recoveryCheckedAt: this.getContactById(thread.contactId)?.emailRecoveryCheckedAt,
+        recoveryCheckedAt: contacts.get(thread.contactId)?.emailRecoveryCheckedAt,
+        recoveryStatus: Boolean(message.approvedRecipient) &&
+          normalizeContactEmail(contacts.get(thread.contactId)?.email || '') !== normalizeContactEmail(message.approvedRecipient || '') &&
+          contacts.get(thread.contactId)?.emailPublications?.some(entry => entry.email === contacts.get(thread.contactId)?.email)
+          ? 'direccion_recuperada' : 'pendiente',
       })));
       const bounceFile = path.join(DATA_DIR, 'central_comercial_bounces.json');
       fs.writeFileSync(bounceFile + '.tmp', JSON.stringify({ updatedAt: data.updatedAt, records }, null, 2), 'utf-8');
       fs.renameSync(bounceFile + '.tmp', bounceFile);
+      const sent = threads.flatMap(thread => thread.messages.filter(message =>
+        message.channel === 'email' && message.direction === 'outbound' &&
+        ['aceptado_proveedor','entrega_confirmada','enviado'].includes(message.status) &&
+        !bouncedRecipients.has(`${thread.contactId}:${normalizeContactEmail(message.approvedRecipient || '')}`)
+      ).map(message => ({id:message.id,contactId:thread.contactId,appId:thread.appId,
+        recipient:message.approvedRecipient,acceptedAt:message.acceptedAt || message.sentAt,
+        status:message.status})));
+      const sentFile = path.join(DATA_DIR, 'central_comercial_sent.json');
+      fs.writeFileSync(sentFile + '.tmp', JSON.stringify({updatedAt:data.updatedAt,records:sent},null,2),'utf-8');
+      fs.renameSync(sentFile + '.tmp', sentFile);
     } catch (error) {
       console.error('No se pudo actualizar el registro independiente de rebotes:', error);
     }
