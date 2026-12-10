@@ -213,18 +213,26 @@ class DatabaseManager {
     }
   }
 
-  // DATA MIGRATION: Crucial step to fix unverified/invented information in existing persistent database!
+  // Never turn an owner-suggested spelling into a campaign address without
+  // an exact publication on the organization's own site.
   private applyEmailCorrection(contact: Contact, conversations: Conversation[]): boolean {
     const original = normalizeContactEmail(contact.email || '');
     const corrected = ownerEmailCorrection(original);
-    const email = corrected || original;
+    const publishedCorrection = corrected && contact.emailPublications?.some(entry => {
+      try {
+        const site = new URL(contact.website), page = new URL(entry.url);
+        return entry.email.toLowerCase() === corrected && page.protocol === 'https:' &&
+          site.hostname.replace(/^www\./, '') === page.hostname.replace(/^www\./, '');
+      } catch { return false; }
+    });
+    const email = publishedCorrection ? corrected! : original;
     const correctName = email === funerariaMaganaEmail && contact.orgName !== 'Funeraria Magaña';
-    if (!email || (!correctName && !corrected && original === contact.email?.trim().toLowerCase())) return false;
+    if (!email || (!correctName && !publishedCorrection && original === contact.email?.trim().toLowerCase())) return false;
     if (correctName) contact.orgName = 'Funeraria Magaña';
 
     contact.email = email;
     contact.updatedAt = new Date().toISOString();
-    if (corrected) {
+    if (publishedCorrection) {
       if (email !== funerariaMaganaEmail || !contact.undeliverableEmail) contact.undeliverableEmail = original;
       contact.history ||= [];
       contact.history.push({
