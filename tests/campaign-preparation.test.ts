@@ -186,10 +186,17 @@ test('reintenta un error temporal 4xx una sola vez y cierra ante rebote definiti
   message.replacementMessageId = temporaryRetry.replacements[0].replacementId;
   temporaryRetry.drafts[0].messages[0].attemptedAt = now.toISOString();
   temporaryRetry.drafts[0].messages[0].status = 'fallido';
+  temporaryRetry.drafts[0].messages[0].approvedRecipient = originalContact.email;
   temporaryRetry.drafts[0].messages[0].serviceError = 'Rebote permanente confirmado: 5.0.0 · DNS Error: NXDOMAIN';
   const afterBounce = prepareCampaign(emailCampaign, app, [originalContact], [original, ...temporaryRetry.drafts], now);
   assert.equal(afterBounce.drafts.length, 0);
   assert.equal(afterBounce.closed[0]?.message.id, temporaryRetry.drafts[0].messages[0].id);
+  const recovered = {...originalContact, email:'nuevo@club.test', undeliverableEmail:originalContact.email,
+    emailPublications:[{url:'https://club.test/contacto',email:'nuevo@club.test'},
+      {url:'https://club.test/',email:'nuevo@club.test'}]};
+  const resumed = prepareCampaign(emailCampaign, app, [recovered], [original, ...temporaryRetry.drafts], now);
+  assert.equal(resumed.drafts[0]?.messages[0].campaignRecipient, 'nuevo@club.test', JSON.stringify(resumed.skipped));
+  assert.equal(resumed.replacements[0]?.original.id, temporaryRetry.drafts[0].messages[0].id);
 });
 
 test('a pending draft held for delivery does not consume space for a sendable draft', () => {
