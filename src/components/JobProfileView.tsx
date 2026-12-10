@@ -102,7 +102,7 @@ export function JobProfileView({ local }: { local: boolean }) {
   return <section className="cc-dashboard space-y-5" aria-label="Búsqueda laboral">
     <header className="cc-page-hero"><div>
       <h1>Búsqueda laboral 24 hs</h1>
-      <p className="cc-hero-description">Búsqueda continua en Bing, DuckDuckGo y mapa público, con envío automático de carta + CV.</p>
+      <p className="cc-hero-description">Búsqueda en sitios de empresas, consultoras y bolsas de empleo públicas, con envío de carta + CV cuando se publica un correo de postulación.</p>
     </div></header>
     <div className="grid gap-4 md:grid-cols-2">
       <section className="rounded-2xl border border-stone-200 bg-white p-5">
