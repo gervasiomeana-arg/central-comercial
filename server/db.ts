@@ -1,6 +1,6 @@
 import { campaignAudienceAllowed, governmentCampaignContact, mediaCampaignContact } from './campaign-audience.js';
 import {repairDiscoveryPlan} from './discovery-plan.js';
-import {nonInterestOnlyContacts,campaignEmailAddress,funerariaMaganaEmail,normalizeContactEmail,ownerEmailCorrection,campaignEmailDeliveryHolds,type CampaignEmailDeliveryHolds,exampleContactEmail,isAutomaticNotice,isReferralAcknowledgement,usableContactEmail} from '../src/email-policy.js';
+import {nonInterestOnlyContacts,campaignEmailAddress,normalizeContactEmail,campaignEmailDeliveryHolds,type CampaignEmailDeliveryHolds,exampleContactEmail,isAutomaticNotice,isReferralAcknowledgement,usableContactEmail} from '../src/email-policy.js';
 import {campaignWhatsAppPaused, whatsappCampaignEligible} from '../src/whatsapp-policy.js';
 import { createFuneralShiftPilot, funeralShiftQueries,  campaignStrategyReady, configureDecemberGoal, rollForwardMonthlyGoals, legacyPromotionalTemplate, promotionalTemplate, defaultGoal, goalProgress, goalCampaigns, unlimitedDirectorOutreach, validateGoal, playbook, operationalSummary, researchQueriesFor, normalize } from './sales-director.js';
 import { accountingDay, generateCharges, validateLedgerSubscription, clientLedger, cents, validDay } from '../src/ledger.js';
@@ -213,48 +213,6 @@ class DatabaseManager {
     }
   }
 
-  // Never turn an owner-suggested spelling into a campaign address without
-  // an exact publication on the organization's own site.
-  private applyEmailCorrection(contact: Contact, conversations: Conversation[]): boolean {
-    const original = normalizeContactEmail(contact.email || '');
-    const corrected = ownerEmailCorrection(original);
-    const publishedCorrection = corrected && contact.emailPublications?.some(entry => {
-      try {
-        const site = new URL(contact.website), page = new URL(entry.url);
-        return entry.email.toLowerCase() === corrected && page.protocol === 'https:' &&
-          site.hostname.replace(/^www\./, '') === page.hostname.replace(/^www\./, '');
-      } catch { return false; }
-    });
-    const email = publishedCorrection ? corrected! : original;
-    const correctName = email === funerariaMaganaEmail && contact.orgName !== 'Funeraria Magaña';
-    if (!email || (!correctName && !publishedCorrection && original === contact.email?.trim().toLowerCase())) return false;
-    if (correctName) contact.orgName = 'Funeraria Magaña';
-
-    contact.email = email;
-    contact.updatedAt = new Date().toISOString();
-    if (publishedCorrection) {
-      if (email !== funerariaMaganaEmail || !contact.undeliverableEmail) contact.undeliverableEmail = original;
-      contact.history ||= [];
-      contact.history.push({
-        id: `owner-email-correction-${contact.id}-${contact.updatedAt}`, timestamp: contact.updatedAt,
-        type: 'nota', author: 'Administrador',
-        description: email === funerariaMaganaEmail
-          ? `Dominio antiguo descartado. Dirección publicada de Funeraria Magaña: ${email}.`
-          : `Corrección de correo indicada por el titular: ${original} → ${email}.`,
-      });
-    }
-    for (const thread of conversations) {
-      if (thread.contactId !== contact.id) continue;
-      for (const message of thread.messages) {
-        if (message.channel !== 'email' || message.direction !== 'outbound' || message.replyToProviderId ||
-            message.status !== 'preparado' || message.attemptedAt || message.sentAt || message.serviceConfirmationId) continue;
-        if (message.campaignRecipient && normalizeContactEmail(message.campaignRecipient) === original) message.campaignRecipient = email;
-        if (message.approvedRecipient && normalizeContactEmail(message.approvedRecipient) === original) message.approvedRecipient = email;
-      }
-    }
-    return true;
-  }
-
   private migrateData(schema: DatabaseSchema): boolean {
     let changed = rollForwardMonthlyGoals(schema.monthlySalesGoals);
     for (const goal of schema.monthlySalesGoals) {
@@ -321,9 +279,6 @@ class DatabaseManager {
       }
     }
 
-    for (const contact of schema.contacts) {
-      if (this.applyEmailCorrection(contact, schema.conversations)) changed = true;
-    }
     const contactsById = new Map(schema.contacts.map(contact => [contact.id, contact]));
     for (const thread of schema.conversations) for (const message of thread.messages) {
       if (message.direction !== 'outbound' || !['pendiente', 'preparado'].includes(message.status) ||
@@ -796,7 +751,7 @@ class DatabaseManager {
     matchedByPhone: Contact[];
     matchedByDomain: Contact[];
   } {
-    const emailNorm = ownerEmailCorrection(contactData.email) || normalizeContactEmail(contactData.email || '');
+    const emailNorm = normalizeContactEmail(contactData.email || '');
     const phoneNorm = contactData.phone ? contactData.phone.replace(/[^0-9]/g, '') : '';
     let domainNorm = '';
     if (contactData.website) {
@@ -830,7 +785,6 @@ class DatabaseManager {
 
   public saveContact(contact: Contact): Contact {
     const index = this.data.contacts.findIndex(c => c.id === contact.id);
-    this.applyEmailCorrection(contact, this.data.conversations);
     contact.updatedAt = new Date().toISOString();
     if (index >= 0) {
       this.data.contacts[index] = contact;
