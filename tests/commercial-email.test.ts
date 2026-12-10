@@ -60,6 +60,8 @@ test('commercial email lifecycle persists attempts, stops repeats, routes verifi
     assert.equal(claimCommercialEmail('test-worker',now),null,'never leases same draft twice');
     assert.throws(()=>completeCommercialEmail({...job,workerId:'test-worker',lease:'wrong',outcome:'accepted',response:'250 OK'}));
     completeCommercialEmail({...job,workerId:'test-worker',outcome:'accepted',response:'250 OK',providerMessageId:job.providerMessageId});
+    const sentRegister = JSON.parse(await fs.readFile(path.join(directory,'data','central_comercial_sent.json'),'utf8'));
+    assert.ok(sentRegister.records.some((entry:any) => entry.id === job.messageId));
     const conv=db.getConversationById(job.conversationId);assert.equal(conv.messages[0].status,'aceptado_proveedor');assert.equal(conv.messages[0].deliveredAt,undefined);assert.equal(db.getContactById('research-contact').history.filter((h:any)=>h.type==='mensaje_enviado').length,1);
     completeCommercialEmail({...job,workerId:'test-worker',outcome:'accepted',response:'250 OK'});assert.equal(db.getContactById('research-contact').history.filter((h:any)=>h.type==='mensaje_enviado').length,1);
     assert.throws(()=>importCommercialReply({messageId:'<bad@test>',from:'other@test.org',references:[job.providerMessageId],text:'precio'}));
@@ -106,7 +108,10 @@ test('commercial email lifecycle persists attempts, stops repeats, routes verifi
       assert.ok(firstAttempt, 'director claims promotions beyond the internal daily limit and outside the former send window');
       assert.equal(firstAttempt.recipient,'fallback@club.test');
       completeCommercialEmail({...firstAttempt,workerId:'test-worker',outcome:'rejected',response:'550 5.1.1 Unknown mailbox'});
-      assert.equal(db.getContactById('fallback-contact').status, 'descartado');
+      const bounceRegister = JSON.parse(await fs.readFile(path.join(directory,'data','central_comercial_bounces.json'),'utf8'));
+      assert.ok(bounceRegister.records.some((entry:any) => entry.id === firstAttempt.messageId && entry.recoveryStatus === 'pendiente'));
+      assert.equal(db.getContactById('fallback-contact').status, 'prospecto');
+      assert.equal(db.getContactById('fallback-contact').undeliverableEmail, 'fallback@club.test');
       db.prepareCampaignDrafts(campaign.id);
 
       const {TEST_RECIPIENTS} = await import(pathToFileURL(path.join(directory,'server','channelTests.ts')).href);
