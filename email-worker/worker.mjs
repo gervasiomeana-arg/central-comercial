@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { initializeJournal, reserveMessage, finishMessage, collectBounces, hasInvalidMailDomain, smtpNeedsQueuePause, smtpRecipient } from './journal.mjs';
+import { initializeJournal, reserveMessage, finishMessage, collectBounces, smtpNeedsQueuePause, smtpRecipient } from './journal.mjs';
 import nodemailer from 'nodemailer';
 import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
@@ -122,11 +122,6 @@ async function deliver(job){
   if (!recipient) {
     result.outcome = 'rejected';
     result.response = 'Dirección descartada antes de SMTP: 5.1.3, formato inválido.';
-    finishMessage(state, job, result); save(); await flush(); return true;
-  }
-  if (!job.inReplyTo && await hasInvalidMailDomain(recipient, {requireMx:true})) {
-    result.outcome = 'rejected';
-    result.response = 'Dominio descartado antes de enviar: 5.1.2, sin MX utilizable para promociones.';
     finishMessage(state, job, result); save(); await flush(); return true;
   }
   try{
