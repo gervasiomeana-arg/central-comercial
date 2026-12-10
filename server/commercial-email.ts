@@ -165,7 +165,7 @@ export function completeCommercialEmail(input: any) {
     if (msg.status === 'fallido' && (/^5\d{2}(?:[ -]|$)/.test(msg.serviceError) || msg.serviceError.startsWith('Dominio descartado antes de enviar:') || msg.serviceError.startsWith('Dirección descartada antes de SMTP:'))) {
       if (!msg.serviceError.startsWith('Dominio descartado antes de enviar:') && !msg.serviceError.startsWith('Dirección descartada antes de SMTP:')) msg.emailFailureAt = at;
       if (msg.approvedRecipient) suppressInvalidEmail(msg.approvedRecipient, msg.serviceError);
-      if (!msg.replyToProviderId) discardBouncedContact(conv.contactId, msg.approvedRecipient, msg.serviceError, at);
+      if (!msg.replyToProviderId) holdBouncedContact(conv.contactId, msg.approvedRecipient, msg.serviceError, at);
     }
   }
   db.addLog(accepted ? 'info' : 'warning', 'conversaciones', `Correo ${msg.status}`, { conversationId:conv.id, messageId:msg.id }); db.save(); return { success:true };
@@ -177,13 +177,12 @@ function suppressInvalidEmail(recipient: string, diagnostic: string, status?: st
   }
 }
 
-function discardBouncedContact(contactId: string, recipient: string | undefined, reason: string, at: string) {
+function holdBouncedContact(contactId: string, recipient: string | undefined, reason: string, at: string) {
   const contact = db.getContactById(contactId);
   if (!contact) return;
   const normalizedRecipient = normalizeContactEmail(recipient || contact.email || '');
   if (normalizedRecipient && !contact.undeliverableEmail) contact.undeliverableEmail = normalizedRecipient;
   if (!['cliente', 'baja_solicitada', 'descartado'].includes(contact.status)) {
-    contact.status = 'descartado';
     contact.nextFollowUpDate = null;
     contact.updatedAt = at;
     contact.history ||= [];
@@ -192,7 +191,7 @@ function discardBouncedContact(contactId: string, recipient: string | undefined,
       timestamp: at,
       type: 'cambio_estado',
       author: 'Central Comercial',
-      description: `Correo rebotado (${normalizedRecipient || 'sin dirección'}). Contacto descartado: ${reason.slice(0, 180)}`,
+      description: `Correo rebotado (${normalizedRecipient || 'sin dirección'}). Pendiente de encontrar otra dirección publicada: ${reason.slice(0, 180)}`,
     });
   }
   for (const thread of db.getConversations()) {
@@ -201,7 +200,7 @@ function discardBouncedContact(contactId: string, recipient: string | undefined,
       if (draft.direction !== 'outbound' || draft.replyToProviderId || !['pendiente', 'preparado'].includes(draft.status) ||
           draft.attemptedAt || draft.sentAt || draft.serviceConfirmationId || draft.reviewStatus === 'rejected') continue;
       draft.reviewStatus = 'rejected';
-      draft.campaignRouteClosed = 'Correo rebotado. Contacto descartado.';
+      draft.campaignRouteClosed = 'Correo rebotado. Se buscará otra dirección publicada.';
     }
   }
 }
@@ -242,7 +241,7 @@ export function recordCommercialBounce(input: { references?: unknown; recipient?
     if (recoverableEmailFailure(diagnostic, input.status) && (!input.status.startsWith('4.') || input.status === '4.1.1')) {
       for (const contact of db.getContacts().filter(c => c.email?.trim().toLowerCase() === recipient)) contact.undeliverableEmail = recipient;
     }
-    if (!message.replyToProviderId) discardBouncedContact(conversation.contactId, recipient, message.serviceError, at);
+    if (!message.replyToProviderId) holdBouncedContact(conversation.contactId, recipient, message.serviceError, at);
     const campaign = conversation.campaignId ? db.getCampaignById(conversation.campaignId) : undefined;
     if (campaign && !wasAlreadyFailed) {
       campaign.stats.messagesSent = Math.max(0, campaign.stats.messagesSent - 1);
