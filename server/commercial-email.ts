@@ -15,6 +15,44 @@ import { normalize } from './sales-director.js';
 import { verifiedPriceSummary } from './commercial-catalog.js';
 import { claimJobApplicationEmail, completeJobApplicationEmail, hasEligibleJobApplicationEmail } from './job-search.js';
 import type { Application, Contact, Conversation, Message } from '../src/types.js';
+import { fetchPublicText, publicUrl, reviewContactPage } from './public-web.js';
+import { organizationSourceKey } from '../src/organization-source.js';
+import { Resolver } from 'node:dns/promises';
+
+const preflightBlocked = new Map<string, number>();
+const preflightKey = (id: string, address: string) => `${id}:${address}`;
+
+// Recheck the actual publication and the recipient's business before dispatch.
+// DNS alone proves neither that a mailbox was published nor that the app fits.
+export async function verifyPromotionEvidence(contact: Contact, app: Application, recipient: string,
+    fetcher: typeof fetchPublicText = fetchPublicText, resolver = new Resolver({timeout: 2000, tries: 2})) {
+  try {
+    const site = publicUrl(contact.website), source = publicUrl(contact.source);
+    const proof = publicUrl(contact.audienceSources?.[app.id] || (app.slug === 'open-voley' ? contact.volleyballSource || '' : ''));
+    const host = organizationSourceKey(site);
+    if (!host || [source, proof].some(page => organizationSourceKey(page) !== host) ||
+        !campaignAudienceAllowed(app, contact, recipient)) return {ok:false, reason:'Sin fuente institucional y actividad verificables'};
+    const domain = recipient.split('@')[1];
+    const mx = await resolver.resolveMx(domain);
+    if (!mx.some(record => record.exchange && record.exchange !== '.')) return {ok:false, reason:'Dominio sin MX utilizable'};
+    const activityPage = await fetcher(proof.href);
+    if (organizationSourceKey(new URL(activityPage.url)) !== host) return {ok:false, reason:'Fuente de actividad ajena'};
+    const activity = reviewContactPage(activityPage.text, activityPage.url, app, contact.country);
+    if (!activity.evidence.topicVerified || !activity.evidence.countryVerified ||
+        !activity.evidence.audienceSource && app.slug !== 'open-voley') return {ok:false, reason:'Actividad o país sin confirmar en la web'};
+    const publicationPage = source.href === proof.href ? activityPage : await fetcher(source.href);
+    if (organizationSourceKey(new URL(publicationPage.url)) !== host) return {ok:false, reason:'Página de correo ajena'};
+    const publication = reviewContactPage(publicationPage.text, publicationPage.url, app, contact.country,
+      new Date(), activity.evidence, new Set(), new Set(), recipient);
+    if (!publication.contact?.emailPublications?.some(item => item.email === recipient &&
+        organizationSourceKey(new URL(item.url)) === host)) return {ok:false, reason:'Correo no publicado en la página institucional actual'};
+    return {ok:true, reason:'Correo y actividad publicados'};
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (['ENOTFOUND','ENODATA'].includes(code || '')) return {ok:false, reason:'Dominio de correo inexistente'};
+    return {ok:false, reason:'No se pudo completar la comprobación en vivo'};
+  }
+}
 
 const whatsappInvitations = {
   es: 'Si aceptás recibir información y promociones de Central Comercial sobre sus aplicaciones por WhatsApp, respondé solo con WHATSAPP OK seguido de tu número en formato internacional con +.',
@@ -118,6 +156,7 @@ function selectCommercialEmail(status: ReturnType<typeof db.getCommercialEmailSt
       const recipient = replying ? approvedRecipient || normalizeContactEmail(contact.email || '') : verified[0];
       if (!recipient || (replying && (!usableContactEmail(recipient) || holds.invalid.has(recipient) ||
           contact.undeliverableEmail === recipient))) continue;
+      if (!replying && preflightBlocked.get(preflightKey(contact.id, recipient))! > now.getTime()) continue;
       if (replying) { if (!goal.answerEmail || msg.reviewStatus !== 'approved') continue; }
       else {
         if (internationalMarket(contact.country) && contact.permission !== 'autorizado') continue;
@@ -363,7 +402,7 @@ let dispatchCheck: {at: string; outcome: 'job' | 'empty' | 'error'} | undefined;
 export const getCommercialEmailDispatch = () => dispatchCheck;
 
 export function registerCommercialEmailRoutes(app: Express) {
-  app.post('/api/commercial-email/worker/:action', (req,res) => {
+  app.post('/api/commercial-email/worker/:action', async (req,res) => {
     if (!workerAuthorized(req.headers.authorization)) return res.status(401).json({ error:'Ejecutor no autorizado.' });
     try {
       const data = req.body;
@@ -372,6 +411,28 @@ export function registerCommercialEmailRoutes(app: Express) {
         case 'claim': {
           const at = new Date().toISOString();
           try {
+            const candidate = selectCommercialEmail(db.getCommercialEmailStatus(), new Date(), false);
+            if (candidate && !candidate.replying) {
+              const check = await verifyPromotionEvidence(candidate.contact, candidate.app, candidate.recipient);
+              if (!check.ok) {
+                preflightBlocked.set(preflightKey(candidate.contact.id, candidate.recipient), Date.now() + 5 * 60_000);
+                if (check.reason !== 'No se pudo completar la comprobación en vivo') {
+                  candidate.contact.emailPublicationReview = {
+                    at, officialSourceRechecked:true, result:'insufficient',
+                  };
+                  candidate.contact.emailPublicationCheckedAt = at;
+                  candidate.contact.history ||= [];
+                  candidate.contact.history.push({id:randomUUID(), type:'nota', timestamp:at,
+                    author:'Central Comercial', description:`Promoción retenida: ${check.reason}. Se investigará de nuevo la dirección publicada.`});
+                }
+                db.addLog('warning', 'contactos', `Promoción sin enviar: ${check.reason}`, {
+                  contactId:candidate.contact.id, appId:candidate.app.id, recipient:candidate.recipient,
+                  source:candidate.contact.source,
+                });
+                dispatchCheck = {at, outcome:'empty'};
+                return res.json({job:null, verification:check.reason});
+              }
+            }
             const job = claimCommercialEmail(data.workerId, new Date(), data.supportsPromoVideo === true, data.supportsJobCv === true);
             dispatchCheck = {at, outcome:job ? 'job' : 'empty'};
             return res.json({job});
