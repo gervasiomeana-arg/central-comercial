@@ -68,7 +68,15 @@ export interface JobSearchState {
 
 const bingKey = 'https://www.bing.com/search';
 const duckKey = 'https://html.duckduckgo.com/html/';
-const excludedDomains = /(^|\.)(bing|microsoft|google|facebook|instagram|youtube|wikipedia|twitter|x|tiktok|pinterest)\.(com|org)$/i;
+const excludedDomains = /(^|\.)(bing|microsoft|google|facebook|youtube|wikipedia|twitter|x|tiktok|pinterest)\.(com|org)$/i;
+const publicJobPage = (url: URL) => {
+  const host = url.hostname.replace(/^www\./, '').toLowerCase();
+  if (host === 'linkedin.com' || host.endsWith('.linkedin.com')) return /^\/jobs\/view\//i.test(url.pathname);
+  if (host === 'instagram.com' || host.endsWith('.instagram.com')) return /^\/(?:p|reel)\//i.test(url.pathname);
+  return true;
+};
+const jobBoard = (url: URL) => /(?:^|\.)(?:computrabajo\.com|bumeran\.com\.ar|infojobs\.net|indeed\.com|linkedin\.com|getonbrd\.com)$/i.test(url.hostname);
+const jobDetail = (url: URL) => /\/(?:jobs\/view\/|ofertas?-de-trabajo\/|ofertas-trabajo\/|empleos\/|viewjob\b|Detail\/\d+)/i.test(url.pathname);
 
 const jobQueries: Array<{ target: JobTarget; query: string; mkt: [string, string] }> = [
   { target: 'tucuman_salud', query: 'hospitales publicos privados geriatricos centros diagnostico San Miguel de Tucuman empleo RRHH CV', mkt: ['es-AR', 'ar-es'] },
@@ -81,6 +89,17 @@ const jobQueries: Array<{ target: JobTarget; query: string; mkt: [string, string
   { target: 'remoto_es', query: 'vacante remoto salud administracion soporte "trabajar desde Argentina" postular correo', mkt: ['es-AR', 'ar-es'] },
   { target: 'tucuman_salud', query: 'centros medicos "San Miguel de Tucumán" atencion paciente coordinacion contacto', mkt: ['es-AR', 'ar-es'] },
   { target: 'remoto_es', query: 'trabajo remoto administrativo atencion al cliente gestion de datos España America Latina CV email', mkt: ['es-ES', 'es-es'] },
+  { target: 'remoto_es', query: 'site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina', mkt: ['es-AR', 'ar-es'] },
+  { target: 'remoto_es', query: 'site:ar.computrabajo.com remoto administrativo data entry atención al cliente', mkt: ['es-AR', 'ar-es'] },
+  { target: 'remoto_es', query: 'site:bumeran.com.ar/empleos remoto administración soporte español', mkt: ['es-AR', 'ar-es'] },
+  { target: 'remoto_es', query: 'site:ar.indeed.com/viewjob remoto administrativo atención cliente Argentina', mkt: ['es-AR', 'ar-es'] },
+  { target: 'remoto_es', query: 'site:adeccoargentina.pandape.computrabajo.com/Detail remoto administrativo Argentina', mkt: ['es-AR', 'ar-es'] },
+  { target: 'remoto_es', query: 'site:infojobs.net remoto administrativo atención al cliente España', mkt: ['es-ES', 'es-es'] },
+  { target: 'remoto_es', query: 'site:getonbrd.com/empleos remoto soporte cliente operaciones español Latinoamérica', mkt: ['es-AR', 'ar-es'] },
+  { target: 'remoto_es', query: 'site:jobs.lever.co OR site:boards.greenhouse.io remoto español customer support LATAM', mkt: ['es-AR', 'ar-es'] },
+  { target: 'remoto_es', query: 'site:torre.ai/careers remoto español asistente administrativo atención cliente Argentina', mkt: ['es-AR', 'ar-es'] },
+  { target: 'remoto_es', query: 'site:instagram.com/p/ remoto vacante asistente administrativo Argentina enviar CV', mkt: ['es-AR', 'ar-es'] },
+  { target: 'remoto_es', query: 'consultora recursos humanos vacantes remoto español Argentina atención al cliente CV', mkt: ['es-AR', 'ar-es'] },
 ];
 
 const officialHealthSources: Array<{ target: JobTarget; url: string }> = [
@@ -197,8 +216,21 @@ export function jobSearchLinks(document: string, duck = false): string[] {
   return [...new Set(entries.flatMap(entry => {
     try {
       const u = publicUrl(entry.url);
-      if (isNonPageUrl(u) || excludedDomains.test(u.hostname)) return [];
+      if (isNonPageUrl(u) || excludedDomains.test(u.hostname) || !publicJobPage(u)) return [];
       return [u.href];
+    } catch { return []; }
+  }))].slice(0, 12);
+}
+
+export function jobListingLinks(html: string, base: string): string[] {
+  const site = publicUrl(base);
+  if (!jobBoard(site)) return [];
+  return [...new Set([...html.matchAll(/<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>/gi)].flatMap(match => {
+    try {
+      const url = publicUrl(new URL(decode(match[1]), base).href);
+      if (url.hostname !== site.hostname || url.href === site.href || isNonPageUrl(url) || !publicJobPage(url)) return [];
+      return /\/(?:jobs\/view|empleos\/[^/?]+|ofertas?-de-trabajo\/[^/?]+|ofertas-trabajo\/[^/?]+|viewjob|Detail\/\d+)/i.test(url.pathname)
+        ? [url.href] : [];
     } catch { return []; }
   }))].slice(0, 12);
 }
@@ -562,13 +594,23 @@ export async function runJobSearchCycle(fetcher: typeof fetchPublicText = fetchP
         state.queue.splice(idx, 1);
         seen.add(candidateKey(candidate.url));
         state.seenUrls = [...seen].slice(-3000);
+        const boardLinks = jobListingLinks(page.text, page.url);
+        for (const link of boardLinks) enqueue(link, candidate.target, candidate.query);
+        const pageUrl = new URL(page.url);
+        const isListing = jobBoard(pageUrl) && !jobDetail(pageUrl);
+        if (isListing) {
+          state.lastOutcome = `Bolsa de empleo: ${boardLinks.length} avisos agregados desde ${pageUrl.hostname}.`;
+          saveState(state);
+          return getJobProfileSummary();
+        }
         const reviewed = reviewJobPage(page.text, page.url, candidate.target, new Date());
         for (const link of reviewed.followLinks) enqueue(link, candidate.target, candidate.query);
         if (reviewed.application) {
           const item = reviewed.application;
           const duplicate = state.applications.find(existing =>
             (item.email && existing.email && normalizeContactEmail(existing.email) === normalizeContactEmail(item.email)) ||
-            existing.website === item.website,
+            (existing.website === item.website && !jobBoard(new URL(item.website))) ||
+            existing.sourceUrl === item.sourceUrl,
           );
           if (!duplicate) {
             const nowIso = new Date().toISOString();
