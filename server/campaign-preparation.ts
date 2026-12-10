@@ -239,15 +239,17 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
       continue;
     }
     const campaignMessages = threads.flatMap(thread => thread.messages);
-    if (campaignMessages.some(bouncedEmailMessage)) {
+    const recoveredAddress = Boolean(emailUsable && contact.undeliverableEmail &&
+      normalizeContactEmail(contact.email) !== normalizeContactEmail(contact.undeliverableEmail));
+    if (campaignMessages.some(bouncedEmailMessage) && !recoveredAddress) {
       for (const message of campaignMessages) {
         if (message.direction === 'outbound' && !message.replyToProviderId && !message.replacementMessageId &&
             !message.campaignRouteClosed && message.reviewStatus !== 'rejected' &&
             (bouncedEmailMessage(message) || ['pendiente', 'preparado'].includes(message.status))) {
-          closed.push({ message, reason: 'Correo rebotado. Contacto descartado.' });
+          closed.push({ message, reason: 'Correo rebotado. Esperando otra dirección publicada.' });
         }
       }
-      skip('Correo rebotado. Contacto descartado.');
+      skip('Correo rebotado. Esperando otra dirección publicada.');
       continue;
     }
     const outboundEmails = campaignMessages.filter(message =>
@@ -258,6 +260,12 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
       Boolean(message.replacementMessageId) ||
       message.status === 'fallido' ||
       message.status === 'resultado_desconocido');
+    const bouncedOriginal = recoveredAddress && outboundEmails.find(bouncedEmailMessage);
+    if (bouncedOriginal && noOtherActiveWork && campaign.autoSendEmail !== false &&
+        !bouncedOriginal.replacementMessageId) {
+      prepare(contact, 'email', threads, bouncedOriginal);
+      continue;
+    }
     const retryableEmail = outboundEmails.find(message =>
       !message.replacementMessageId && (message.status === 'resultado_desconocido' ||
         (message.status === 'fallido' && /^4\d\d[ -]/.test(message.serviceError || ''))));
