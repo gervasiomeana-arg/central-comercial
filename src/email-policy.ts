@@ -1,13 +1,7 @@
 import { organizationSourceKey } from './organization-source.js';
 import type {Contact, Conversation, Message} from './types.js';
 
-export const funerariaMaganaEmail = 'contacto@funerariamagana.com';
 const obsoleteMaganaDomain = 'xn--funerariamagaa-2nb.com';
-
-const ownerEmailCorrections: ReadonlyMap<string, string> = new Map([
-  ['contato@huiosweb.com.br', 'contact@huiosweb.com.br'],
-  ['caring@jennyjennyfoundation.com', 'jennyjennyfoundation@gmail.com'],
-]);
 const sharedMailboxDomains = new Set([
   'gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com',
   'yahoo.com', 'yahoo.com.ar', 'icloud.com', 'aol.com', 'proton.me', 'protonmail.com',
@@ -25,14 +19,8 @@ export function normalizeContactEmail(value: string): string {
   catch { return email; }
 }
 
-export function ownerEmailCorrection(value: string | undefined): string | undefined {
-  const email = normalizeContactEmail(value || '');
-  if (email === 'contacto@' + obsoleteMaganaDomain || email === 'contact@' + obsoleteMaganaDomain) return funerariaMaganaEmail;
-  return ownerEmailCorrections.get(email);
-}
-
 export function campaignEmailAddress(value: string): string {
-  return ownerEmailCorrection(value) || normalizeContactEmail(value);
+  return normalizeContactEmail(value);
 }
 
 // Syntax is not proof of ownership or publication. This final guard also rejects
@@ -179,8 +167,6 @@ export function nonInterestOnlyContacts(conversations: Conversation[]): Set<stri
 
 export function publishedCampaignRecipients(contact: Contact, allowOfficialFirstContact = false): string[] {
   const email = campaignEmailAddress(contact.email || '');
-  // Historical corrections are candidate addresses, never proof of publication.
-  if (contact.emailPublicationReview && contact.emailPublicationReview.result !== 'verified') return [];
   const pages = new Map<string, string>();
   try {
     const host = organizationSourceKey(new URL(contact.website));
@@ -189,7 +175,6 @@ export function publishedCampaignRecipients(contact: Contact, allowOfficialFirst
       const page = new URL(entry.url);
       const raw = normalizeContactEmail(entry.email);
       const email = campaignEmailAddress(raw);
-      if (raw !== email) continue; // A corrected spelling is not published until the site shows it.
       if (page.protocol !== 'https:' || organizationSourceKey(page) !== host || !usableContactEmail(email, contact.website)) continue;
       pages.set(page.pathname.replace(/\/+$/, '') || '/', email);
     }
@@ -202,7 +187,8 @@ export function publishedCampaignRecipients(contact: Contact, allowOfficialFirst
       const hostname = website.hostname.replace(/^www\./, '');
       const path = source.pathname.replace(/\/+$/, '') || '/';
       const rechecked = Boolean(contact.emailPublicationReview?.officialSourceRechecked &&
-        contact.emailPublicationReview.result === 'verified');
+        contact.emailPublicationReview.result !== 'invalid_source' &&
+        contact.emailPublicationReview.result !== 'unavailable');
       const matchedPublishedPage = pages.get(path) === email || (rechecked && [...pages.values()][0] === email);
       const sameSource = website.protocol === 'https:' && source.protocol === 'https:' &&
         organizationSourceKey(source) === organizationSourceKey(website) &&
