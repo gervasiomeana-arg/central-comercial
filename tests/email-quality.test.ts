@@ -17,6 +17,19 @@ test('regresión en sitio real: input/textarea/atributos no son fuente de email;
  assert.equal(reviewContactPage(prefix+'<script type="application/ld+json">{"@type":"Organization","email":"info@agencia.com.ar"}</script>','https://agencia.test',app,'Argentina').contact?.email,'info@agencia.com.ar');
 });
 
+test('el despacho exige correo exacto y actividad publicados en una página viva', async () => {
+ const {verifyPromotionEvidence} = await import('../server/commercial-email.js');
+ const url = 'https://agencia.test/contacto';
+ const html = '<title>Agencia digital Argentina</title><h1>Agencia digital Argentina</h1><p>Nuestros servicios de marketing en Argentina.</p><a href="mailto:hola@agencia.test">Escribir</a>';
+ const contact = reviewContactPage(html,url,app,'Argentina').contact!;
+ const fetcher = async () => ({url, text:html});
+ const resolver = {resolveMx:async () => [{priority:10,exchange:'mx.agencia.test'}]} as any;
+ assert.equal((await verifyPromotionEvidence(contact,app,'hola@agencia.test',fetcher,resolver)).ok,true);
+ assert.equal((await verifyPromotionEvidence(contact,app,'info@agencia.test',fetcher,resolver)).ok,false);
+ assert.equal((await verifyPromotionEvidence(contact,app,'hola@agencia.test',async () => ({url,text:html.replace('hola@agencia.test','otro@agencia.test')}),resolver)).ok,false);
+ assert.equal((await verifyPromotionEvidence(contact,app,'hola@agencia.test',fetcher,{resolveMx:async () => {const e:any=new Error('NXDOMAIN');e.code='ENOTFOUND';throw e;}} as any)).ok,false);
+});
+
 test('el resumen no ofrece correos de ejemplo ni cuenta notas de contactos descartados como pendientes',async()=>{
  const {operationalSummary}=await import('../server/sales-director.js');
  const base={interestedAppIds:[app.id],source:'https://agencia.test',sourceReviewDate:'2026-11-01',website:'https://agencia.test',country:'Argentina',audienceSources:{[app.id]:'https://agencia.test'},permission:'autorizado',status:'prospecto'};
@@ -163,6 +176,10 @@ test('extrae enlaces api.whatsapp.com/send/?phone= y números locales etiquetado
  assert.deepEqual(campaignEmailRecipients(app.id, {
   ...gmailContact,
   emailPublicationReview: { at: '2026-12-03T13:00:00.000Z', officialSourceRechecked: true, result: 'insufficient' },
+ }, holds).recipients, []);
+ assert.deepEqual(campaignEmailRecipients(app.id, {
+  ...gmailContact,
+  emailPublicationReview: { at: '2026-12-03T13:00:00.000Z', officialSourceRechecked: true, result: 'verified' },
  }, holds).recipients, ['pymelocal@gmail.com']);
 
  const { relevantSearchLinks } = await import('../server/public-web.js');
@@ -183,5 +200,10 @@ test('extrae enlaces api.whatsapp.com/send/?phone= y números locales etiquetado
   ...plainPreferred.contact!,
   source: 'https://funerariasol.com/',
   emailPublicationReview: { at: '2026-12-03T13:00:00.000Z', officialSourceRechecked: true, result: 'insufficient' },
+ }, true), []);
+ assert.deepEqual(publishedCampaignRecipients({
+  ...plainPreferred.contact!,
+  source: 'https://funerariasol.com/',
+  emailPublicationReview: { at: '2026-12-03T13:00:00.000Z', officialSourceRechecked: true, result: 'verified' },
  }, true), ['funerariasolcdmx@gmail.com']);
 });
