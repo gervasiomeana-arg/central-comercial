@@ -139,7 +139,7 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
   const responded = new Set(conversations.filter(c => c.appId === app.id &&
     c.messages.some(m => m.direction === 'inbound')).map(c => c.contactId));
   const countries = campaign.country.split(',').map(normalized);
-  const permitsPublicAddress = campaign.allowPublicEmail === true && !internationalMarket(campaign.country);
+  const permitsPublicAddress = campaign.allowPublicEmail === true;
   for (const thread of previous) {
     const contact = contactMap.get(thread.contactId);
     const reviewedAt = contact ? Date.parse(contact.sourceReviewDate) : NaN;

@@ -1,7 +1,7 @@
 import { promotionReceipt, recordedDay } from './daily-statistics.js';
 import { campaignAudienceAllowed } from './campaign-audience.js';
 import { campaignWhatsAppPaused, whatsappAuthorized, whatsappCampaignEligible, whatsappPhone } from '../src/whatsapp-policy.js';
-import { internationalMarket, marketLanguage } from './campaign-markets.js';
+import { marketLanguage } from './campaign-markets.js';
 import {campaignEmailAddress, campaignEmailDeliveryHolds, emailPromotionHold, invalidEmailDestination, normalizeContactEmail, recoverableEmailFailure, isAutomaticNotice, isReferralAcknowledgement, usableContactEmail} from '../src/email-policy.js';
 import {campaignStrategyReady, orderCommercialConversations} from './sales-director.js';
 import { randomUUID, createHash } from 'node:crypto';
@@ -120,7 +120,6 @@ function selectCommercialEmail(status: ReturnType<typeof db.getCommercialEmailSt
           contact.undeliverableEmail === recipient))) continue;
       if (replying) { if (!goal.answerEmail || msg.reviewStatus !== 'approved') continue; }
       else {
-        if (internationalMarket(contact.country) && contact.permission !== 'autorizado') continue;
         if ((campaign?.goalMonth && campaign.language !== contact.language) || !campaignAudienceAllowed(app, contact, recipient) || contact.status === 'cliente' || promotionHold) continue;
         if (!goal.sendEmail || !report.remaining || campaign&&!campaignStrategyReady(campaign,app) || (campaign && !db.campaignInActiveRun(campaign.id)) || (campaign?.goalMonth && (campaign.goalMonth !== goal.month || !goal.countries.includes(campaign.country))) || !campaign?.autoSendEmail || !campaign.channels.includes('email') || !['lista','activa','bloqueada_por_configuracion'].includes(campaign.status) || conv.messages.some(m => m.direction === 'inbound')) continue;
         if (contact.permission !== 'autorizado' && !(contact.permission === 'desconocido' && campaign.allowPublicEmail && contact.outreachBasis === 'public_business_contact')) continue;

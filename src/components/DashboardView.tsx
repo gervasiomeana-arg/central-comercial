@@ -26,7 +26,7 @@ function contactCoverage(summary: {contactsTotal: number; contactsVerified: numb
   if (summary.contactsAccepted === undefined || summary.contactsAttempted === undefined) {
     return summary.contactsVerified + ' con fuente registrada';
   }
-  return `${summary.contactsTotal - summary.contactsAttempted} sin intento · ${summary.contactsAttempted - summary.contactsAccepted} con intento sin aceptación`;
+  return `${summary.contactsTotal - summary.contactsAttempted} sin intento registrado · ${summary.contactsAttempted - summary.contactsAccepted} con intento sin aceptación`;
 }
 
 function messageDetail(summary: Pick<DashboardMetrics, 'emailAccepted' | 'whatsappAccepted' | 'messagesPending' |
@@ -53,8 +53,8 @@ export function DashboardView(props: DashboardViewProps) {
   const kpis = [
     { label: 'Contactos', value: metrics.contactsTotal, detail: props.selectedPeriod === 'all' ? contactCoverage(metrics) : 'Total en la base comercial', icon: Users },
     { label: 'Mensajes aceptados', value: metrics.messagesSent, detail: messageDetail(metrics), icon: Send },
-    { label: 'Respuestas sin avisos automáticos', value: metrics.responsesReceived, detail: metrics.interestedCount + ' interesados', icon: MessageSquare },
-    { label: 'Suscripciones activas', value: metrics.activeSubscriptionsCount, detail: metrics.trialClientsCount + ' en período de prueba', icon: CreditCard }
+    { label: 'Respuestas sin avisos automáticos', value: metrics.responsesReceived, detail: metrics.interestedCount + ' con interés explícito en la respuesta', icon: MessageSquare },
+    { label: 'Suscripciones activas', value: metrics.activeSubscriptionsCount, detail: metrics.trialClientsCount + ' pruebas registradas en Comercial', icon: CreditCard }
   ];
   const channels = [
     { label: 'Búsqueda de contactos', ready: pipelineStatus?.autonomousContactSearch.status === 'conectado', action: pipelineStatus?.autonomousContactSearch.status === 'error' ? 'Requiere revisión' : 'Primera búsqueda pendiente' },
@@ -141,8 +141,8 @@ export function PcMonitorOverview({ appId, onStatistics, onConnections }: {
   const kpis = summary ? [
     { label: 'Contactos', value: summary.contactsTotal, detail: contactCoverage(summary), Icon: Users },
     { label: 'Mensajes aceptados', value: summary.messagesSent, detail: messageDetail(summary), Icon: Send },
-    { label: 'Respuestas sin avisos automáticos', value: summary.responsesReceived, detail: summary.interestedCount + ' interesados', Icon: MessageSquare },
-    { label: 'Suscripciones activas', value: summary.activeSubscriptionsCount, detail: summary.trialClientsCount + ' en período de prueba', Icon: CreditCard },
+    { label: 'Respuestas sin avisos automáticos', value: summary.responsesReceived, detail: summary.interestedCount + ' con interés explícito en la respuesta', Icon: MessageSquare },
+    { label: 'Suscripciones activas', value: summary.activeSubscriptionsCount, detail: summary.trialClientsCount + ' pruebas registradas en Comercial', Icon: CreditCard },
   ] : [];
 
   return <div className="cc-dashboard">

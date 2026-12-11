@@ -1,4 +1,5 @@
 import { campaignAudienceAllowed, governmentCampaignContact, mediaCampaignContact } from './campaign-audience.js';
+import { commercialInterest } from '../src/reply-intent.js';
 import {repairDiscoveryPlan} from './discovery-plan.js';
 import {nonInterestOnlyContacts,campaignEmailAddress,normalizeContactEmail,campaignEmailDeliveryHolds,type CampaignEmailDeliveryHolds,exampleContactEmail,isAutomaticNotice,isReferralAcknowledgement,usableContactEmail} from '../src/email-policy.js';
 import {campaignWhatsAppPaused, whatsappCampaignEligible} from '../src/whatsapp-policy.js';
@@ -991,6 +992,7 @@ class DatabaseManager {
       const channels: Campaign['channels'] = campaignWhatsAppPaused ? ['email'] : [...new Set([...(report.goal.directorChannels || ['email'] as const), 'whatsapp' as const])];
       for (const c of this.data.campaigns.filter(c => !c.chatManaged && !c.funeralShiftPilot && this.campaignInActiveRun(c.id))) {
         const app = this.getApplicationById(c.appId);
+        if (c.goalMonth && !c.allowPublicEmail) { c.allowPublicEmail = true; c.updatedAt = new Date().toISOString(); changed = true; }
         if (app && ['Estados Unidos','Canadá'].includes(c.country) && c.language !== 'es') {
           c.language = 'es';
           c.messageTemplate = promotionalTemplate(app, c.country);
@@ -1419,15 +1421,7 @@ class DatabaseManager {
           this.addLog('warning', 'conversaciones', `Intervención requerida asignada al administrador para ${contact.orgName}.`);
         }
         // 4. Positive interest
-        else if (
-          !isReferralAcknowledgement(newMsg.content) && (
-          lower.includes('interes') ||
-          lower.includes('precio') ||
-          lower.includes('demo') ||
-          lower.includes('probar') ||
-          lower.includes('reunión') ||
-          lower.includes('llamada'))
-        ) {
+        else if (!isReferralAcknowledgement(newMsg.content) && commercialInterest(newMsg.content) === 'positive') {
           if (contact.status === 'prospecto' || contact.status === 'contactado') {
             contact.status = 'interesado';
           }
@@ -1780,8 +1774,13 @@ class DatabaseManager {
       messagesBounced,
       messagesUnknown,
       responsesReceived,
-      interestedCount: contacts.filter(c => c.status === 'interesado' && !nonInterestOnly.has(c.id) && (!firstDay || respondedInPeriod.has(c.id))).length,
-      trialClientsCount: contacts.filter(c => c.status === 'en_prueba').length + subscriptions.filter(s => s.status === 'en_prueba').length,
+      interestedCount: contacts.filter(c => c.status === 'interesado' && !nonInterestOnly.has(c.id) && (!firstDay || respondedInPeriod.has(c.id)) &&
+        this.data.conversations.some(thread => thread.contactId === c.id && (appFilter === 'all' || thread.appId === appFilter) &&
+          thread.messages.some(message => message.direction === 'inbound' && (!firstDay || inPeriod(message.createdAt)) && commercialInterest(message.content) === 'positive'))).length,
+      trialClientsCount: new Set([
+        ...contacts.filter(c => c.status === 'en_prueba').map(c => c.id),
+        ...subscriptions.filter(s => s.status === 'en_prueba').map(s => this.data.clients.find(c => c.id === s.clientId)?.contactId || s.clientId),
+      ]).size,
       activeSubscriptionsCount: subscriptions.filter(s => s.status === 'activa').length,
       expiredSubscriptionsCount: subscriptions.filter(s => s.status === 'vencida').length,
       paymentsByCurrency: currencyArray,
@@ -1814,8 +1813,12 @@ class DatabaseManager {
         }
       }
       const nonInterestOnly = nonInterestOnlyContacts(appConvs);
-      const interestedCount = contacts.filter(c => c.status === 'interesado' && !nonInterestOnly.has(c.id)).length;
-      const trialCount = contacts.filter(c => c.status === 'en_prueba').length + this.data.subscriptions.filter(s => s.appId === app.id && s.status === 'en_prueba').length;
+      const interestedCount = contacts.filter(c => c.status === 'interesado' && !nonInterestOnly.has(c.id) &&
+        appConvs.some(thread => thread.contactId === c.id && thread.messages.some(m => m.direction === 'inbound' && commercialInterest(m.content) === 'positive'))).length;
+      const trialCount = new Set([
+        ...contacts.filter(c => c.status === 'en_prueba').map(c => c.id),
+        ...this.data.subscriptions.filter(s => s.appId === app.id && s.status === 'en_prueba').map(s => this.data.clients.find(c => c.id === s.clientId)?.contactId || s.clientId),
+      ]).size;
       const clientsCount = new Set(this.data.subscriptions.filter(s => s.appId === app.id && s.status === 'activa').map(s => s.clientId)).size;
 
       return {

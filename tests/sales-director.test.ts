@@ -45,7 +45,7 @@ test('el alcance cubre América y reserva Funeraria Control exclusivamente para 
     assert.equal(expanded.length, 2);
     for (const campaign of expanded) {
       assert.equal(campaign.language, language);
-      assert.equal(campaign.allowPublicEmail, false);
+      assert.equal(campaign.allowPublicEmail, true);
       assert.ok(campaign.messageTemplate.includes(`?lang=${language}`));
       assert.ok(campaign.researchQueries?.every(query => query.includes(language === 'en' ? 'United Kingdom' : country === 'Bélgica' ? 'Belgique' : 'France')));
     }

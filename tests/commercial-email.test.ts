@@ -16,6 +16,7 @@ test('commercial email lifecycle persists attempts, stops repeats, routes verifi
     await fs.copyFile(new URL('../src/whatsapp-policy.ts',import.meta.url),path.join(directory,'src','whatsapp-policy.ts'));
     await fs.copyFile(new URL('../src/organization-source.ts',import.meta.url),path.join(directory,'src','organization-source.ts'));
     await fs.copyFile(new URL('../src/email-policy.ts',import.meta.url),path.join(directory,'src','email-policy.ts'));
+    await fs.copyFile(new URL('../src/reply-intent.ts',import.meta.url),path.join(directory,'src','reply-intent.ts'));
     await fs.copyFile(new URL('../src/ledger.ts',import.meta.url),path.join(directory,'src','ledger.ts'));
     const {db}=await import(pathToFileURL(path.join(directory,'server','db.ts')).href);
     const {claimCommercialEmail,hasEligibleCommercialEmail,completeCommercialEmail,recordCommercialBounce,importCommercialReply,replyDecision,currentReplyText}=await import(pathToFileURL(path.join(directory,'server','commercial-email.ts')).href);
@@ -251,7 +252,7 @@ test('reclama correos las 24 horas y sin cupo diario aunque el piloto no use dir
   for (const name of ['db.ts', 'data-directory.ts', 'execution-role.ts', 'sales-director.ts', 'commercial-catalog.ts', 'campaign-preparation.ts', 'commercial-email.ts', 'job-search.ts', 'map-discovery.ts', 'public-web.ts', 'promo-library.ts', 'daily-statistics.ts', 'commercial-whatsapp.ts', 'channelTests.ts', 'discovery-plan.ts', 'campaign-markets.ts', 'volleyball-outreach.ts', 'campaign-audience.ts']) {
     await fs.copyFile(new URL(`../server/${name}`, import.meta.url), path.join(directory, 'server', name));
   }
-  for (const name of ['whatsapp-policy.ts', 'organization-source.ts', 'email-policy.ts', 'ledger.ts']) {
+  for (const name of ['whatsapp-policy.ts', 'organization-source.ts', 'email-policy.ts', 'ledger.ts', 'reply-intent.ts']) {
     await fs.copyFile(new URL(`../src/${name}`, import.meta.url), path.join(directory, 'src', name));
   }
 

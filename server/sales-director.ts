@@ -3,6 +3,7 @@ import { campaignAudienceAllowed } from './campaign-audience.js';
 import { cloudMonitorMode } from './execution-role.js';
 import { accountingDay, validDay } from '../src/ledger.js';
 import {usableContactEmail} from '../src/email-policy.js';
+import {commercialInterest} from '../src/reply-intent.js';
 import {whatsappCampaignEligible} from '../src/whatsapp-policy.js';
 
 import { directorMarkets, internationalMarket, spanishAudienceRequired, campaignCountryAllowed, marketLanguage, marketSearchName, mexicoRegions, normalize } from './campaign-markets.js';
@@ -282,7 +283,7 @@ export function goalCampaigns(goal: MonthlySalesGoal, apps: Application[], exist
     const id = `goal-${goal.month}-${app.id}-${normalize(country).replace(/[^a-z0-9]+/g,'-')}`;
     if (existing.some(c => c.id === id)) continue;
     const end = new Date(`${goal.month}-01T12:00:00Z`); end.setUTCMonth(end.getUTCMonth() + 1); end.setUTCDate(0);
-    result.push({ id, appId: app.id, name: `${app.name} · Objetivo ${goal.month}`, goalMonth: goal.month, objective: `Contribuir al objetivo conjunto de ${goal.targetClients} clientes nuevos con primer pago confirmado.`, country, language: app.slug === 'clinic-control-ai' ? clinicLanguage(country) : marketLanguage(country), segment: '', researchSegment: strategy.audience, researchQueryVersion: 2, researchQueries: researchQueriesFor(app,country), channels: ['email'], messageTemplate: promotionalTemplate(app, country), followUpTemplates: [], timezone: 'America/Argentina/Buenos_Aires', sendWindowStart: '00:00', sendWindowEnd: '23:59', dailyLimit: 0, startDate: accountingDay(now), endDate: end.toISOString().slice(0, 10), maxFollowUps: 0, followUpIntervalDays: 4, stopCriteria: ['respuesta_recibida', 'solicitud_baja', 'objetivo_alcanzado'], mode: 'automatico', status: 'lista', autoPrepare: true, autoSendEmail: goal.sendEmail, allowPublicEmail: !internationalMarket(country), stats: { contactsCount: 0, messagesPending: 0, messagesSent: 0, messagesFailed: 0, messagesUnknown: 0, responsesReceived: 0 }, createdAt: now.toISOString(), updatedAt: now.toISOString() });
+    result.push({ id, appId: app.id, name: `${app.name} · Objetivo ${goal.month}`, goalMonth: goal.month, objective: `Contribuir al objetivo conjunto de ${goal.targetClients} clientes nuevos con primer pago confirmado.`, country, language: app.slug === 'clinic-control-ai' ? clinicLanguage(country) : marketLanguage(country), segment: '', researchSegment: strategy.audience, researchQueryVersion: 2, researchQueries: researchQueriesFor(app,country), channels: ['email'], messageTemplate: promotionalTemplate(app, country), followUpTemplates: [], timezone: 'America/Argentina/Buenos_Aires', sendWindowStart: '00:00', sendWindowEnd: '23:59', dailyLimit: 0, startDate: accountingDay(now), endDate: end.toISOString().slice(0, 10), maxFollowUps: 0, followUpIntervalDays: 4, stopCriteria: ['respuesta_recibida', 'solicitud_baja', 'objetivo_alcanzado'], mode: 'automatico', status: 'lista', autoPrepare: true, autoSendEmail: goal.sendEmail, allowPublicEmail: true, stats: { contactsCount: 0, messagesPending: 0, messagesSent: 0, messagesFailed: 0, messagesUnknown: 0, responsesReceived: 0 }, createdAt: now.toISOString(), updatedAt: now.toISOString() });
   }
   return result;
 }
@@ -360,7 +361,7 @@ export function operationalSummary(
     }).length,
     acceptedContacts: new Set(accepted.map(m => m.contactId)).size,
     responses: new Set(received.map(c => c.contactId)).size,
-    interested: contacts.filter(c => c.interestedAppIds?.includes(app.id) && c.status === 'interesado').length,
+    interested: contacts.filter(c => c.interestedAppIds?.includes(app.id) && c.status === 'interesado' && threads.some(thread => thread.contactId === c.id && thread.messages.some(m => m.direction === 'inbound' && commercialInterest(m.content) === 'positive'))).length,
     uncertain: attempted.filter(m => m.direction === 'outbound' && m.status === 'resultado_desconocido' && inMonth(m.attemptedAt || m.createdAt)).length,
     pendingPayments: payments.filter(p => p.appId === app.id && p.status === 'pendiente_confirmacion_manual').length,
     questions,
