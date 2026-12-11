@@ -5,13 +5,20 @@ el correo y tu WhatsApp personal. En la computadora actual no instales nada.
 
 1. Extraer esta carpeta completa. No mezclarla con las carpetas del correo
    ni de WhatsApp; no hay que reemplazar manualmente sus archivos.
-2. Abrir PREPARAR_CENTRAL_COMERCIAL.bat. Revisa memoria, conexión y motor.
-   Si ofrece instalar OpenJarvis, hacerlo solo en la computadora dedicada.
+2. Abrir INICIAR_CENTRAL_COMERCIAL.bat desde la carpeta nueva y completa.
+   El inicio prepara automáticamente dependencias y aplicación si faltan.
+   PREPARAR_CENTRAL_COMERCIAL.bat sirve para instalar o comprobar OpenJarvis
+   por separado; no es un requisito para abrir la aplicación ya compilada.
+   Si un inicio anterior sigue reintentando, cerrarlo con Ctrl+C antes de abrir
+   la carpeta nueva. No borrar carpetas antiguas ni los registros locales.
+   El paquete incluye channel-worker y dist/index.html; si Windows informa que
+   faltan, volver a extraer el ZIP completo en una carpeta nueva.
+   Si luego se elige preparar OpenJarvis, hacerlo solo en la computadora dedicada.
    El nuevo preparador usa winget, el gestor de Windows, sin instaladores PowerShell
    ni el instalador EXE de OpenJarvis. Puede requerir varios GB y pedir
    autorización para las herramientas C++ de Microsoft. No se ha ejecutado ni verificado en tu PC todavía.
-3. Terminada la preparación, cerrar los iniciadores antiguos de correo,
-   WhatsApp y OpenJarvis. Abrir VERIFICAR_CENTRAL_COMERCIAL.bat.
+3. Para hacer una comprobación sin envíos, cerrar los iniciadores antiguos de
+   correo, WhatsApp y OpenJarvis. Abrir VERIFICAR_CENTRAL_COMERCIAL.bat.
    Este modo conecta los componentes sin entregar envios a los ejecutores.
    Revisar Conexiones en el panel local. Para trabajar normalmente, detener
    con Ctrl+C y abrir INICIAR_CENTRAL_COMERCIAL.bat.

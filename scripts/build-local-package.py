@@ -6,12 +6,12 @@ root = Path(__file__).resolve().parents[1]
 output = Path(sys.argv[1]).resolve()
 files = [root / name for name in ('server.ts', 'package.json', 'package-lock.json', 'tsconfig.json', 'INICIAR_CENTRAL_COMERCIAL.bat', 'VERIFICAR_CENTRAL_COMERCIAL.bat','PONER_EN_MARCHA_CENTRAL.bat', 'PREPARAR_CENTRAL_COMERCIAL.bat', 'PROBAR_IA_LOCAL.bat', 'ACTIVAR_INICIO_AUTOMATICO.bat', 'DESACTIVAR_INICIO_AUTOMATICO.bat')]
 extensions = {'.ts', '.tsx', '.js', '.mjs', '.css', '.md', '.bat', '.txt'}
-for folder in ('server', 'src', 'desktop', 'email-worker', 'openjarvis-worker', 'dist'):
+for folder in ('server', 'src', 'desktop', 'email-worker', 'openjarvis-worker', 'channel-worker', 'dist'):
     for file in (root / folder).rglob('*'):
         relative = file.relative_to(root)
         if not file.is_file() or file.is_symlink() or any(part.startswith('.') or part in ('node_modules', 'private-state', 'central-worker-backups') for part in relative.parts):
             continue
-        if folder == 'dist' or file.suffix in extensions:
+        if folder == 'dist' or file.suffix in extensions or (folder == 'channel-worker' and file.name in ('package.json', 'package-lock.json')):
             files.append(file)
 if not (root / 'dist/index.html').exists():
     raise SystemExit('Run npm run build before packaging.')
