@@ -1,7 +1,7 @@
 import { promotionReceipt, recordedDay } from './daily-statistics.js';
 import { campaignAudienceAllowed } from './campaign-audience.js';
 import { campaignWhatsAppPaused, whatsappAuthorized, whatsappCampaignEligible, whatsappPhone } from '../src/whatsapp-policy.js';
-import { marketLanguage } from './campaign-markets.js';
+import { bilingualUsMarket, marketLanguage } from './campaign-markets.js';
 import {campaignEmailAddress, campaignEmailDeliveryHolds, emailPromotionHold, invalidEmailDestination, normalizeContactEmail, recoverableEmailFailure, isAutomaticNotice, isReferralAcknowledgement, usableContactEmail} from '../src/email-policy.js';
 import {campaignStrategyReady, orderCommercialConversations} from './sales-director.js';
 import { randomUUID, createHash } from 'node:crypto';
@@ -61,10 +61,13 @@ export function claimCommercialEmail(id: string, now = new Date(), supportsPromo
   msg.providerMessageId = `<cc-${randomUUID()}@${status.sender!.split('@')[1]}>`;
   if (campaign && !replying) campaign.status = 'activa';
   if (msg.attemptedAt > conv.lastMessageAt) conv.lastMessageAt = msg.attemptedAt;
+  const contactLang = (bilingualUsMarket(contact.country) && (contact.language === 'es' || contact.language === 'en') ? contact.language : marketLanguage(contact.country)) as keyof typeof whatsappInvitations;
   if (!campaignWhatsAppPaused && !replying && campaign?.autoSendWhatsApp && campaign.channels.includes('whatsapp') && !whatsappCampaignEligible(contact, now)) {
-    msg.whatsappInvitation = whatsappInvitations[marketLanguage(contact.country)];
+    msg.whatsappInvitation = whatsappInvitations[contactLang];
   }
-  const language = campaign?.language || contact.language || marketLanguage(contact.country);
+  const language = (campaign && bilingualUsMarket(campaign.country) && (contact.language === 'es' || contact.language === 'en'))
+    ? contact.language
+    : (campaign?.language || contact.language || marketLanguage(contact.country));
   const presentation = language === 'en' ? 'Introduction' : language === 'fr' ? 'Présentation' : 'Presentación';
   const forOrganisation = language === 'en' ? 'for' : language === 'fr' ? 'pour' : 'para';
   msg.emailSubject ||= replying ? `Re: ${app.name} · ${presentation}` : `${app.name} · ${presentation} ${forOrganisation} ${contact.orgName}`;
@@ -91,7 +94,7 @@ function selectCommercialEmail(status: ReturnType<typeof db.getCommercialEmailSt
   const holds = campaignEmailDeliveryHolds(db.getConversations(), now.getTime());
 
   const alreadyPromoted = priorMonthlyPromotions(db.getConversations(), goal.month);
-  for (const conv of goal.directorEnabled ? orderCommercialConversations(db.getConversations(), now, undefined, 'email', c => Number(Boolean(db.getContactById(c.contactId)?.volleyballCoach))) : db.getConversations()) {
+  for (const conv of goal.directorEnabled ? orderCommercialConversations(db.getConversations(), now, undefined, 'email', c => { const contact = db.getContactById(c.contactId); return Number(bilingualUsMarket(contact?.country || '')) * 2 + Number(Boolean(contact?.volleyballCoach)); }) : db.getConversations()) {
     const app = db.getApplicationById(conv.appId), contact = db.getContactById(conv.contactId), campaign = conv.campaignId ? db.getCampaignById(conv.campaignId) : undefined;
     if (!app || app.status !== 'lista' || !app.campaignsAllowed || !contact || contact.status === 'baja_solicitada' || contact.status === 'descartado' || contact.permission === 'revocado') continue;
     if (!contact.source || !Number.isFinite(Date.parse(contact.sourceReviewDate)) || Date.parse(contact.sourceReviewDate) > now.getTime()) continue;
@@ -120,7 +123,8 @@ function selectCommercialEmail(status: ReturnType<typeof db.getCommercialEmailSt
           contact.undeliverableEmail === recipient))) continue;
       if (replying) { if (!goal.answerEmail || msg.reviewStatus !== 'approved') continue; }
       else {
-        if ((campaign?.goalMonth && campaign.language !== contact.language) || !campaignAudienceAllowed(app, contact, recipient) || contact.status === 'cliente' || promotionHold) continue;
+        const languageAllowed = !campaign?.goalMonth || campaign.language === contact.language || (bilingualUsMarket(campaign.country) && ['en', 'es'].includes(contact.language));
+        if (!languageAllowed || !campaignAudienceAllowed(app, contact, recipient) || contact.status === 'cliente' || promotionHold) continue;
         if (!goal.sendEmail || !report.remaining || campaign&&!campaignStrategyReady(campaign,app) || (campaign && !db.campaignInActiveRun(campaign.id)) || (campaign?.goalMonth && (campaign.goalMonth !== goal.month || !goal.countries.includes(campaign.country))) || !campaign?.autoSendEmail || !campaign.channels.includes('email') || !['lista','activa','bloqueada_por_configuracion'].includes(campaign.status) || conv.messages.some(m => m.direction === 'inbound')) continue;
         if (contact.permission !== 'autorizado' && !(contact.permission === 'desconocido' && campaign.allowPublicEmail && contact.outreachBasis === 'public_business_contact')) continue;
         if (campaign.mode !== 'automatico' && msg.reviewStatus !== 'approved') continue;

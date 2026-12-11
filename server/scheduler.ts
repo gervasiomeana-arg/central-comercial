@@ -116,7 +116,7 @@ class CommercialScheduler {
       const deadline = Date.now() + 25_000;
       let createdOrReused = 0;
       let emptySearches = 0;
-      for (let stepIndex = 0; stepIndex < 20; stepIndex++) {
+      for (let stepIndex = 0; stepIndex < 40; stepIndex++) {
         if (Date.now() >= deadline || db.getSchedulerState().automationsPaused) break;
         // Let the research worker roll the accounting day forward before it checks the quota.
         const step = await researchGoalProspects().catch(error => {

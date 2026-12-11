@@ -4,7 +4,7 @@ import { organizationSourceHome, organizationSourceKey } from '../src/organizati
 import { emailDomainsWithDeliveryProblems, recoverableEmailFailure, normalizeContactEmail, publishedCampaignRecipients } from '../src/email-policy.js';
 import { campaignWhatsAppPaused, whatsappCampaignEligible, whatsappPhone } from '../src/whatsapp-policy.js';
 import { countEligibleWhatsAppPromotions, dailyWhatsAppRecipients, whatsappAppForDay, whatsappDailyLimit, whatsappStatus } from './commercial-whatsapp.js';
-import { campaignCountryAllowed } from './campaign-markets.js';
+import { bilingualUsMarket, campaignCountryAllowed } from './campaign-markets.js';
 import { officialDirectoryLinks, officialSourcesFor } from './official-discovery.js';
 import { mapDirectory, mapDiscoveryAvailable, mapDiscoveryUrl, readMapDiscovery } from './map-discovery.js';
 import {campaignStrategyReady, normalize, researchQueriesFor} from './sales-director.js';
@@ -248,13 +248,14 @@ async function recheckCampaignContacts(fetcher: typeof fetchPublicText, verifyEm
   }).sort((a, b) => Number(b.queued && b.emailPending) - Number(a.queued && a.emailPending) ||
     Number(b.queued) - Number(a.queued) ||
     Number(b.whatsappPending) - Number(a.whatsappPending) ||
+    Number(bilingualUsMarket(b.contact.country)) - Number(bilingualUsMarket(a.contact.country)) ||
     (a.checkedAt || '').localeCompare(b.checkedAt || '') || a.contact.createdAt.localeCompare(b.contact.createdAt));
   const reviewed = new Set<string>();
   const results = await Promise.allSettled(work.filter(({contact}) => {
     if (reviewed.has(contact.id)) return false;
     reviewed.add(contact.id);
     return true;
-  }).slice(0, 20).map(({contact, app, emailPending, whatsappPending, audiencePending}) => recheckCampaignContact(contact, app, now, emailPending, fetcher, whatsappPending, audiencePending)));
+  }).slice(0, 40).map(({contact, app, emailPending, whatsappPending, audiencePending}) => recheckCampaignContact(contact, app, now, emailPending, fetcher, whatsappPending, audiencePending)));
   return results.some(result => result.status === 'fulfilled' && result.value === true);
 }
 
@@ -511,8 +512,10 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
     }).sort((a,b)=>{
       const aWa = prioritizeWaApp && db.getApplicationById(a.appId)?.slug === prioritizeWaApp ? 1 : 0;
       const bWa = prioritizeWaApp && db.getApplicationById(b.appId)?.slug === prioritizeWaApp ? 1 : 0;
+      const usReady = (c: typeof a) => bilingualUsMarket(c.country) && (readyForReview.has(c.id) || now - (Date.parse(c.lastResearchAt || '') || 0) > 120_000);
       return (lastAppResearch.get(a.appId) || '').localeCompare(lastAppResearch.get(b.appId) || '') ||
         bWa - aWa ||
+        Number(usReady(b)) - Number(usReady(a)) ||
         (a.lastResearchAt||'').localeCompare(b.lastResearchAt||'');
     });
     // Finish known leads promptly and keep a turn for fresh discovery.
@@ -685,9 +688,6 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
         if(reviewed.contact){
           const contact=reviewed.contact;
           const nowIso = new Date().toISOString();
-          if (contact.email && !contact.emailPublicationReview) {
-            contact.emailPublicationReview = { at: nowIso, officialSourceRechecked: true, result: 'verified' };
-          }
           const sameWebsite = (record: typeof contact) => {
             try { return Boolean(host(page.url) && host(record.website) === host(page.url)); }
             catch { return false; }
@@ -698,7 +698,10 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
             : Boolean((foundEmail && normalizeContactEmail(c.email || '') === foundEmail) || sameWebsite(c)));
           if(existing){
             const canUpdate = existing.permission !== 'revocado' && !['baja_solicitada', 'descartado'].includes(existing.status);
-            if (canUpdate && sameWebsite(existing) && existing.country === contact.country && contact.language === 'es') existing.language = 'es';
+            if (canUpdate && sameWebsite(existing) && existing.country === contact.country &&
+                (contact.language === 'es' || (bilingualUsMarket(contact.country) && (contact.language === 'en' || contact.language === 'es')))) {
+              existing.language = contact.language;
+            }
             if (canUpdate && sameWebsite(existing) && contact.emailPublications?.length) {
               const publications = new Map((existing.emailPublications || []).map(entry => [entry.url, entry]));
               for (const entry of contact.emailPublications) publications.set(entry.url, entry);
@@ -709,7 +712,6 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
               existing.history ||= [];
               existing.history.push({id:`research-${Date.now()}`,timestamp:nowIso,type:'nota',description:`Email publicado verificado en ${contact.source}. Fuente anterior conservada: ${existing.source||'sin fuente'}.`,author:'Central Comercial'});
               existing.email=contact.email;existing.source=contact.source;existing.sourceReviewDate=contact.sourceReviewDate;existing.outreachBasis='public_business_contact';
-              existing.emailPublicationReview = { at: nowIso, officialSourceRechecked: true, result: 'verified' };
             } else if (canUpdate && existing.email && !existing.emailPublicationReview && contact.emailPublicationReview) {
               existing.emailPublicationReview = contact.emailPublicationReview;
             }

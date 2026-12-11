@@ -98,7 +98,7 @@ test('Playwright compara la cola del panel, el ejecutor y el informe comercial d
   }
 });
 
-test('dailyLimit 0 enables WhatsApp up to global 10/day, extracts parenthesized WhatsApp, and does not lock unreachable sites 24h', async t => {
+test('dailyLimit 0 enables WhatsApp up to global 20/day, extracts parenthesized WhatsApp, and does not lock unreachable sites 24h', async t => {
   const { spawnSync } = await import('node:child_process');
   const directory = mkdtempSync(join(tmpdir(), 'central-wa-regression-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
@@ -107,10 +107,11 @@ test('dailyLimit 0 enables WhatsApp up to global 10/day, extracts parenthesized 
     import { mock } from 'node:test';
     import { db } from './server/db.ts';
     import { defaultGoal } from './server/sales-director.ts';
-    import { whatsappHeartbeat, countEligibleWhatsAppPromotions, claimWhatsApp } from './server/commercial-whatsapp.ts';
+    import { whatsappHeartbeat, countEligibleWhatsAppPromotions, claimWhatsApp, whatsappDailyLimit } from './server/commercial-whatsapp.ts';
     import { TEST_RECIPIENTS } from './server/channelTests.ts';
     import { extractContact } from './server/public-web.ts';
     import { maintainCampaignContacts } from './server/prospect-research.ts';
+    assert.equal(whatsappDailyLimit, 20);
 
     const now = new Date('2026-12-03T18:00:00Z');
     mock.timers.enable({ apis: ['Date'], now });

@@ -1,7 +1,7 @@
 import { campaignAudienceAllowed, governmentCampaignContact } from './campaign-audience.js';
-import { campaignCountryAllowed, internationalMarket } from './campaign-markets.js';
+import { bilingualUsMarket, campaignCountryAllowed, internationalMarket } from './campaign-markets.js';
 import {campaignEmailAddress, campaignEmailDeliveryHolds, recoverableEmailFailure, normalizeContactEmail, publishedCampaignRecipients, usableContactEmail, type CampaignEmailDeliveryHolds} from '../src/email-policy.js';
-import {campaignStrategyReady} from './sales-director.js';
+import {campaignStrategyReady, promotionalTemplateForLanguage} from './sales-director.js';
 import { randomUUID } from 'node:crypto';
 import type { Application, Campaign, Contact, Conversation, Message } from '../src/types.js';
 import {whatsappAuthorized,whatsappCampaignEligible,whatsappPhone} from '../src/whatsapp-policy.js';
@@ -139,6 +139,9 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
   const responded = new Set(conversations.filter(c => c.appId === app.id &&
     c.messages.some(m => m.direction === 'inbound')).map(c => c.contactId));
   const countries = campaign.country.split(',').map(normalized);
+  const campaignLanguageAllowed = (contactLanguage?: string) =>
+    normalized(contactLanguage || '') === normalized(campaign.language) ||
+    (bilingualUsMarket(campaign.country) && ['en', 'es'].includes(normalized(contactLanguage || '')));
   const permitsPublicAddress = campaign.allowPublicEmail === true;
   for (const thread of previous) {
     const contact = contactMap.get(thread.contactId);
@@ -149,7 +152,7 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
         ? 'Contacto ya respondió.'
         : !contact.source?.trim() || !Number.isFinite(reviewedAt) || reviewedAt > now.getTime()
           ? 'Contacto sin fuente revisada vigente.'
-          : !contact.interestedAppIds?.includes(app.id) || normalized(contact.language || '') !== normalized(campaign.language) || !countries.includes(normalized(contact.country || ''))
+          : !contact.interestedAppIds?.includes(app.id) || !campaignLanguageAllowed(contact.language) || !countries.includes(normalized(contact.country || ''))
             ? 'Contacto fuera del país, idioma o aplicación de la campaña.'
             : undefined;
     for (const message of thread.messages) {
@@ -197,17 +200,22 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
     const id = `conv-${randomUUID()}`;
     const timestamp = now.toISOString();
     const messageId = `msg-${randomUUID()}`;
-    const draft: Conversation = { id, contactId: contact.id, appId: app.id, campaignId: campaign.id, channel, classification: 'sin_clasificar', requiresHumanIntervention: campaign.mode !== 'automatico', createdAt: timestamp, lastMessageAt: timestamp, messages: [{ id: messageId, conversationId: id, direction: 'outbound', channel, content: renderCampaignTemplate(template, app, contact), promoVideoId: campaign.promoVideoId, status: 'preparado', createdAt: timestamp,
+    const effectiveTemplate = (!campaign.promoVideoId && bilingualUsMarket(campaign.country) && normalized(contact.language || '') === 'es' && normalized(campaign.language) !== 'es')
+      ? promotionalTemplateForLanguage(app, 'es')
+      : template;
+    const draft: Conversation = { id, contactId: contact.id, appId: app.id, campaignId: campaign.id, channel, classification: 'sin_clasificar', requiresHumanIntervention: campaign.mode !== 'automatico', createdAt: timestamp, lastMessageAt: timestamp, messages: [{ id: messageId, conversationId: id, direction: 'outbound', channel, content: renderCampaignTemplate(effectiveTemplate, app, contact), promoVideoId: campaign.promoVideoId, status: 'preparado', createdAt: timestamp,
       ...(original && channel === 'email' && original.channel === 'email' ? { campaignRecipient: contact.email } : {}) }] };
     drafts.push(draft);
     if (original) replacements.push({ original, replacementId: messageId });
     threadsByContact.set(contact.id, [...threads, draft]);
     usedRecipients.add(recipientKey);
   };
-  const orderedContacts = app.slug === 'open-voley'
-    ? [...contacts].sort((a, b) => Number(Boolean(b.volleyballCoach)) - Number(Boolean(a.volleyballCoach))) : contacts;
+  const orderedContacts = [...contacts].sort((a, b) =>
+    (app.slug === 'open-voley' ? Number(Boolean(b.volleyballCoach)) - Number(Boolean(a.volleyballCoach)) : 0) ||
+    Number(bilingualUsMarket(b.country)) - Number(bilingualUsMarket(a.country))
+  );
   for (const contact of orderedContacts) {
-    if (!contact.interestedAppIds?.includes(app.id) || !countries.includes(normalized(contact.country || '')) || normalized(contact.language || '') !== normalized(campaign.language)) { skip('Fuera de aplicación, país o idioma'); continue; }
+    if (!contact.interestedAppIds?.includes(app.id) || !countries.includes(normalized(contact.country || '')) || !campaignLanguageAllowed(contact.language)) { skip('Fuera de aplicación, país o idioma'); continue; }
     if (campaign.funeralShiftPilot && (!contact.funeralShiftEvidence || conversations.some(other =>
       other.campaignId !== campaign.id && other.contactId === contact.id && other.appId === app.id &&
       other.messages.some(message => message.direction === 'outbound' && message.reviewStatus !== 'rejected')))) {

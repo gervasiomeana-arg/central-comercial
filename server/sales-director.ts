@@ -6,7 +6,7 @@ import {usableContactEmail} from '../src/email-policy.js';
 import {commercialInterest} from '../src/reply-intent.js';
 import {whatsappCampaignEligible} from '../src/whatsapp-policy.js';
 
-import { directorMarkets, internationalMarket, spanishAudienceRequired, campaignCountryAllowed, marketLanguage, marketSearchName, mexicoRegions, normalize } from './campaign-markets.js';
+import { bilingualUsMarket, directorMarkets, internationalMarket, spanishAudienceRequired, campaignCountryAllowed, marketLanguage, marketSearchName, mexicoRegions, normalize, usMarketHubs } from './campaign-markets.js';
 export { normalize } from './campaign-markets.js';
 
 // Give each application an opportunity before one with more drafts takes another turn.
@@ -112,12 +112,32 @@ export function prospectingTerms(app: Application, country: string) {
 }
 export function researchQueriesFor(app: Application, country: string) {
   if (app.slug === 'clinic-control-ai') {
+    if (bilingualUsMarket(country)) {
+      const hispanicCities = ['Miami', 'Los Angeles', 'Houston', 'Chicago', 'New York'];
+      return [
+        ...clinicSegments.en.map(segment => `${segment} USA`),
+        ...usMarketHubs.slice(0, 12).map((hub, i) => `${clinicSegments.en[i % clinicSegments.en.length]} ${hub} USA`),
+        ...clinicSegments.es.map(segment => `${segment} en español Estados Unidos`),
+        ...hispanicCities.map((city, i) => `${clinicSegments.es[i % clinicSegments.es.length]} ${city} Estados Unidos`),
+      ];
+    }
     const lang = clinicLanguage(country);
     const segments = clinicSegments[lang];
     return segments.map(segment => segment + ' ' + country);
   }
   const language = marketLanguage(country), key = audienceKey(app);
   const market = marketSearchName(country);
+  if (key && bilingualUsMarket(country)) {
+    const englishSegments = translatedProspecting.en[key];
+    const spanishSegments = playbook(app).segments;
+    const hispanicCities = ['Miami', 'Los Angeles', 'Houston', 'Chicago', 'New York'];
+    return [
+      ...englishSegments.map(segment => `${segment} contact USA`),
+      ...usMarketHubs.map((hub, i) => `${englishSegments[i % englishSegments.length]} contact ${hub} USA`),
+      ...spanishSegments.map(segment => `${segment} en español Estados Unidos`),
+      ...hispanicCities.map((city, i) => `${spanishSegments[i % spanishSegments.length]} en español ${city} Estados Unidos`),
+    ];
+  }
   if (key && spanishAudienceRequired(country)) return playbook(app).segments.map(segment => segment + ' en español ' + country);
   if (key && language in translatedProspecting) {
     return translatedProspecting[language as keyof typeof translatedProspecting][key].map(segment => `${segment} contact ${market}`);
@@ -166,8 +186,7 @@ export function goalProgress(goal: MonthlySalesGoal, applications: Application[]
   const daysRemaining = today.slice(0, 7) === goal.month ? Math.max(0, Math.round((Date.parse(end.toISOString().slice(0, 10)) - Date.parse(today)) / 86400000) + 1) : today.slice(0, 7) > goal.month ? 0 : end.getUTCDate();
   return { goal, achieved, remaining: Math.max(0, goal.targetClients - achieved), daysRemaining, apps: applications.map(app => ({ id: app.id, name: app.name, ready: appIds.has(app.id), clients: [...firstApp.values()].filter(p => p.appId === app.id && belongs(p)).length, ...playbook(app) })) };
 }
-export function legacyPromotionalTemplate(app: Application, country: string) {
-  const language = marketLanguage(country);
+export function legacyPromotionalTemplateForLanguage(app: Application, language: ReturnType<typeof marketLanguage>) {
   if (language === 'en') return `Hello, {organizacion} team.
 
 We would like to introduce ${app.name}. You can learn about our services at ${app.website}. Would you like a brief introduction to see if it fits your organisation?
@@ -192,6 +211,9 @@ Antwoord STOP als u geen verdere berichten wilt ontvangen.`;
   return portuguese
     ? `Olá, equipe de {organizacion}.\n\nGostaríamos de apresentar ${app.name}. ${description}\n\nVocê pode conhecer os serviços e as condições em ${app.website}. Gostaria de receber mais informações para sua organização?\n\nEquipe ${app.name}\nSe este contato não for adequado ou você preferir não receber novas mensagens, responda BAJA ou SAIR.`
     : `Hola, equipo de {organizacion}:\n\nDesde ${app.name} queremos presentarles nuestros servicios. ${description}\n\nPueden conocer las funciones y condiciones en ${app.website}. ¿Les interesaría recibir una presentación para evaluar si puede ser útil para su organización?\n\nQuedamos a disposición para responder sus consultas.\nEquipo de ${app.name}\nSi este contacto no corresponde o prefieren no recibir más mensajes, respondan BAJA y no volveremos a contactarlos.`;
+}
+export function legacyPromotionalTemplate(app: Application, country: string) {
+  return legacyPromotionalTemplateForLanguage(app, marketLanguage(country));
 }
 const clinicLanguage = (country: string): keyof typeof clinicSegments => {
   const c = normalize(country);
@@ -219,11 +241,13 @@ const clinicMessages = {
  it: 'Gestite appuntamenti, pazienti e amministrazione. Piano Professionale: 49 USD al mese, prova gratuita di 48 ore senza addebito automatico. Rispondete STOP per non ricevere altri messaggi.',
  de: 'Verwalten Sie Termine, Patienten und Ihre Praxis. Professioneller Tarif: 49 USD monatlich, 48 Stunden kostenlos testen, ohne automatische Abbuchung. Antworten Sie STOP, um keine weiteren Nachrichten zu erhalten.'
 };
-export function promotionalTemplate(app: Application, country: string) {
-  if (app.slug === 'clinic-control-ai') return 'Clinic Control AI — {organizacion}\n\n' + clinicMessages[clinicLanguage(country)] + '\n\n' + app.website;
+export function promotionalTemplateForLanguage(app: Application, language: ReturnType<typeof marketLanguage>) {
+  if (app.slug === 'clinic-control-ai') {
+    const clinicLang: keyof typeof clinicSegments = language === 'pt-BR' ? 'pt' : language === 'fr' ? 'fr' : language === 'es' ? 'es' : 'en';
+    return 'Clinic Control AI — {organizacion}\n\n' + clinicMessages[clinicLang] + '\n\n' + app.website;
+  }
 
   const canOfferTrial = app.trialAvailable && app.trialVerified;
-  const language = marketLanguage(country);
   const key = audienceKey(app);
   const landingUrl = app.registerUrl || app.website;
   if ((key === 'voley' || key === 'neuro') && (language === 'en' || language === 'fr')) {
@@ -270,7 +294,12 @@ Pour ne plus recevoir de messages, répondez STOP.`;
       canOfferTrial ? `Experimente o aplicativo em ${trialUrl}.` : 'Responda a esta mensagem para solicitar uma demonstração.'],
   };
   const [oldInvitation, newInvitation] = invitations[language];
-  return legacyPromotionalTemplate(app, country).replace(oldInvitation, newInvitation);
+  return legacyPromotionalTemplateForLanguage(app, language).replace(oldInvitation, newInvitation);
+}
+
+export function promotionalTemplate(app: Application, country: string) {
+  if (app.slug === 'clinic-control-ai') return 'Clinic Control AI — {organizacion}\n\n' + clinicMessages[clinicLanguage(country)] + '\n\n' + app.website;
+  return promotionalTemplateForLanguage(app, marketLanguage(country));
 }
 
 const clinicWorldMarkets = ['Alemania','Austria','Italia','Portugal','Francia','Reino Unido','Irlanda','Australia','Nueva Zelanda','Sudáfrica','Nigeria','Kenia','Ghana','Senegal','India','Pakistán','Bangladés','Singapur','Malasia','Filipinas','Japón','Corea del Sur','China','Indonesia','Tailandia','Vietnam','Emiratos Árabes Unidos','Arabia Saudita','Qatar','Israel','Turquía','Egipto','Marruecos','Túnez','Angola','Mozambique','Bélgica','Suiza','Países Bajos','Suecia','Noruega','Dinamarca','Finlandia','Polonia','Grecia','República Checa','Rumania','Hungría','Ucrania','Estados Unidos','Canadá','Brasil','España'];

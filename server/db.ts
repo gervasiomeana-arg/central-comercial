@@ -8,7 +8,7 @@ import { accountingDay, generateCharges, validateLedgerSubscription, clientLedge
 import { commercialCatalog, mergeCommercialCatalog } from './commercial-catalog.js';
 import { DATA_DIR } from './data-directory.js';
 import { cloudMonitorMode, localOperationsEnabled } from './execution-role.js';
-import { directorMarkets, campaignCountryAllowed } from './campaign-markets.js';
+import { bilingualUsMarket, directorMarkets, campaignCountryAllowed } from './campaign-markets.js';
 import fs from 'fs';
 import { campaignEmailRecipients, prepareCampaign, promoVideoCaption, renderCampaignTemplate, type PromotionCapacity } from './campaign-preparation.js';
 import path from 'path';
@@ -269,6 +269,25 @@ class DatabaseManager {
             campaign.sendWindowEnd = '23:59';
             campaign.updatedAt = new Date().toISOString();
             changed = true;
+          }
+          if (campaign.goalMonth && campaign.goalMonth >= currentMonth && bilingualUsMarket(campaign.country)) {
+            const app = schema.applications.find(item => item.id === campaign.appId);
+            if (app && app.status === 'lista' && app.campaignsAllowed) {
+              const canonicalQueries = researchQueriesFor(app, campaign.country);
+              const nextLanguage = 'en';
+              const queryList = campaign.researchQueries || [];
+              const missingQueries = canonicalQueries.filter(q => !queryList.includes(q));
+              if (campaign.language !== nextLanguage || (!campaign.intelligencePlanId && (missingQueries.length > 0 || queryList.length !== canonicalQueries.length)) || (campaign.intelligencePlanId && missingQueries.length > 0)) {
+                campaign.language = nextLanguage;
+                campaign.researchQueries = campaign.intelligencePlanId
+                  ? [...new Set([...canonicalQueries, ...queryList])]
+                  : canonicalQueries;
+                campaign.messageTemplate = promotionalTemplate(app, campaign.country);
+                campaign.researchQueryIndex = 0;
+                campaign.updatedAt = new Date().toISOString();
+                changed = true;
+              }
+            }
           }
         }
       }

@@ -26,7 +26,8 @@ export function volleyballProfile(heading: string, title: string, url: URL, edit
   if (editorial || volleyballMediaPage(url) || press.test(normalize(title)) || editorialHeadline.test(identity)) return undefined;
   if (!sport.test(headerAndTitle)) return undefined;
   if (coach.test(headerAndTitle) && !/\b(?:buscamos|vacante|contratamos|como ser|curso para)\b/.test(headerAndTitle)) return 'coach';
-  return 'organization';
+  if (institution.test(headerAndTitle)) return 'organization';
+  return undefined;
 }
 
 export function volleyballRecipientAllowed(app: Application, contact: Contact, recipient = contact.email) {

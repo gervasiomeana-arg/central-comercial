@@ -30,23 +30,32 @@ test('los objetivos mensuales avanzan automáticamente todos los meses y conserv
   assert.equal(feb.directorEnabled, true);
 });
 
-test('los filtros flexibles califican organizaciones con un solo criterio y descartan CSS/JS de cola', async t => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-24h-discovery-'));
-  process.env.CENTRAL_DATA_DIR = dir;
-  t.after(() => {
-    delete process.env.CENTRAL_DATA_DIR;
-    fs.rmSync(dir, { recursive: true, force: true });
-  });
+test('conserva las reglas estrictas de verificación de correo y audiencia por aplicación', async () => {
+  const { publishedCampaignRecipients } = await import('../src/email-policy.js');
   const apps = commercialCatalog();
   const vis = apps.find(a => a.slug === 'visibility-ai')!;
-  const review = reviewContactPage(
-    '<title>Estudio Creativo Norte</title><h1>Estudio Creativo Norte</h1><p>Argentina · Consultanos en norteestudio@gmail.com</p>',
+  assert.equal(
+    reviewContactPage(
+      '<title>Estudio Creativo Norte</title><h1>Estudio Creativo Norte</h1><p>Argentina · norteestudio@gmail.com</p>',
+      'https://estudionorte.com.ar/',
+      vis,
+      'Argentina',
+    ).contact,
+    null,
+    'Un Gmail en texto plano sin mailto ni dominio propio no se extrae',
+  );
+  const declaredShared = reviewContactPage(
+    '<title>Estudio Creativo Norte</title><h1>Estudio Creativo Norte</h1><p>Argentina</p><a href="mailto:norteestudio@gmail.com">Contacto</a>',
     'https://estudionorte.com.ar/',
     vis,
     'Argentina',
   );
-  assert.ok(review.contact, 'PyME con Gmail en texto plano debe calificar sin esperar segunda página');
-  assert.equal(review.contact?.email, 'norteestudio@gmail.com');
+  assert.equal(declaredShared.contact?.email, 'norteestudio@gmail.com');
+  assert.deepEqual(
+    publishedCampaignRecipients(declaredShared.contact!, true),
+    [],
+    'Un buzón compartido sigue requiriendo verificación oficial antes de enviar',
+  );
 });
 
 test('Bing + DuckDuckGo rotan con failover, limpian assets y 24h búsqueda laboral reclama envío con CV.pdf', async t => {
@@ -102,11 +111,13 @@ test('Bing + DuckDuckGo rotan con failover, limpian assets y 24h búsqueda labor
   assert.ok(fetched.some(u => u.includes('html.duckduckgo.com')));
   assert.deepEqual(visCamp.researchQueue.map(i => i.url), ['https://comerciosur.bo/']);
 
-  // Step 2: crawl comerciosur.bo and immediately qualify for sending
+  // Step 2: crawl comerciosur.bo — own-domain address qualifies directly via publishedCampaignRecipients without faking emailPublicationReview
   await researchGoalProspects(fetcher);
   assert.equal(raw.contacts.length, 1);
   assert.equal(raw.contacts[0].email, 'ventas@comerciosur.bo');
-  assert.equal(raw.contacts[0].emailPublicationReview?.result, 'verified');
+  assert.equal(raw.contacts[0].emailPublicationReview, undefined);
+  const { publishedCampaignRecipients } = await import('../src/email-policy.js');
+  assert.deepEqual(publishedCampaignRecipients(raw.contacts[0], true), ['ventas@comerciosur.bo']);
 
   // Job Search 24h cycle + email worker claim & complete
   const { resetJobSearchCacheForTests, runJobSearchCycle, promotePreparedJobApplications } = await import('../server/job-search.js');

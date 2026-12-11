@@ -1,4 +1,4 @@
-import { internationalMarket } from './campaign-markets.js';
+import { bilingualUsMarket, internationalMarket } from './campaign-markets.js';
 import { getPromoVideo } from './promo-library.js';
 import { campaignAudienceAllowed } from './campaign-audience.js';
 import { accountingDay } from '../src/ledger.js';
@@ -20,7 +20,7 @@ export function whatsappHeartbeat(id:string,ready:boolean,account:string){
  if(typeof id!=='string'||!id||id.length>100||ready&&canonical(account)!==canonical(TEST_RECIPIENTS.whatsapp))throw new Error('La cuenta de WhatsApp no coincide con la del propietario.');
  if(active&&Date.now()-active.at<90000&&active.id!==id)throw new Error('Ya hay otro ejecutor WhatsApp activo.');active={id,at:Date.now(),ready};
 }
-export const whatsappDailyLimit = 10;
+export const whatsappDailyLimit = 20;
 const whatsappRotation = ['open-voley', 'neuroplaneta', 'visibility-ai', 'funeraria'];
 const whatsappStart = Date.parse('2026-11-26');
 export function whatsappAppForDay(now: Date) {
@@ -61,7 +61,7 @@ function* eligibleWhatsApp(now: Date, promotionsOnly = false, supportsPromoVideo
  const scheduledApp = whatsappDispatchApp(now, true, activity);
  if (!scheduledApp) return;
  const directorUnlimited=unlimitedDirectorOutreach(report.goal);
- const conversations = !promotionsOnly && report.goal.directorEnabled ? orderCommercialConversations(candidates, now, history, 'whatsapp', c => Number(Boolean(db.getContactById(c.contactId)?.volleyballCoach))) : candidates;
+ const conversations = !promotionsOnly && report.goal.directorEnabled ? orderCommercialConversations(candidates, now, history, 'whatsapp', c => { const contact = db.getContactById(c.contactId); return Number(bilingualUsMarket(contact?.country || '')) * 2 + Number(Boolean(contact?.volleyballCoach)); }) : candidates;
  if (!promotionsOnly) {
   const pilotIds = new Set(db.getCampaigns().filter(c => c.funeralShiftPilot).map(c => c.id));
   conversations.sort((a, b) => Number(pilotIds.has(b.campaignId || '')) - Number(pilotIds.has(a.campaignId || '')));
@@ -77,7 +77,8 @@ function* eligibleWhatsApp(now: Date, promotionsOnly = false, supportsPromoVideo
    if(reply){if(!report.goal.answerEmail||msg.reviewStatus!=='approved')continue;}
    else{
     if (internationalMarket(contact.country) && !whatsappAuthorized(contact, now)) continue;
-    if ((campaign?.goalMonth && campaign.language !== contact.language) || !campaignAudienceAllowed(app, contact) || contact.status === 'cliente') continue;
+    const languageAllowed = !campaign?.goalMonth || campaign.language === contact.language || (bilingualUsMarket(campaign.country) && ['en', 'es'].includes(contact.language));
+    if (!languageAllowed || !campaignAudienceAllowed(app, contact) || contact.status === 'cliente') continue;
     const reviewedAt = Date.parse(contact.sourceReviewDate);
     if (!contact.source?.trim() || !Number.isFinite(reviewedAt) || reviewedAt > now.getTime()) continue;
     if(!report.remaining||!campaign?.autoSendWhatsApp||!campaign.channels.includes('whatsapp')||!db.campaignInActiveRun(campaign.id)||!campaignStrategyReady(campaign,db.getApplicationById(campaign.appId))||!['lista','activa','bloqueada_por_configuracion'].includes(campaign.status)||conv.messages.some(m=>m.direction==='inbound'))continue;
@@ -89,7 +90,7 @@ function* eligibleWhatsApp(now: Date, promotionsOnly = false, supportsPromoVideo
     try { day = new Intl.DateTimeFormat('en-CA', {timeZone:campaign.timezone}).format(now); }
     catch { continue; }
     if (day < campaign.startDate || day > campaign.endDate) continue;
-    // The global 10-attempt rotation applies before any job is claimed.
+    // The global 20-attempt rotation applies before any job is claimed.
     // Existing campaign-specific WhatsApp safeguards can only reduce that ceiling.
     if (campaign.maxContacts !== undefined) {
       const attemptedContacts = new Set(history.filter(c => c.campaignId === campaign.id &&

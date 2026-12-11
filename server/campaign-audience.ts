@@ -87,12 +87,10 @@ export function commercialAudienceEvidence(app: Application, identity: string, b
   if (app.slug === 'visibility-ai') {
     const smallBusiness = /\b(?:pyme[s]?|mipyme[s]?|small business|negocio local|empresa familiar|pequena empresa|petite entreprise|commerce local|lokaal bedrijf|familiebedrijf|mkb|family-owned|independiente|independent business)\b/;
     const businessType = /\b(?:agencia (?:digital|de marketing|web)|consultor\w* (?:seo|digital)|estudio (?:digital|de diseno)|digital agency|marketing agency|web design|agence web|agence digitale|hotel|hostal|restaurante|restaurant|cafeteria|panaderia|tienda|boutique|ferreteria|taller|oficina mecanica|loja|padaria|pousada|bakery|hair salon|florist|boutique|commerce|auberge|restaurant traditionnel|winkel|bakkerij|clinica privada|salon de belleza|inmobiliaria|imprenta|comercio|servicios profesionales|sanatorio|centro medico|odontolog|veterinaria|gimnasio|estudio)\b/;
-    const operatingBusiness = /\b(?:nuestros servicios|nossos servicos|nossos produtos|servicos|nuestros productos|our services|our products|horarios?|reservas?|reserver|takeout|delivery|appointment|book now|cotizaci[oó]n|catalogo|pedidos|nuestra tienda|nos services|onze diensten|productos|servicios|clientes|presupuesto)\b/;
     if (/\b(?:corporacion multinacional|cadena internacional|fortune 500|global chain|multinational corporation)\b/.test(combined)) return false;
     return smallBusiness.test(combined) ||
       /\b(?:LocalBusiness|Restaurant|Store|Hotel|ProfessionalService|Organization|MedicalBusiness|RealEstateAgent)\b/i.test(schema) ||
-      businessType.test(combined) ||
-      operatingBusiness.test(text);
+      businessType.test(combined);
   }
   return false;
 }

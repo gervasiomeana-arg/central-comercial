@@ -6,7 +6,7 @@ import https from 'node:https';
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import type { Application, Contact, ResearchEvidence } from '../src/types.js';
-import { directorMarkets, internationalMarket, spanishAudienceRequired, marketFor, marketLanguage, mexicoCities, mexicoRegions } from './campaign-markets.js';
+import { bilingualUsMarket, directorMarkets, internationalMarket, spanishAudienceRequired, marketFor, marketLanguage, mexicoCities, mexicoRegions, usMarketHubs } from './campaign-markets.js';
 import { playbook, normalize, prospectingTerms } from './sales-director.js';
 import { randomUUID } from 'node:crypto';
 
@@ -135,8 +135,8 @@ export function searchLinks(xml: string) {
   }))].slice(0, 10);
 }
 export function contactLinks(html: string, base: string, includeVolleyball = false) {
-  const direct = /contact|contato|contacto|cont(?:%c3%a1|á)ct|fale[-_]?conosco|atencion|atendimento/i;
-  const matchPath = /contact|contato|contacto|cont(?:%c3%a1|á)ct|fale[-_]?conosco|atencion|atendimento|sucursales|ubicacion|institucional|quienes|quem-somos|nosotros|sobre(?:-nos)?|about/i;
+  const direct = /contact|contato|contacto|cont(?:%c3%a1|á)ct|fale[-_]?conosco|nous[-_]?contacter|atencion|atendimento/i;
+  const matchPath = /contact|contato|contacto|cont(?:%c3%a1|á)ct|fale[-_]?conosco|nous[-_]?contacter|atencion|atendimento|sucursales|ubicacion|institucional|quienes|quem-somos|qui-sommes|nosotros|sobre(?:-nos)?|about|a-propos/i;
   return [...new Set([...html.matchAll(/href\s*=\s*["']([^"']+)["']/gi)].flatMap(match => {
     try { const url = publicUrl(new URL(decode(match[1]), base).href); return !isNonPageUrl(url) && hostKey(url.href) === hostKey(base) && (matchPath.test(url.pathname) || (includeVolleyball && /\/(?:voley|volei|voleibol|volleyball)\/?$/i.test(url.pathname))) ? [url.href] : []; } catch { return []; }
   }))].sort((a,b)=>Number(direct.test(b))-Number(direct.test(a))).slice(0, 3);
@@ -225,7 +225,8 @@ export function reviewContactPage(html: string, url: string, app: Application, c
   const mexicanCity = rule?.iso === 'MX' && mexicoCities.some(city =>
     word(countryText, city) && !(normalize(city) === 'guadalajara' && spanishGuadalajara));
   const mexicanRegion = rule?.iso === 'MX' && (mexicoRegions.some(region => word(countryText, region)) || mexicanCity);
-  const countryClue = cctld || mexicanRegion || (rule?.aliases || [country]).some(alias => word(countryText,alias)) ||
+  const usRegion = rule?.iso === 'US' && (usMarketHubs.some(hub => word(countryText, hub)) || /\b(?:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY)\s+\d{5}(?:-\d{4})?\b/.test(profileText));
+  const countryClue = cctld || mexicanRegion || usRegion || (rule?.aliases || [country]).some(alias => word(countryText,alias)) ||
     Boolean(rule?.prefix && (phone.startsWith(rule.prefix) || telephone.startsWith(rule.prefix)));
   const countryVerified = Boolean(structuredCountry || (!structured.countries.length && (inherited?.countryVerified || countryClue)));
   const funeralShiftEvidence = app.slug === 'funeraria' && !/directorio|ranking|\blista de\b|\bmejores funerarias\b/i.test(title) &&
@@ -238,9 +239,10 @@ export function reviewContactPage(html: string, url: string, app: Application, c
       ? Boolean(audienceSource) : Boolean(inherited?.topicVerified || prospectingTerms(app,country).some(term => word(text,term))) };
   if(!evidence.topicVerified)return {contact:null,evidence,reason:volleyball?'Sin actividad propia de voleibol verificada':'Actividad de la organización sin verificar'};
   if(!evidence.countryVerified)return {contact:null,evidence,reason:'País de la organización sin verificar'};
-  if (spanishAudienceRequired(country) && !/<html\b[^>]*\blang\s*=\s*["']es(?:[-_][^"']*)?["']/i.test(html) &&
-      !/\b(?:hablamos espa[ñn]ol|atenci[oó]n en espa[ñn]ol|se habla espa[ñn]ol|servicios en espa[ñn]ol|en espa[ñn]ol)\b/i.test(text) &&
-      !(word(text, 'contacto') && (word(text, 'servicios') || word(text, 'nosotros') || word(text, 'ubicacion') || word(text, 'sucursales'))))
+  const spanishPageEvidence = /<html\b[^>]*\blang\s*=\s*["']es(?:[-_][^"']*)?["']/i.test(html) ||
+      /\b(?:hablamos espa[ñn]ol|atenci[oó]n en espa[ñn]ol|se habla espa[ñn]ol|servicios en espa[ñn]ol|en espa[ñn]ol)\b/i.test(text) ||
+      (word(text, 'contacto') && (word(text, 'servicios') || word(text, 'nosotros') || word(text, 'ubicacion') || word(text, 'sucursales')));
+  if (spanishAudienceRequired(country) && !spanishPageEvidence)
     return {contact:null,evidence,reason:'Sin evidencia de atención en español'};
   if (internationalMarket(country) && marketLanguage(country) === 'fr' &&
       !/<html\b[^>]*\blang\s*=\s*["']fr(?:[-_][^"']*)?["']/i.test(html) &&
@@ -274,7 +276,7 @@ export function reviewContactPage(html: string, url: string, app: Application, c
   const preferredNormalized = preferredEmail ? normalizeContactEmail(preferredEmail) : '';
   const valid=[...new Set(emails.map(normalizeContactEmail))].filter(email => !illustrativeEmails.has(email) && usableContactEmail(email, page.origin) && !excludedEmails.has(email) && !excludedMailDomains.has(email.split('@')[1]) && !isGovernmentAudience({email}) &&
     !/^(?:filler@|[^@]+@(?:empresa\.mx|tumarca\.com|mailservice\.com)$)/i.test(email) &&
-    (declared.has(email) || (!socialProfile && profile !== 'coach') || (!socialProfile && (email.split('@')[1] === emailHost || (preferredNormalized && email === preferredNormalized))) || (profile === 'coach' && Boolean(main))) &&
+    (declared.has(email) || (!socialProfile && (email.split('@')[1] === emailHost || (preferredNormalized && email === preferredNormalized))) || (profile === 'coach' && Boolean(main))) &&
     (profile !== 'coach' || !/^(?:info|contacto?|contato|administracion|secretaria|hola)@/.test(email)));
   const institutional = /^(?:info|contacto|contact|administracion|secretaria|hola|contato)@/;
   const email = preferredNormalized && valid.includes(preferredNormalized) ? preferredNormalized :
@@ -284,7 +286,8 @@ export function reviewContactPage(html: string, url: string, app: Application, c
   if (profile === 'coach' && !email && !phone) return {contact:null,evidence:{...evidence,volleyballSource:undefined,topicVerified:false},reason:'Perfil técnico sin contacto profesional publicado'};
   if(!email&&!phone)return {contact:null,evidence,reason:'Sin email ni enlace de WhatsApp publicados'};
   const additional=inherited?` Actividad y país contrastados también en ${inherited.url}.`:'';
-  const contact:Contact={id:`contact-${randomUUID()}`,orgName:inherited?.title&&!/^(contacto|contact|contato|home|inicio)$/i.test(inherited.title)?inherited.title:title,contactPerson:'',role:'Contacto institucional público',orgType:playbook(app).audience,country,language:marketLanguage(country),timezone:'America/Argentina/Buenos_Aires',website:socialProfile ? organizationSourceHome(page) : page.origin,email,phone,emailPublications:email&&!/\b(?:directorio|ranking|lista de|mejores funerarias)\b/i.test(title)?[{url,email}]:undefined,funeralShiftEvidence,publishedWhatsApp:phone?{number:phone,source:url}:undefined,source:url,sourceReviewDate:now.toISOString(),interestedAppIds:[app.id],assignedTo:'Central Comercial',notes:`Datos publicados por la organización y verificados en su sitio.${additional}`,history:[],preferredChannel:phone?'whatsapp':'email',permission:'desconocido',outreachBasis:'public_business_contact',status:'prospecto',nextFollowUpDate:null,createdAt:now.toISOString(),updatedAt:now.toISOString()};
+  const contactLanguage = bilingualUsMarket(country) && spanishPageEvidence ? 'es' : marketLanguage(country);
+  const contact:Contact={id:`contact-${randomUUID()}`,orgName:inherited?.title&&!/^(contacto|contact|contato|home|inicio)$/i.test(inherited.title)?inherited.title:title,contactPerson:'',role:'Contacto institucional público',orgType:playbook(app).audience,country,language:contactLanguage,timezone:'America/Argentina/Buenos_Aires',website:socialProfile ? organizationSourceHome(page) : page.origin,email,phone,emailPublications:email&&!/\b(?:directorio|ranking|lista de|mejores funerarias)\b/i.test(title)?[{url,email}]:undefined,funeralShiftEvidence,publishedWhatsApp:phone?{number:phone,source:url}:undefined,source:url,sourceReviewDate:now.toISOString(),interestedAppIds:[app.id],assignedTo:'Central Comercial',notes:`Datos publicados por la organización y verificados en su sitio.${additional}`,history:[],preferredChannel:phone?'whatsapp':'email',permission:'desconocido',outreachBasis:'public_business_contact',status:'prospecto',nextFollowUpDate:null,createdAt:now.toISOString(),updatedAt:now.toISOString()};
   if (audienceSource) contact.audienceSources = { [app.id]: audienceSource };
   if (volleyball && volleyballSource) contact.volleyballSource = volleyballSource;
   if (profile === 'coach') {

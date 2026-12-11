@@ -57,6 +57,39 @@ const sources: Record<string, Source[]> = {
   'visibility-ai:mexico': [
     { url: 'https://canacintra.org.mx/' },
   ],
+  'open-voley:reino unido': [
+    { url: 'https://www.volleyballengland.org/' },
+  ],
+  'open-voley:irlanda': [
+    { url: 'https://www.volleyballireland.com/' },
+  ],
+  'open-voley:australia': [
+    { url: 'https://volleyball.org.au/' },
+  ],
+  'open-voley:nueva zelanda': [
+    { url: 'https://www.volleyballnz.org.nz/' },
+  ],
+  'open-voley:francia': [
+    { url: 'https://www.ffvb.org/' },
+  ],
+  'open-voley:belgica': [
+    { url: 'https://www.volleybelgium.be/' },
+  ],
+  'open-voley:suiza': [
+    { url: 'https://www.volleyball.ch/' },
+  ],
+  'neuroplaneta:reino unido': [
+    { url: 'https://www.autism.org.uk/' },
+  ],
+  'neuroplaneta:irlanda': [
+    { url: 'https://asiam.ie/' },
+  ],
+  'neuroplaneta:australia': [
+    { url: 'https://www.autismawareness.com.au/' },
+  ],
+  'neuroplaneta:francia': [
+    { url: 'https://www.autisme-france.fr/' },
+  ],
   'funeraria:mexico': [
     { url: 'https://www.funerariamerida.com.mx/contactenos/' },
     { url: 'https://funeraleshernandez.com/' },

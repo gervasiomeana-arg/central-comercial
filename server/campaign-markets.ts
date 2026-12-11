@@ -25,28 +25,39 @@ const internationalEntries: typeof entries = [
 const internationalCodes = new Set(internationalEntries.map(([, iso]) => iso));
 const internationalApps = new Set(['open-voley', 'neuroplaneta', 'clinic-control-ai']);
 
-export const northAmericanMarkets = ['México', 'Estados Unidos', 'Canadá'];
+export const northAmericanMarkets = ['Estados Unidos', 'México', 'Canadá'];
+export const usMarketHubs = [
+  'California', 'Texas', 'Florida', 'New York', 'Illinois', 'Pennsylvania', 'Ohio', 'Georgia',
+  'North Carolina', 'New Jersey', 'Michigan', 'Virginia', 'Washington', 'Arizona', 'Massachusetts', 'Colorado',
+  'Miami', 'Los Angeles', 'Houston', 'Chicago',
+];
 const priorityDirectorMarkets = [
-  'México', 'Estados Unidos', 'Canadá',
+  'Estados Unidos', 'México', 'Canadá',
   'Argentina', 'Colombia', 'Chile', 'Perú', 'Uruguay', 'Paraguay', 'Bolivia',
   'Ecuador', 'Venezuela', 'Costa Rica', 'El Salvador', 'Guatemala', 'Honduras',
   'Nicaragua', 'Panamá', 'Cuba', 'República Dominicana', 'España',
 ];
-export const spanishAudienceRequired = (country: string) => ['US', 'CA'].includes(marketFor(country)?.iso || '');
+export const spanishAudienceRequired = (country: string) => marketFor(country)?.iso === 'CA';
+export const bilingualUsMarket = (country: string) => marketFor(country)?.iso === 'US';
 export const americanMarkets = entries.map(([name]) => name);
 export const directorMarkets = [...new Set([...priorityDirectorMarkets, ...americanMarkets, ...internationalEntries.map(([name]) => name)])];
 const englishNames = new Intl.DisplayNames('en', { type: 'region' });
 const frenchNames = new Intl.DisplayNames('fr', { type: 'region' });
-const markets = new Map([...entries, ...internationalEntries, ['España','ES','es','34'] as typeof entries[number]].map(([name, iso, language, prefix]) => [
-  normalize(name), { name, iso, language, prefix, aliases: [name, englishNames.of(iso) || name, frenchNames.of(iso) || name] },
-]));
+const markets = new Map([...entries, ...internationalEntries, ['España','ES','es','34'] as typeof entries[number]].map(([name, iso, language, prefix]) => {
+  const englishName = englishNames.of(iso) || name;
+  const frenchName = frenchNames.of(iso) || name;
+  const baseAliases = [name, englishName, frenchName];
+  if (iso === 'US') baseAliases.push('USA', 'EE.UU.', 'EEUU', 'U.S.', 'U.S.A.');
+  if (iso === 'GB') baseAliases.push('UK');
+  return [normalize(name), { name, iso, language, prefix, englishName, frenchName, aliases: [...new Set(baseAliases)] }];
+}));
 export const marketFor = (country: string) => markets.get(normalize(country || '').trim());
 export const internationalMarket = (country: string) => internationalCodes.has(marketFor(country)?.iso || '');
 export const marketLanguage = (country: string) => spanishAudienceRequired(country) ? 'es' : marketFor(country)?.language || 'es';
 export const marketSearchName = (country: string) => {
   const market = marketFor(country);
-  if (market?.language === 'fr') return market.aliases[2];
-  return market?.language === 'en' || market?.language === 'nl' ? market.aliases[1] : country;
+  if (market?.language === 'fr') return market.frenchName;
+  return market?.language === 'en' || market?.language === 'nl' ? market.englishName : country;
 };
 
 const generalApps = new Set(['open-voley', 'visibility-ai', 'neuroplaneta']);

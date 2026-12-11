@@ -165,7 +165,7 @@ test('commercial email lifecycle persists attempts, stops repeats, routes verifi
       const waThread = db.getConversations().find((c: import('../src/types.js').Conversation) => c.contactId === 'wa-only-contact' && c.channel === 'whatsapp');
       assert.ok(waThread);
       const history = db.getConversations();
-      const previouslyAttempted = Array.from({length:10}, (_, index) => ({
+      const previouslyAttempted = Array.from({length:20}, (_, index) => ({
         ...waThread, id: `cap-thread-${index}`, messages: [{
           ...waThread.messages[0], id: `cap-message-${index}`, status:'fallido', attemptedAt:early.toISOString(),
         }],
@@ -173,9 +173,9 @@ test('commercial email lifecycle persists attempts, stops repeats, routes verifi
       history.push(...previouslyAttempted);
       assert.equal(claimWhatsApp('test-wa',early),null);
       history.splice(-1,1);
-      const tenth = claimWhatsApp('test-wa',early);
-      if (whatsappAppForDay(early) === app.slug) assert.equal(tenth?.recipient,'5491155552222');
-      else assert.equal(tenth,null);
+      const twentieth = claimWhatsApp('test-wa',early);
+      if (whatsappAppForDay(early) === app.slug) assert.equal(twentieth?.recipient,'5491155552222');
+      else assert.equal(twentieth,null);
     } finally {
       if (oldLocalMode === undefined) delete process.env.CENTRAL_LOCAL_MODE;
       else process.env.CENTRAL_LOCAL_MODE = oldLocalMode;

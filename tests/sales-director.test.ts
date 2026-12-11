@@ -29,7 +29,7 @@ test('director creates only ready apps, deduplicates, stops outside month and se
   assert.ok(campaigns.filter(c=>c.country==='Brasil' && c.appId!=='app-clinic-control-ai').every(c=>c.language==='pt-BR'&&c.messageTemplate.includes('Olá')));
   assert.equal(goalCampaigns(goal,apps,campaigns,now).length,0);assert.equal(goalCampaigns(goal,apps,[],new Date('2026-12-01T15:00:00Z')).length,0);
 });
-test('el alcance cubre América y reserva Funeraria Control exclusivamente para México', () => {
+test('el alcance cubre América y reserva Funeraria Control exclusivamente para México', async () => {
   const goal = { ...defaultGoal('2026-11'), countries: directorMarkets };
   validateGoal(goal);
   assert.equal(new Set(americanMarkets).size, 35);
@@ -57,9 +57,19 @@ test('el alcance cubre América y reserva Funeraria Control exclusivamente para 
   assert.equal(canada.language, 'es');
   assert.ok(canada.researchQueries?.every(query => query.includes('en español Canadá')));
   const us = campaigns.find(c => c.appId === apps[0].id && c.country === 'Estados Unidos')!;
-  assert.equal(us.language, 'es');
-  assert.ok(us.researchQueries?.every(query => query.includes('en español Estados Unidos')));
-  assert.ok(us.messageTemplate.includes('Pueden probar la aplicación'));
+  assert.equal(us.language, 'en');
+  assert.ok(us.researchQueries?.some(query => query.includes('California USA')));
+  assert.ok(us.researchQueries?.some(query => query.includes('en español Estados Unidos')));
+  assert.ok(us.messageTemplate.includes('Try the app at'));
+  const usEnContact = extractContact('<html lang="en"><title>Pacific Spike Volleyball Club</title><h1>Volleyball Club California</h1><a href="mailto:coach@pacificspike.us">coach@pacificspike.us</a></html>', 'https://pacificspike.us/contact', apps[0], 'Estados Unidos', now)!;
+  const usEsContact = extractContact('<html lang="es"><title>Club Voley Miami</title><h1>Club de voleibol en español Miami Florida</h1><a href="mailto:hola@miamivoley.us">hola@miamivoley.us</a></html>', 'https://miamivoley.us/contacto', apps[0], 'Estados Unidos', now)!;
+  assert.equal(usEnContact.language, 'en');
+  assert.equal(usEsContact.language, 'es');
+  const { prepareCampaign } = await import('../server/campaign-preparation.js');
+  const usPrepared = prepareCampaign(us, apps[0], [usEnContact, usEsContact], [], now);
+  assert.equal(usPrepared.drafts.length, 2);
+  assert.ok(usPrepared.drafts.find(d => d.contactId === usEnContact.id)?.messages[0].content.includes('Try the app at'));
+  assert.ok(usPrepared.drafts.find(d => d.contactId === usEsContact.id)?.messages[0].content.includes('Pueden probar la aplicación'));
   const visibilitySpain = campaigns.find(c => c.appId === 'app-visibility-ai' && c.country === 'España')!;
   assert.ok(visibilitySpain.messageTemplate.includes('coordinamos una demostración'));
   const funeraria = apps.find(app => app.slug === 'funeraria')!;
