@@ -63,7 +63,7 @@ export function DashboardView(props: DashboardViewProps) {
   ];
   return <div className="cc-dashboard">
     <div className="cc-page-hero cc-hero-with-work">
-      <div><p className="cc-eyebrow">CENTRAL DE OPERACIONES</p><h1>Tu operación,<br className="cc-hero-break"/> en perspectiva<span className="cc-heading-dot">.</span></h1><p className="cc-hero-description">El pulso de tus aplicaciones, tus conversaciones y tus próximos clientes.</p><LocalLiveWorkPanel/></div>
+      <div><p className="cc-eyebrow">CENTRAL DE OPERACIONES</p><h1>Centro de operaciones<span className="cc-heading-dot">.</span></h1><p className="cc-hero-description">El pulso de tus aplicaciones, tus conversaciones y tus próximos clientes.</p></div>
       <ActivationControl applications={applications} paused={metrics.automationsPaused} onChanged={props.onRefresh}
         report={props.automationReport} reportError={props.automationReportError}
         onReportChanged={props.applyAutomationReport} refreshReport={props.refreshAutomationReport}/>
@@ -77,6 +77,8 @@ export function DashboardView(props: DashboardViewProps) {
     <section className="cc-kpi-grid" aria-label="Resultados comerciales">{kpis.map(kpi => <article className="cc-kpi-card" key={kpi.label}>
       <div className="cc-kpi-title"><span>{kpi.label}</span><kpi.icon size={17} strokeWidth={1.5}/></div><strong className="cc-kpi-value">{kpi.value.toLocaleString('es-AR')}</strong><span className="cc-kpi-detail">{kpi.detail}</span>
     </article>)}</section>
+
+    <section className="cc-panel cc-operations-live" aria-label="Actividad comercial en tiempo real"><LocalLiveWorkPanel/></section>
 
     <SalesGoalPanel selectedApp={selectedAppFilter} onNavigate={(tab,appId)=>{props.setSelectedAppFilter(appId);props.onNavigateTab(tab);}}/>
     <div className="cc-dashboard-columns">
