@@ -1,7 +1,8 @@
 import express, { type Express, type Router } from 'express';
 import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { DATA_DIR } from './data-directory.js';
 import { cloudMonitorMode } from './execution-role.js';
 import { workerAuthorized } from './channelTests.js';
@@ -11,6 +12,29 @@ import { getJobProfileSummary, promotePreparedJobApplications, runJobSearchCycle
 const profilePath = () => path.join(DATA_DIR, 'empleo-privado', 'CV.pdf');
 const pdfHeader = Buffer.from('%PDF-');
 const maxPdfSize = 5 * 1024 * 1024;
+const bundledCvPath = path.join(import.meta.dirname, '..', 'assets', 'Carlos_Gervasio_Meana_CV_ATS_Color.pdf');
+
+function installBundledCv() {
+  if (cloudMonitorMode() || !fsSync.existsSync(bundledCvPath)) return;
+  const target = profilePath();
+  const marker = path.join(path.dirname(target), '.cv-ats-installed');
+  const bundled = fsSync.readFileSync(bundledCvPath);
+  const digest = createHash('sha256').update(bundled).digest('hex');
+  if (fsSync.existsSync(marker)) return; // Later uploads in the private profile take precedence.
+  fsSync.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+  if (fsSync.existsSync(target)) {
+    const current = fsSync.readFileSync(target);
+    if (!current.equals(bundled)) {
+      const backup = path.join(path.dirname(target), `CV-anterior-${Date.now()}.pdf`);
+      fsSync.copyFileSync(target, backup, fsSync.constants.COPYFILE_EXCL);
+      fsSync.chmodSync(backup, 0o600);
+    }
+  }
+  const temp = `${target}.${randomUUID()}.tmp`;
+  fsSync.writeFileSync(temp, bundled, { mode: 0o600, flag: 'wx' });
+  fsSync.renameSync(temp, target);
+  fsSync.writeFileSync(marker, digest + '\n', { mode: 0o600, flag: 'wx' });
+}
 
 async function cvUpdatedAtIso(): Promise<string | null> {
   try {
@@ -23,6 +47,7 @@ async function cvUpdatedAtIso(): Promise<string | null> {
 }
 
 export function registerJobProfileRoutes(app: Express, router: Router) {
+  installBundledCv();
   app.get('/api/job-profile/worker/cv', (req, res) => {
     res.set('Cache-Control', 'no-store');
     res.set('X-Content-Type-Options', 'nosniff');

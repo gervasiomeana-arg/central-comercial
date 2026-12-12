@@ -69,9 +69,9 @@ test('el alcance cubre América y reserva Funeraria Control exclusivamente para 
   const usPrepared = prepareCampaign(us, apps[0], [usEnContact, usEsContact], [], now);
   assert.equal(usPrepared.drafts.length, 2);
   assert.ok(usPrepared.drafts.find(d => d.contactId === usEnContact.id)?.messages[0].content.includes('Try the app at'));
-  assert.ok(usPrepared.drafts.find(d => d.contactId === usEsContact.id)?.messages[0].content.includes('Pueden probar la aplicación'));
+  assert.ok(usPrepared.drafts.find(d => d.contactId === usEsContact.id)?.messages[0].content.includes('probarla durante 7 días'));
   const visibilitySpain = campaigns.find(c => c.appId === 'app-visibility-ai' && c.country === 'España')!;
-  assert.ok(visibilitySpain.messageTemplate.includes('coordinamos una demostración'));
+  assert.ok(visibilitySpain.messageTemplate.includes('Conozcan el servicio en'));
   const funeraria = apps.find(app => app.slug === 'funeraria')!;
   assert.equal(extractContact('<h1>Funeraria en New Mexico</h1>info@fixture.test', 'https://fixture.test', funeraria, 'México', now), null);
   assert.equal(extractContact('<h1>Funeraria en Sonora</h1>Ofrecemos servicios funerarios y cremación. info@fixture.mx', 'https://fixture.mx', funeraria, 'México', now)?.country, 'México');

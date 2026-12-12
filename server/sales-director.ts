@@ -241,9 +241,85 @@ const clinicMessages = {
  it: 'Gestite appuntamenti, pazienti e amministrazione. Piano Professionale: 49 USD al mese, prova gratuita di 48 ore senza addebito automatico. Rispondete STOP per non ricevere altri messaggi.',
  de: 'Verwalten Sie Termine, Patienten und Ihre Praxis. Professioneller Tarif: 49 USD monatlich, 48 Stunden kostenlos testen, ohne automatische Abbuchung. Antworten Sie STOP, um keine weiteren Nachrichten zu erhalten.'
 };
+export function spanishPromotionalTemplate(app: Application) {
+  const link = app.website;
+  const unsubscribe = 'Si prefieren no recibir más mensajes, respondan BAJA.';
+  if (app.slug === 'open-voley') return `Hola, {nombre}:
+
+Durante un partido pasan muchas cosas que después cuesta reconstruir. OPEN VOLEY te permite registrar acciones y rotaciones de ambos equipos, revisar estadísticas y usar lo observado para preparar el siguiente entrenamiento.
+
+La idea es dedicar menos tiempo a ordenar apuntes y más tiempo a decidir qué trabajar con tu equipo.
+
+Te invito a conocerla y probarla durante 7 días: ${link}
+
+Si querés, respondeme y contame cómo registrás hoy tus partidos.
+
+Saludos,
+Gervasio - OPEN VOLEY
+Si preferís no recibir más mensajes, respondé BAJA.`;
+  if (app.slug === 'neuroplaneta') return `Hola, equipo de {organizacion}:
+
+Les comparto NEUROPLANETA, una plataforma de juegos y actividades para niños que trabaja aspectos como la atención, las rutinas y la comunicación visual, siempre con acompañamiento adulto.
+
+Puede ser un recurso para conocer nuevas formas de proponer actividades y seguir su uso, tanto en el entorno familiar como en el trabajo de quienes acompañan a los niños.
+
+Pueden entrar y explorarla aquí: ${link}
+
+Si les resulta útil para su institución o para las familias que acompañan, me gustaría conocer su opinión.
+
+Saludos,
+Gervasio - NEUROPLANETA
+${unsubscribe}`;
+  if (app.slug === 'visibility-ai') return `Hola, equipo de {organizacion}:
+
+Tener una web o redes activas no siempre alcanza para que los clientes encuentren su negocio. VISIBILITY AI ayuda a detectar problemas técnicos y oportunidades de mejora en la presencia digital, y a convertir ese diagnóstico en un plan de acción.
+
+Así pueden identificar qué conviene corregir primero y hacer seguimiento de los cambios, sin tener que adivinar por dónde empezar.
+
+Conozcan el servicio en ${link}. Si nos comparten la web de su negocio, podemos conversar sobre qué aspectos les interesaría revisar.
+
+Saludos,
+Gervasio - VISIBILITY AI
+${unsubscribe}`;
+  if (app.slug === 'funeraria') return `Hola, equipo de {organizacion}:
+
+En una funeraria, coordinar un servicio implica mantener claros los expedientes, las etapas pendientes, los recursos, la agenda y el inventario. FUNERARIA CONTROL reúne esa información para que el equipo pueda consultar el estado de cada servicio y organizar el trabajo diario.
+
+Puede ayudarles especialmente cuando intervienen distintas personas o se produce un cambio de turno.
+
+Los invito a conocer la aplicación en ${link}. ¿Cómo comparten hoy la información de un servicio entre quienes lo atienden?
+
+Saludos,
+Gervasio - FUNERARIA CONTROL
+${unsubscribe}`;
+  if (app.slug === 'clinic-control-ai') return `Hola, equipo de {organizacion}:
+
+Cuando la agenda, la atención de pacientes y las tareas administrativas se manejan por separado, es más difícil tener una visión clara del día. CLINIC CONTROL AI reúne funciones para gestionar turnos, pacientes, sala de espera, consultorios y administración del centro.
+
+La propuesta es facilitar la coordinación cotidiana y dar al equipo un lugar desde el cual consultar y organizar su trabajo.
+
+Pueden conocerla en ${link}. Si me cuentan qué parte de la gestión les lleva más tiempo, puedo indicarles qué funciones revisar primero.
+
+Saludos,
+Gervasio - CLINIC CONTROL AI
+${unsubscribe}`;
+  return legacyPromotionalTemplateForLanguage(app, 'es');
+}
+
+// Exact previous generated wording: used only to update unedited, unsent campaign notes.
+export function previousSpanishPromotionalTemplate(app: Application) {
+  if (app.slug === 'clinic-control-ai') return 'Clinic Control AI — {organizacion}\n\n' + clinicMessages.es + '\n\n' + app.website;
+  const old = legacyPromotionalTemplateForLanguage(app, 'es');
+  const question = '¿Les interesaría recibir una presentación para evaluar si puede ser útil para su organización?';
+  const invitation = app.trialAvailable && app.trialVerified
+    ? `Pueden probar la aplicación desde ${app.registerUrl || app.website}.`
+    : 'Si quieren evaluar el servicio, respondan a este mensaje y coordinamos una demostración.';
+  return old.replace(question, invitation);
+}
 export function promotionalTemplateForLanguage(app: Application, language: ReturnType<typeof marketLanguage>) {
+  if (language === 'es') return spanishPromotionalTemplate(app);
   if (app.slug === 'clinic-control-ai') {
-    const clinicLang: keyof typeof clinicSegments = language === 'pt-BR' ? 'pt' : language === 'fr' ? 'fr' : language === 'es' ? 'es' : 'en';
+    const clinicLang: keyof typeof clinicSegments = language === 'pt-BR' ? 'pt' : language === 'fr' ? 'fr' : 'en';
     return 'Clinic Control AI — {organizacion}\n\n' + clinicMessages[clinicLang] + '\n\n' + app.website;
   }
 
@@ -298,7 +374,7 @@ Pour ne plus recevoir de messages, répondez STOP.`;
 }
 
 export function promotionalTemplate(app: Application, country: string) {
-  if (app.slug === 'clinic-control-ai') return 'Clinic Control AI — {organizacion}\n\n' + clinicMessages[clinicLanguage(country)] + '\n\n' + app.website;
+  if (app.slug === 'clinic-control-ai') return clinicLanguage(country) === 'es' ? spanishPromotionalTemplate(app) : 'Clinic Control AI — {organizacion}\n\n' + clinicMessages[clinicLanguage(country)] + '\n\n' + app.website;
   return promotionalTemplateForLanguage(app, marketLanguage(country));
 }
 

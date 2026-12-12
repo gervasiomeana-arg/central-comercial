@@ -3,7 +3,7 @@ import { commercialInterest } from '../src/reply-intent.js';
 import {repairDiscoveryPlan} from './discovery-plan.js';
 import {nonInterestOnlyContacts,campaignEmailAddress,normalizeContactEmail,campaignEmailDeliveryHolds,type CampaignEmailDeliveryHolds,exampleContactEmail,isAutomaticNotice,isReferralAcknowledgement,usableContactEmail} from '../src/email-policy.js';
 import {campaignWhatsAppPaused, whatsappCampaignEligible} from '../src/whatsapp-policy.js';
-import { createFuneralShiftPilot, funeralShiftQueries,  campaignStrategyReady, configureDecemberGoal, rollForwardMonthlyGoals, legacyPromotionalTemplate, promotionalTemplate, defaultGoal, goalProgress, goalCampaigns, unlimitedDirectorOutreach, validateGoal, playbook, operationalSummary, researchQueriesFor, normalize } from './sales-director.js';
+import { createFuneralShiftPilot, funeralShiftQueries,  campaignStrategyReady, configureDecemberGoal, rollForwardMonthlyGoals, legacyPromotionalTemplate, previousSpanishPromotionalTemplate, promotionalTemplate, defaultGoal, goalProgress, goalCampaigns, unlimitedDirectorOutreach, validateGoal, playbook, operationalSummary, researchQueriesFor, normalize } from './sales-director.js';
 import { accountingDay, generateCharges, validateLedgerSubscription, clientLedger, cents, validDay } from '../src/ledger.js';
 import { commercialCatalog, mergeCommercialCatalog } from './commercial-catalog.js';
 import { DATA_DIR } from './data-directory.js';
@@ -446,6 +446,31 @@ class DatabaseManager {
 
     const catalog = mergeCommercialCatalog(schema.applications);
     if (catalog.changed) { schema.applications = catalog.applications; changed = true; }
+    for (const campaign of schema.campaigns) {
+      if (campaign.language !== 'es' || !campaign.goalMonth || !campaign.id.startsWith('goal-') ||
+          campaign.promoVideoId || campaign.funeralShiftPilot || campaign.status === 'finalizada') continue;
+      const app = schema.applications.find(item => item.id === campaign.appId);
+      if (!app) continue;
+      const previous = previousSpanishPromotionalTemplate(app);
+      if (campaign.messageTemplate !== previous && campaign.messageTemplate !== legacyPromotionalTemplate(app, campaign.country)) continue;
+      const original = campaign.messageTemplate;
+      campaign.messageTemplate = promotionalTemplate(app, campaign.country);
+      campaign.updatedAt = new Date().toISOString();
+      for (const thread of schema.conversations.filter(item => item.campaignId === campaign.id)) {
+        const contact = schema.contacts.find(item => item.id === thread.contactId);
+        if (!contact) continue;
+        const oldBody = renderCampaignTemplate(original, app, contact);
+        for (const message of thread.messages) {
+          if (message.direction === 'outbound' && !message.replyToProviderId && !message.attemptedAt &&
+              !message.sentAt && !message.serviceConfirmationId && !message.reviewStatus &&
+              !message.replacementMessageId && ['preparado', 'pendiente'].includes(message.status) &&
+              message.content === oldBody) {
+            message.content = renderCampaignTemplate(campaign.messageTemplate, app, contact);
+          }
+        }
+      }
+      changed = true;
+    }
     return changed;
   }
 
