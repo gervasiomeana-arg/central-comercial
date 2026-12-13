@@ -680,5 +680,149 @@ test('maintainCampaignContacts replaces removed stale email with live published 
   assert.equal(result.status, 0, result.stderr + '\n' + result.stdout);
 });
 
+test('scheduler buffers WhatsApp for rotating apps without waiting for worker startup and routes clinic-control-ai to email', async t => {
+  const { spawnSync } = await import('node:child_process');
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'central-wa-buffer-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+
+  const apps = commercialCatalog();
+  const neuro = apps.find(a => a.slug === 'neuroplaneta')!;
+  const clinic = apps.find(a => a.slug === 'clinic-control-ai')!;
+  // 2026-12-03 ART = funeraria rotation day, NOT neuroplaneta rotation day
+  const day = new Date('2026-12-03T16:00:00Z');
+  const goal = {
+    ...defaultGoal('2026-12'),
+    enabled: true,
+    targetClients: 5,
+    directorEnabled: true,
+    countries: ['Argentina', 'España'],
+    sendEmail: true,
+    discoverContacts: false,
+  };
+  const neuroCamp = goalCampaigns(goal, [neuro], [], day).find(c => c.country === 'Argentina')!;
+  const clinicCamp = goalCampaigns(goal, [clinic], [], day).find(c => c.country === 'España')!;
+  for (const camp of [neuroCamp, clinicCamp]) {
+    Object.assign(camp, {
+      status: 'activa',
+      autoPrepare: true,
+      autoSendEmail: true,
+      autoSendWhatsApp: true,
+      allowPublicEmail: true,
+      channels: ['email', 'whatsapp'],
+      catalogStrategy: { version: 1, appId: camp.appId, country: camp.country },
+    });
+  }
+
+  const ts = '2026-12-02T15:00:00Z';
+  const neuroContacts = Array.from({ length: 45 }, (_, i) => ({
+    id: `neuro-c-${i}`,
+    orgName: `Centro Neuro ${i}`,
+    contactPerson: '',
+    role: 'Contacto institucional público',
+    orgType: playbook(neuro).audience,
+    country: 'Argentina',
+    language: 'es',
+    timezone: 'America/Argentina/Buenos_Aires',
+    email: `hola${i}@centroneuro${i}.test`,
+    phone: `549115555${String(i).padStart(4, '0')}`,
+    website: `https://centroneuro${i}.test`,
+    source: `https://centroneuro${i}.test/contacto`,
+    sourceReviewDate: ts,
+    audienceSources: { [neuro.id]: `https://centroneuro${i}.test/` },
+    publishedWhatsApp: { number: `549115555${String(i).padStart(4, '0')}`, source: `https://centroneuro${i}.test/contacto` },
+    emailPublications: [
+      { url: `https://centroneuro${i}.test/`, email: `hola${i}@centroneuro${i}.test` },
+      { url: `https://centroneuro${i}.test/contacto`, email: `hola${i}@centroneuro${i}.test` },
+    ],
+    interestedAppIds: [neuro.id],
+    permission: 'desconocido' as const,
+    outreachBasis: 'public_business_contact' as const,
+    status: 'prospecto' as const,
+    preferredChannel: 'whatsapp' as const,
+    assignedTo: 'Central Comercial',
+    notes: '',
+    nextFollowUpDate: null,
+    createdAt: ts,
+    updatedAt: ts,
+    history: [],
+  }));
+  const clinicContact = {
+    ...neuroContacts[0],
+    id: 'clinic-c-0',
+    orgName: 'Clínica Madrid',
+    country: 'España',
+    email: 'citas@clinicamadrid.test',
+    phone: '34600111222',
+    website: 'https://clinicamadrid.test',
+    source: 'https://clinicamadrid.test/contacto',
+    audienceSources: { [clinic.id]: 'https://clinicamadrid.test/' },
+    publishedWhatsApp: { number: '34600111222', source: 'https://clinicamadrid.test/contacto' },
+    emailPublications: [
+      { url: 'https://clinicamadrid.test/', email: 'citas@clinicamadrid.test' },
+      { url: 'https://clinicamadrid.test/contacto', email: 'citas@clinicamadrid.test' },
+    ],
+    interestedAppIds: [clinic.id],
+  };
+
+  await fs.writeFile(
+    path.join(directory, 'central_comercial_db.json'),
+    JSON.stringify({
+      monthlySalesGoals: [goal],
+      applications: apps,
+      campaigns: [neuroCamp, clinicCamp],
+      contacts: [...neuroContacts, clinicContact],
+      conversations: [],
+      clients: [],
+      subscriptions: [],
+      payments: [],
+    }),
+  );
+
+  const script = `
+    import assert from 'node:assert/strict';
+    import { db } from './server/db.ts';
+    import { scheduler } from './server/scheduler.ts';
+    import { whatsappHeartbeat, claimWhatsApp, whatsappDailyLimit } from './server/commercial-whatsapp.ts';
+    import { TEST_RECIPIENTS } from './server/channelTests.ts';
+    const day = new Date('2026-12-03T16:00:00Z'); // Funeraria rotation day
+    const nextDay = new Date('2026-12-05T16:00:00Z'); // NeuroPlaneta rotation day
+    const origNow = Date.now;
+    Date.now = () => day.getTime();
+    try {
+      // Worker is NOT connected yet! Scheduler must still buffer up to 40 WA drafts + overflow to email,
+      // and route non-rotation clinic-control-ai to email.
+      await scheduler.tick();
+      const threads = db.getConversations();
+      const neuroWa = threads.filter(t => t.appId === '${neuro.id}' && t.channel === 'whatsapp');
+      const neuroEmail = threads.filter(t => t.appId === '${neuro.id}' && t.channel === 'email');
+      const clinicThreads = threads.filter(t => t.appId === '${clinic.id}');
+      assert.equal(neuroWa.length, whatsappDailyLimit * 2);
+      assert.equal(neuroEmail.length, 5);
+      assert.equal(clinicThreads.length, 1);
+      assert.equal(clinicThreads[0].channel, 'email');
+
+      // On Funeraria rotation day, claimWhatsApp never sends NeuroPlaneta drafts.
+      whatsappHeartbeat('wa-test', true, TEST_RECIPIENTS.whatsapp);
+      assert.equal(claimWhatsApp('wa-test', day), null);
+
+      // On NeuroPlaneta rotation day, claimWhatsApp sends strictly up to 20 per day.
+      Date.now = () => nextDay.getTime();
+      whatsappHeartbeat('wa-test', true, TEST_RECIPIENTS.whatsapp);
+      let claimed = 0;
+      while (claimWhatsApp('wa-test', nextDay)) claimed++;
+      assert.equal(claimed, whatsappDailyLimit);
+    } finally {
+      Date.now = origNow;
+    }
+  `;
+  const result = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], {
+    cwd: process.cwd(),
+    env: { ...process.env, CENTRAL_LOCAL_MODE: 'true', CENTRAL_DATA_DIR: directory },
+    encoding: 'utf8',
+    timeout: 15000,
+  });
+  assert.equal(result.status, 0, result.stderr + '\n' + result.stdout);
+});
+
 
 

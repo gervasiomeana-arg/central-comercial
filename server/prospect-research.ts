@@ -1,9 +1,9 @@
 import { campaignAudienceAllowed, governmentCampaignContact, mediaCampaignContact } from './campaign-audience.js';
 import { isOpenVoley } from './volleyball-outreach.js';
 import { organizationSourceHome, organizationSourceKey } from '../src/organization-source.js';
-import { emailDomainsWithDeliveryProblems, recoverableEmailFailure, normalizeContactEmail, publishedCampaignRecipients } from '../src/email-policy.js';
+import { emailDomainsWithDeliveryProblems, recoverableEmailFailure, normalizeContactEmail, publishedCampaignRecipients, usableContactEmail } from '../src/email-policy.js';
 import { campaignWhatsAppPaused, whatsappCampaignEligible, whatsappPhone } from '../src/whatsapp-policy.js';
-import { countEligibleWhatsAppPromotions, dailyWhatsAppRecipients, whatsappAppForDay, whatsappDailyLimit, whatsappStatus } from './commercial-whatsapp.js';
+import { countEligibleWhatsAppPromotions, dailyWhatsAppRecipients, whatsappAppForDay, whatsappDailyLimit } from './commercial-whatsapp.js';
 import { bilingualUsMarket, campaignCountryAllowed } from './campaign-markets.js';
 import { officialDirectoryLinks, officialSourcesFor } from './official-discovery.js';
 import { mapDirectory, mapDiscoveryAvailable, mapDiscoveryUrl, readMapDiscovery } from './map-discovery.js';
@@ -23,6 +23,8 @@ export const getPublicConsultation = () => publicConsultation;
 let consecutiveQueueReviews = 0;
 let nextMapRequestAt = 0;
 let nextWebSearchAt = 0;
+const nextEngineSearchAt: Record<string, number> = {};
+const cooldownReady = (at: number, now: number) => now >= at || at - now > 3_600_000;
 let maintenanceRunning = false;
 let nextMaintenanceAt = 0;
 const emailReviewsInProgress = new Set<string>();
@@ -213,7 +215,7 @@ async function recheckCampaignContacts(fetcher: typeof fetchPublicText, verifyEm
     const target = pendingEmail.campaignRecipient || pendingEmail.approvedRecipient;
     if (target) pendingTargetEmail.set(`${thread.contactId}:${thread.appId}`, target);
   }
-  const waSlug = !campaignWhatsAppPaused && whatsappStatus().ready ? whatsappAppForDay(new Date(now)) : undefined;
+  const waSlug = !campaignWhatsAppPaused ? whatsappAppForDay(new Date(now)) : undefined;
   const waUsedToday = dailyWhatsAppRecipients(new Date(now)).recipients.size;
   const needDailyWhatsApp = Boolean(waSlug &&
     waUsedToday < whatsappDailyLimit &&
@@ -294,6 +296,12 @@ async function recheckCampaignContact(contact: Contact, app: Application, now: n
     };
     let sourceCheckedWithoutTopic = false;
     let sourceRetriedWithTopic = false;
+    let alternateCandidate: {
+      email: string;
+      url: string;
+      sourceReviewDate: string;
+      audienceSources?: Record<string, string>;
+    } | undefined;
     for (let i = 0; i < Math.min(pages.length, 6); i++) {
       if (db.getSchedulerState().automationsPaused) return updated;
       const page = await fetcher(pages[i]).catch(error => {
@@ -346,6 +354,16 @@ async function recheckCampaignContact(contact: Contact, app: Application, now: n
         const priorCount = latest.emailPublications?.length || 0;
         latest.emailPublications = [...(latest.emailPublications || []).filter(item => item.url !== entry.url), entry].slice(-12);
         if (latest.emailPublications.length !== priorCount) updated = true;
+        const undeliverable = normalizeContactEmail(latest.undeliverableEmail || '');
+        if (!sameEmail && !alternateCandidate && entry.email !== undeliverable &&
+            usableContactEmail(entry.email, latest.website) && !governmentCampaignContact(latest, entry.email)) {
+          alternateCandidate = {
+            email: entry.email,
+            url: entry.url,
+            sourceReviewDate: checkedAt,
+            audienceSources: found.audienceSources,
+          };
+        }
         const hasEmailAtCurrentSource = latest.emailPublications?.some(item =>
           item.url === latest.source && normalizeContactEmail(item.email) === entry.email);
         if (sameEmail && latest.source !== entry.url && !hasEmailAtCurrentSource &&
@@ -363,6 +381,60 @@ async function recheckCampaignContact(contact: Contact, app: Application, now: n
           (!emailPending || publishedCampaignRecipients({ ...latest, emailPublicationReview: provisionalVerified }, true).some(email => email !== undeliverable))) {
         reviewResult = 'verified';
         return updated;
+      }
+    }
+    if (emailPending && anyFetched && alternateCandidate) {
+      const latest = db.getContactById(contact.id);
+      const undeliverable = normalizeContactEmail(latest?.undeliverableEmail || '');
+      if (latest && latest.website === originalWebsite && latest.source === reviewedSource &&
+          latest.country === contact.country && latest.permission !== 'revocado' &&
+          !['cliente', 'baja_solicitada', 'descartado'].includes(latest.status) &&
+          !publishedCampaignRecipients({ ...latest, emailPublicationReview: provisionalVerified }, true).some(email => email !== undeliverable)) {
+        const swappedCandidate: Contact = {
+          ...latest,
+          email: alternateCandidate.email,
+          source: alternateCandidate.url,
+          sourceReviewDate: alternateCandidate.sourceReviewDate,
+          audienceSources: alternateCandidate.audienceSources
+            ? { ...latest.audienceSources, ...alternateCandidate.audienceSources }
+            : latest.audienceSources,
+          emailPublicationReview: provisionalVerified,
+        };
+        if (campaignAudienceAllowed(app, swappedCandidate) &&
+            publishedCampaignRecipients(swappedCandidate, true).includes(alternateCandidate.email)) {
+          const previousEmail = normalizeContactEmail(latest.email || '');
+          latest.email = alternateCandidate.email;
+          latest.source = alternateCandidate.url;
+          reviewedSource = alternateCandidate.url;
+          latest.sourceReviewDate = alternateCandidate.sourceReviewDate;
+          if (alternateCandidate.audienceSources) {
+            latest.audienceSources = { ...latest.audienceSources, ...alternateCandidate.audienceSources };
+          }
+          latest.history ||= [];
+          latest.history.push({
+            id: `email-swap-${Date.now()}`,
+            timestamp: checkedAt,
+            type: 'nota',
+            description: `Correo ${previousEmail || 'anterior'} ya no figura en el sitio; actualizado a dirección publicada ${alternateCandidate.email} (${alternateCandidate.url}).`,
+            author: 'Central Comercial',
+          });
+          for (const thread of db.getConversations()) {
+            if (thread.contactId !== latest.id || thread.channel !== 'email') continue;
+            for (const msg of thread.messages) {
+              if (msg.direction !== 'outbound' || msg.replyToProviderId || msg.attemptedAt ||
+                  msg.sentAt || msg.serviceConfirmationId || msg.replacementMessageId ||
+                  msg.reviewStatus === 'rejected' || !['preparado', 'pendiente'].includes(msg.status)) continue;
+              if (!msg.approvedRecipient && msg.campaignRecipient &&
+                  normalizeContactEmail(msg.campaignRecipient) === previousEmail) {
+                msg.campaignRecipient = alternateCandidate.email;
+              }
+            }
+          }
+          db.save();
+          updated = true;
+          reviewResult = 'verified';
+          return updated;
+        }
       }
     }
     if (!anyFetched || sourceRetryAt > now + verificationInterval) {
@@ -459,7 +531,7 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
       if(c.lastResearchAt && c.lastResearchAt>(lastAppResearch.get(c.appId)||''))lastAppResearch.set(c.appId,c.lastResearchAt);
     }
     const now = Date.now();
-    const waSlug = !campaignWhatsAppPaused && whatsappStatus().ready ? whatsappAppForDay(new Date(now)) : undefined;
+    const waSlug = !campaignWhatsAppPaused ? whatsappAppForDay(new Date(now)) : undefined;
     const waUsedToday = dailyWhatsAppRecipients(new Date(now)).recipients.size;
     const prioritizeWaApp = waSlug &&
       waUsedToday < whatsappDailyLimit &&
@@ -486,9 +558,10 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
         if (mapDiscoveryAvailable(app.slug, c.country) && mapCooldownValid &&
             (c.researchSourceRetryByUrl?.[mapDirectory] || 0) <= now) availableMapCampaigns.add(c.id);
         const queries = c.researchQueries?.length ? c.researchQueries : researchQueriesFor(app, c.country);
-        const searchReady = now >= nextWebSearchAt || nextWebSearchAt - now > 3_600_000;
-        if (queries.length && searchReady && ((c.researchSourceRetryByUrl?.[bingSearchKey] || 0) <= now ||
-            (c.researchSourceRetryByUrl?.[duckSearchKey] || 0) <= now)) {
+        const searchReady = cooldownReady(nextWebSearchAt, now);
+        const bingReady = cooldownReady(nextEngineSearchAt[bingSearchKey] || 0, now) && (c.researchSourceRetryByUrl?.[bingSearchKey] || 0) <= now;
+        const duckReady = cooldownReady(nextEngineSearchAt[duckSearchKey] || 0, now) && (c.researchSourceRetryByUrl?.[duckSearchKey] || 0) <= now;
+        if (queries.length && searchReady && (bingReady || duckReady)) {
           availableSearchCampaigns.add(c.id);
         }
       }
@@ -581,7 +654,7 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
           const engines: Array<{ key: string; html: boolean }> = (qIndex % 2 === 0
             ? [{ key: bingSearchKey, html: false }, { key: duckSearchKey, html: true }]
             : [{ key: duckSearchKey, html: true }, { key: bingSearchKey, html: false }]
-          ).filter(engine => (retryByUrl[engine.key] || 0) <= now);
+          ).filter(engine => cooldownReady(nextEngineSearchAt[engine.key] || 0, now) && (retryByUrl[engine.key] || 0) <= now);
           outcome.query = query;
           let added = 0;
           for (const engine of engines) {
@@ -601,7 +674,11 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
                 state.detail = 'Cupo diario alcanzado. La cola se conserva para mañana.';
                 break;
               }
-              retryByUrl[engine.key] = error instanceof PublicRateLimit ? error.retryAt : Date.now() + 2 * 60_000;
+              const backoff = error instanceof PublicRateLimit ? error.retryAt : Date.now() + 2 * 60_000;
+              retryByUrl[engine.key] = backoff;
+              if (error instanceof PublicRateLimit) {
+                nextEngineSearchAt[engine.key] = Math.max(nextEngineSearchAt[engine.key] || 0, backoff);
+              }
             }
           }
           if (added > 0) {

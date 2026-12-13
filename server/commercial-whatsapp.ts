@@ -22,6 +22,7 @@ export function whatsappHeartbeat(id:string,ready:boolean,account:string){
 }
 export const whatsappDailyLimit = 20;
 const whatsappRotation = ['open-voley', 'neuroplaneta', 'visibility-ai', 'funeraria'];
+export const isWhatsAppRotationApp = (slug: string) => whatsappRotation.includes(slug);
 const whatsappStart = Date.parse('2026-11-26');
 export function whatsappAppForDay(now: Date) {
  const offset = (Date.parse(accountingDay(now)) - whatsappStart) / 86400000;

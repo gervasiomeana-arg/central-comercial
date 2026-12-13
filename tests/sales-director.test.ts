@@ -245,3 +245,100 @@ test('exige evidencia del destinatario por aplicación y separa perfiles de una 
     ...shop.emailPublications!, { url: page + 'about', email: shop.email },
   ] }), [shop.email]);
 });
+
+test('processSalesDirector mantiene Estados Unidos bilingüe sin reiniciar índice y actualiza notas antiguas y borradores', async t => {
+  const { spawnSync } = await import('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'central-us-notes-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const day = accountingDay();
+  const month = day.slice(0, 7);
+  const goal = { ...defaultGoal(month), enabled: true, directorEnabled: true, targetClients: 5, countries: ['Estados Unidos', 'Francia', 'Canadá', 'Argentina'] };
+  const generated = goalCampaigns(goal, apps, []);
+  const usVoley = generated.find(c => c.appId === 'app-open-voley' && c.country === 'Estados Unidos')!;
+  const frNeuro = generated.find(c => c.appId === 'app-neuroplaneta' && c.country === 'Francia')!;
+  const caClinic = generated.find(c => c.appId === 'app-clinic-control-ai' && c.country === 'Canadá')!;
+  const arVoley = generated.find(c => c.appId === 'app-open-voley' && c.country === 'Argentina')!;
+
+  usVoley.researchDiscoveryVersion = 4;
+  usVoley.catalogStrategy = { version: 1, appId: usVoley.appId, country: usVoley.country };
+  usVoley.researchQueryIndex = 17;
+  frNeuro.messageTemplate = 'Bonjour à l’équipe de {organizacion},\n\nNeuroPlaneta propose des jeux et des activités liés à l’attention, aux routines et à la communication visuelle, avec l’accompagnement d’un adulte. Elle ne pose aucun diagnostic et ne propose aucun traitement.\n\nEssayez l’application sur https://neuroplaneta.ai.studio/?lang=fr\n\nL’équipe NeuroPlaneta\nPour ne plus recevoir de messages, répondez STOP.';
+  caClinic.messageTemplate = 'Clinic Control AI — {organizacion}\n\nManage appointments, patients and clinic administration. Explore the Professional Plan: USD 49 per month, with a 48-hour free trial and no automatic charge. Reply UNSUBSCRIBE to opt out.\n\nhttps://clinic-control-ai.ai.studio/';
+  arVoley.messageTemplate = arVoley.messageTemplate.replace('7 días', '14 días');
+
+  const usEnContact: Contact = {
+    id: 'us-en-1', orgName: 'Miami Spike Club', contactPerson: 'Coach Alex', role: 'Coach', orgType: 'club',
+    country: 'Estados Unidos', language: 'en', timezone: 'America/New_York', email: 'alex@miamispike.test',
+    phone: '', website: 'https://miamispike.test', source: 'https://miamispike.test', volleyballSource: 'https://miamispike.test', sourceReviewDate: day,
+    interestedAppIds: ['app-open-voley'], permission: 'autorizado', status: 'prospecto', preferredChannel: 'email',
+    assignedTo: '', notes: '', nextFollowUpDate: null, createdAt: day, updatedAt: day, history: [],
+  };
+  const usEsContact: Contact = {
+    ...usEnContact, id: 'us-es-1', orgName: 'Club Latinos Voley', contactPerson: 'Carlos', language: 'es',
+    email: 'carlos@latinosvoley.test', website: 'https://latinosvoley.test', source: 'https://latinosvoley.test', volleyballSource: 'https://latinosvoley.test',
+  };
+  const frContact: Contact = {
+    ...usEnContact, id: 'fr-1', orgName: 'Association Éveil', contactPerson: '', country: 'Francia', language: 'fr',
+    email: 'contact@eveil.fr', website: 'https://eveil.fr', source: 'https://eveil.fr', interestedAppIds: ['app-neuroplaneta'],
+  };
+  const caContact: Contact = {
+    ...usEnContact, id: 'ca-1', orgName: 'Clínica Norte', contactPerson: '', country: 'Canadá', language: 'es',
+    email: 'hola@clinicanorte.ca', website: 'https://clinicanorte.ca', source: 'https://clinicanorte.ca', interestedAppIds: ['app-clinic-control-ai'],
+  };
+
+  const draft = (id: string, contact: Contact, campaignId: string, content: string) => ({
+    id, contactId: contact.id, appId: contact.interestedAppIds[0], campaignId, channel: 'email' as const,
+    classification: 'sin_clasificar' as const, requiresHumanIntervention: false, createdAt: day, lastMessageAt: day,
+    messages: [{ id: 'msg-' + id, conversationId: id, direction: 'outbound' as const, channel: 'email' as const, content, status: 'preparado' as const, createdAt: day }],
+  });
+
+  fs.writeFileSync(path.join(dir, 'central_comercial_db.json'), JSON.stringify({
+    monthlySalesGoals: [goal], applications: apps, campaigns: [usVoley, frNeuro, caClinic, arVoley],
+    contacts: [usEnContact, usEsContact, frContact, caContact],
+    conversations: [
+      draft('conv-fr', frContact, frNeuro.id, frNeuro.messageTemplate.replace('{organizacion}', frContact.orgName)),
+      draft('conv-ca', caContact, caClinic.id, caClinic.messageTemplate.replace('{organizacion}', caContact.orgName)),
+      draft('conv-us-es', usEsContact, usVoley.id, 'Open Voley — Club Latinos Voley'),
+    ],
+    clients: [], subscriptions: [], payments: [],
+  }));
+
+  const script = `
+    import assert from 'node:assert/strict';
+    import { db } from './server/db.ts';
+    import { promotionalTemplate, promotionalTemplateForLanguage } from './server/sales-director.ts';
+    db.processSalesDirector();
+    db.processSalesDirector();
+    const usVoley = db.getCampaignById('${usVoley.id}');
+    assert.equal(usVoley.language, 'en');
+    assert.equal(usVoley.researchQueryIndex, 17);
+    const frNeuro = db.getCampaignById('${frNeuro.id}');
+    const neuroApp = db.getApplicationById('app-neuroplaneta');
+    assert.equal(frNeuro.messageTemplate, promotionalTemplate(neuroApp, 'Francia'));
+    const frDraft = db.getConversationById('conv-fr').messages[0].content;
+    assert.match(frDraft, /\\?lang=fr/);
+    assert.ok(!frDraft.includes('neuroplaneta.ai.studio/?lang=fr') || promotionalTemplate(neuroApp, 'Francia').includes('neuroplaneta.ai.studio/?lang=fr'));
+    const caClinic = db.getCampaignById('${caClinic.id}');
+    const clinicApp = db.getApplicationById('app-clinic-control-ai');
+    assert.equal(caClinic.messageTemplate, promotionalTemplate(clinicApp, 'Canadá'));
+    assert.match(db.getConversationById('conv-ca').messages[0].content, /CLINIC CONTROL AI/);
+    const arVoley = db.getCampaignById('${arVoley.id}');
+    assert.ok(arVoley.messageTemplate.includes('7 días'));
+    db.prepareCampaignDrafts('${usVoley.id}');
+    const usEnThread = db.getConversations().find(c => c.contactId === 'us-en-1');
+    const usEsThread = db.getConversations().find(c => c.contactId === 'us-es-1');
+    assert.match(usEnThread.messages[0].content, /Try the app at/);
+    assert.equal(usEsThread.messages[0].content, 'Open Voley — Club Latinos Voley');
+    // Force exact previous Spanish render on usEsThread and verify processSalesDirector upgrades it cleanly
+    usEsThread.messages[0].content = promotionalTemplateForLanguage(db.getApplicationById('app-open-voley'), 'es').replace('7 días', '14 días').replace('{nombre}', 'Carlos');
+    db.processSalesDirector();
+    assert.match(usEsThread.messages[0].content, /Hola, Carlos:[\\s\\S]*7 días/);
+  `;
+  const res = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], {
+    cwd: process.cwd(),
+    env: { ...process.env, CENTRAL_LOCAL_MODE: 'true', CENTRAL_DATA_DIR: dir },
+    encoding: 'utf8',
+    timeout: 15000,
+  });
+  assert.equal(res.status, 0, res.stderr + '\n' + res.stdout);
+});

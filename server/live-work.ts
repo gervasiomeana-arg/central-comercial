@@ -4,6 +4,7 @@ import { getCommercialEmailDispatch, getInboxReview, hasEligibleCommercialEmail 
 import { countEligibleWhatsAppPromotions, dailyWhatsAppRecipients, whatsappAppForDay, whatsappDailyLimit, whatsappStatus } from './commercial-whatsapp.js';
 import { campaignWhatsAppPaused } from '../src/whatsapp-policy.js';
 import { campaignAudienceAllowed } from './campaign-audience.js';
+import { bilingualUsMarket } from './campaign-markets.js';
 import { campaignEmailRecipients } from './campaign-preparation.js';
 import { campaignStrategyReady } from './sales-director.js';
 import { campaignEmailDeliveryHolds, emailPromotionHold } from '../src/email-policy.js';
@@ -99,7 +100,7 @@ export function liveWork(now: Date): WorkActivity {
           emailWaitReasons.verifyEmail++;
           pendingVerification.add(contact.id);
         } else if (thread.messages.some(m => m.direction === 'inbound') ||
-            (campaign.goalMonth && campaign.language !== contact.language)) {
+            (campaign.goalMonth && campaign.language !== contact.language && !(bilingualUsMarket(campaign.country) && ['en', 'es'].includes(contact.language)))) {
           emailWaitReasons.hold++;
         } else {
           const recipientInfo = campaignEmailRecipients(thread.appId, contact, deliveryHolds, message);

@@ -224,7 +224,7 @@ const clinicLanguage = (country: string): keyof typeof clinicSegments => {
   const lang = marketLanguage(country);
   return lang === 'pt-BR' ? 'pt' : lang === 'fr' ? 'fr' : lang === 'es' && marketForClinicSpanish(country) ? 'es' : 'en';
 };
-const marketForClinicSpanish = (country: string) => ['argentina','mexico','espana','uruguay','paraguay','chile','colombia','peru','bolivia','ecuador','venezuela','costa rica','el salvador','guatemala','honduras','nicaragua','panama','cuba','republica dominicana'].includes(normalize(country));
+const marketForClinicSpanish = (country: string) => spanishAudienceRequired(country) || ['argentina','mexico','espana','uruguay','paraguay','chile','colombia','peru','bolivia','ecuador','venezuela','costa rica','el salvador','guatemala','honduras','nicaragua','panama','cuba','republica dominicana'].includes(normalize(country));
 const clinicSegments = {
  es: ['clinica privada contacto','centro medico privado contacto','consultorio dental contacto','centro rehabilitacion contacto'],
  en: ['private medical clinic contact','private medical centre contact','dental clinic contact','rehabilitation clinic contact'],
@@ -371,6 +371,69 @@ Pour ne plus recevoir de messages, répondez STOP.`;
   };
   const [oldInvitation, newInvitation] = invitations[language];
   return legacyPromotionalTemplateForLanguage(app, language).replace(oldInvitation, newInvitation);
+}
+
+// All previously generated wordings across languages; used to safely upgrade unedited campaign templates and unsent drafts.
+export function previousPromotionalTemplates(app: Application, country: string): string[] {
+  const languages: ReturnType<typeof marketLanguage>[] = ['es', 'en', 'fr', 'nl', 'pt-BR'];
+  const templates = new Set<string>();
+  const key = audienceKey(app);
+  const urls = [...new Set([app.registerUrl, app.website].filter((value): value is string => Boolean(value)))];
+  if (app.slug === 'clinic-control-ai') {
+    templates.add('Clinic Control AI — {organizacion}\n\n' + clinicMessages.es + '\n\n' + app.website);
+    for (const msg of Object.values(clinicMessages)) {
+      templates.add('Clinic Control AI — {organizacion}\n\n' + msg + '\n\n' + app.website);
+    }
+  }
+  templates.add(previousSpanishPromotionalTemplate(app));
+  templates.add(spanishPromotionalTemplate(app).replace(/7 d[ií]as/g, '14 días'));
+  for (const lang of languages) {
+    const legacy = legacyPromotionalTemplateForLanguage(app, lang);
+    templates.add(legacy);
+    for (const trialUrl of urls) {
+      const preUpdate: Record<ReturnType<typeof marketLanguage>, [string, string[]]> = {
+        es: ['¿Les interesaría recibir una presentación para evaluar si puede ser útil para su organización?',
+          [`Pueden probar la aplicación desde ${trialUrl}.`, 'Si quieren evaluar el servicio, respondan a este mensaje y coordinamos una demostración.']],
+        en: ['Would you like a brief introduction to see if it fits your organisation?',
+          [`Try the application at ${trialUrl}.`, 'Reply to this message if you would like to see a demonstration.']],
+        fr: ['Souhaitez-vous recevoir une présentation pour votre organisation ?',
+          [`Vous pouvez essayer l’application sur ${trialUrl}.`, 'Répondez à ce message pour demander une démonstration.']],
+        nl: ['Wilt u een korte introductie voor uw organisatie ontvangen?',
+          [`U kunt de toepassing proberen op ${trialUrl}.`, 'Antwoord op dit bericht om een demonstratie aan te vragen.']],
+        'pt-BR': ['Gostaria de receber mais informações para sua organização?',
+          [`Experimente o aplicativo em ${trialUrl}.`, 'Responda a esta mensagem para solicitar uma demonstração.']],
+      };
+      const [oldInvitation, candidates] = preUpdate[lang];
+      for (const nextInvitation of candidates) templates.add(legacy.replace(oldInvitation, nextInvitation));
+    }
+    if ((key === 'voley' || key === 'neuro') && (lang === 'en' || lang === 'fr')) {
+      for (const base of urls) {
+        try {
+          const rawUrl = new URL(base);
+          rawUrl.searchParams.set('lang', lang);
+          const withLang = rawUrl.href;
+          if (lang === 'en') {
+            const desc = key === 'voley'
+              ? 'Open Voley helps volleyball coaches record plays and rotations, review match statistics and prepare for training.'
+              : 'NeuroPlaneta offers games and activities for attention, routines and visual communication, with adult support. It does not diagnose or treat any condition.';
+            for (const cta of ['Try the app at', 'Explore the app at']) {
+              templates.add(`Hello, {organizacion} team.\n\n${desc}\n\n${cta} ${withLang}\n\nThe ${app.name} team\nIf you prefer not to receive further messages, please reply UNSUBSCRIBE.`);
+            }
+          } else {
+            const desc = key === 'voley'
+              ? 'Open Voley aide les entraîneurs de volley-ball à relever les actions et les rotations, à consulter les statistiques de match et à préparer les entraînements.'
+              : 'NeuroPlaneta propose des jeux et des activités liés à l’attention, aux routines et à la communication visuelle, avec l’accompagnement d’un adulte. Elle ne pose aucun diagnostic et ne propose aucun traitement.';
+            for (const cta of ['Essayez l’application sur', 'Découvrez l’application sur']) {
+              templates.add(`Bonjour à l’équipe de {organizacion},\n\n${desc}\n\n${cta} ${withLang}\n\nL’équipe ${app.name}\nPour ne plus recevoir de messages, répondez STOP.`);
+            }
+          }
+        } catch {}
+      }
+    }
+    templates.add(promotionalTemplateForLanguage(app, lang));
+  }
+  templates.delete(promotionalTemplate(app, country));
+  return [...templates];
 }
 
 export function promotionalTemplate(app: Application, country: string) {

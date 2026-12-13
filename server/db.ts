@@ -3,12 +3,12 @@ import { commercialInterest } from '../src/reply-intent.js';
 import {repairDiscoveryPlan} from './discovery-plan.js';
 import {nonInterestOnlyContacts,campaignEmailAddress,normalizeContactEmail,campaignEmailDeliveryHolds,type CampaignEmailDeliveryHolds,exampleContactEmail,isAutomaticNotice,isReferralAcknowledgement,usableContactEmail} from '../src/email-policy.js';
 import {campaignWhatsAppPaused, whatsappCampaignEligible} from '../src/whatsapp-policy.js';
-import { createFuneralShiftPilot, funeralShiftQueries,  campaignStrategyReady, configureDecemberGoal, rollForwardMonthlyGoals, legacyPromotionalTemplate, previousSpanishPromotionalTemplate, promotionalTemplate, defaultGoal, goalProgress, goalCampaigns, unlimitedDirectorOutreach, validateGoal, playbook, operationalSummary, researchQueriesFor, normalize } from './sales-director.js';
+import { createFuneralShiftPilot, funeralShiftQueries,  campaignStrategyReady, configureDecemberGoal, rollForwardMonthlyGoals, previousPromotionalTemplates, promotionalTemplate, promotionalTemplateForLanguage, defaultGoal, goalProgress, goalCampaigns, unlimitedDirectorOutreach, validateGoal, playbook, operationalSummary, researchQueriesFor, normalize } from './sales-director.js';
 import { accountingDay, generateCharges, validateLedgerSubscription, clientLedger, cents, validDay } from '../src/ledger.js';
 import { commercialCatalog, mergeCommercialCatalog } from './commercial-catalog.js';
 import { DATA_DIR } from './data-directory.js';
 import { cloudMonitorMode, localOperationsEnabled } from './execution-role.js';
-import { bilingualUsMarket, directorMarkets, campaignCountryAllowed } from './campaign-markets.js';
+import { bilingualUsMarket, directorMarkets, campaignCountryAllowed, spanishAudienceRequired } from './campaign-markets.js';
 import fs from 'fs';
 import { campaignEmailRecipients, prepareCampaign, promoVideoCaption, renderCampaignTemplate, type PromotionCapacity } from './campaign-preparation.js';
 import path from 'path';
@@ -196,6 +196,67 @@ function applyCampaignChannelPause(campaign: Campaign): boolean {
   return true;
 }
 
+function syncPromotionalTemplates(
+  campaigns: Campaign[],
+  applications: Application[],
+  contacts: Contact[],
+  conversations: Conversation[],
+  nowIso: string
+): boolean {
+  let changed = false;
+  const appsById = new Map(applications.map(app => [app.id, app]));
+  const contactsById = new Map(contacts.map(contact => [contact.id, contact]));
+  for (const campaign of campaigns) {
+    if (!campaign.goalMonth || !campaign.id.startsWith('goal-') ||
+        campaign.chatManaged || campaign.promoVideoId || campaign.funeralShiftPilot ||
+        ['pausada', 'finalizada'].includes(campaign.status)) continue;
+    const app = appsById.get(campaign.appId);
+    if (!app || !campaignCountryAllowed(app, campaign.country)) continue;
+    const target = promotionalTemplate(app, campaign.country);
+    const prior = previousPromotionalTemplates(app, campaign.country);
+    if (campaign.messageTemplate !== target && !prior.includes(campaign.messageTemplate)) continue;
+    if (campaign.messageTemplate !== target) {
+      campaign.messageTemplate = target;
+      campaign.updatedAt = nowIso;
+      changed = true;
+    }
+    const candidateTemplates = [...new Set([
+      ...prior,
+      promotionalTemplateForLanguage(app, 'es'),
+      promotionalTemplateForLanguage(app, 'en'),
+      target,
+    ])];
+    for (const thread of conversations) {
+      if (thread.campaignId !== campaign.id) continue;
+      const contact = contactsById.get(thread.contactId);
+      if (!contact) continue;
+      const effectiveTemplate = (bilingualUsMarket(campaign.country) &&
+        normalize(contact.language || '') === 'es' &&
+        normalize(campaign.language) !== 'es')
+        ? promotionalTemplateForLanguage(app, 'es')
+        : campaign.messageTemplate;
+      const expectedBody = renderCampaignTemplate(effectiveTemplate, app, contact);
+      const knownPreviousBodies = new Set<string>();
+      for (const tpl of candidateTemplates) {
+        const rendered = renderCampaignTemplate(tpl, app, contact);
+        if (rendered !== expectedBody) knownPreviousBodies.add(rendered);
+        const partial = tpl.replace(/\{(organizacion)\}/g, () => contact.orgName);
+        if (partial !== expectedBody) knownPreviousBodies.add(partial);
+      }
+      for (const message of thread.messages) {
+        if (message.direction === 'outbound' && !message.replyToProviderId && !message.attemptedAt &&
+            !message.sentAt && !message.serviceConfirmationId && !message.reviewStatus &&
+            !message.replacementMessageId && ['preparado', 'pendiente'].includes(message.status) &&
+            message.content !== expectedBody && knownPreviousBodies.has(message.content)) {
+          message.content = expectedBody;
+          changed = true;
+        }
+      }
+    }
+  }
+  return changed;
+}
+
 class DatabaseManager {
   private data: DatabaseSchema;
   private lastBackupTime: string | null = null;
@@ -278,12 +339,13 @@ class DatabaseManager {
               const queryList = campaign.researchQueries || [];
               const missingQueries = canonicalQueries.filter(q => !queryList.includes(q));
               if (campaign.language !== nextLanguage || (!campaign.intelligencePlanId && (missingQueries.length > 0 || queryList.length !== canonicalQueries.length)) || (campaign.intelligencePlanId && missingQueries.length > 0)) {
-                campaign.language = nextLanguage;
-                campaign.researchQueries = campaign.intelligencePlanId
+                const nextQueries = campaign.intelligencePlanId
                   ? [...new Set([...canonicalQueries, ...queryList])]
                   : canonicalQueries;
+                campaign.language = nextLanguage;
+                campaign.researchQueries = nextQueries;
                 campaign.messageTemplate = promotionalTemplate(app, campaign.country);
-                campaign.researchQueryIndex = 0;
+                campaign.researchQueryIndex = nextQueries.length ? (campaign.researchQueryIndex || 0) % nextQueries.length : 0;
                 campaign.updatedAt = new Date().toISOString();
                 changed = true;
               }
@@ -446,29 +508,7 @@ class DatabaseManager {
 
     const catalog = mergeCommercialCatalog(schema.applications);
     if (catalog.changed) { schema.applications = catalog.applications; changed = true; }
-    for (const campaign of schema.campaigns) {
-      if (campaign.language !== 'es' || !campaign.goalMonth || !campaign.id.startsWith('goal-') ||
-          campaign.promoVideoId || campaign.funeralShiftPilot || campaign.status === 'finalizada') continue;
-      const app = schema.applications.find(item => item.id === campaign.appId);
-      if (!app) continue;
-      const previous = previousSpanishPromotionalTemplate(app);
-      if (campaign.messageTemplate !== previous && campaign.messageTemplate !== legacyPromotionalTemplate(app, campaign.country)) continue;
-      const original = campaign.messageTemplate;
-      campaign.messageTemplate = promotionalTemplate(app, campaign.country);
-      campaign.updatedAt = new Date().toISOString();
-      for (const thread of schema.conversations.filter(item => item.campaignId === campaign.id)) {
-        const contact = schema.contacts.find(item => item.id === thread.contactId);
-        if (!contact) continue;
-        const oldBody = renderCampaignTemplate(original, app, contact);
-        for (const message of thread.messages) {
-          if (message.direction === 'outbound' && !message.replyToProviderId && !message.attemptedAt &&
-              !message.sentAt && !message.serviceConfirmationId && !message.reviewStatus &&
-              !message.replacementMessageId && ['preparado', 'pendiente'].includes(message.status) &&
-              message.content === oldBody) {
-            message.content = renderCampaignTemplate(campaign.messageTemplate, app, contact);
-          }
-        }
-      }
+    if (syncPromotionalTemplates(schema.campaigns, schema.applications, schema.contacts, schema.conversations, new Date().toISOString())) {
       changed = true;
     }
     return changed;
@@ -1037,43 +1077,43 @@ class DatabaseManager {
       for (const c of this.data.campaigns.filter(c => !c.chatManaged && !c.funeralShiftPilot && this.campaignInActiveRun(c.id))) {
         const app = this.getApplicationById(c.appId);
         if (c.goalMonth && !c.allowPublicEmail) { c.allowPublicEmail = true; c.updatedAt = new Date().toISOString(); changed = true; }
-        if (app && ['Estados Unidos','Canadá'].includes(c.country) && c.language !== 'es') {
+        if (app && spanishAudienceRequired(c.country) && c.language !== 'es') {
           c.language = 'es';
           c.messageTemplate = promotionalTemplate(app, c.country);
           for (const thread of this.data.conversations.filter(thread => thread.campaignId === c.id)) {
             const contact = this.getContactById(thread.contactId);
             if (!contact) continue;
-            const values: Record<string,string> = {organizacion:contact.orgName};
+            const nextContent = renderCampaignTemplate(c.messageTemplate, app, contact);
             for (const message of thread.messages) {
               if (message.direction === 'outbound' && !message.replyToProviderId && !message.attemptedAt &&
-                  !message.sentAt && !message.reviewStatus && ['pendiente','preparado'].includes(message.status)) {
-                message.content = c.messageTemplate.replace(/\{(organizacion)\}/g, (_, key) => values[key]);
+                  !message.sentAt && !message.serviceConfirmationId && !message.replacementMessageId &&
+                  !message.reviewStatus && ['pendiente','preparado'].includes(message.status)) {
+                message.content = nextContent;
               }
             }
           }
-          c.researchQueries = researchQueriesFor(app, c.country);
-          c.researchQueryIndex = 0;
+          const canonicalQueries = researchQueriesFor(app, c.country);
+          c.researchQueries = canonicalQueries;
+          c.researchQueryIndex = canonicalQueries.length ? (c.researchQueryIndex || 0) % canonicalQueries.length : 0;
           delete c.researchSearchFallbackQuery;
           changed = true;
         }
-        if (app && c.goalMonth && c.mode === 'automatico' && !c.promoVideoId &&
-            c.messageTemplate === legacyPromotionalTemplate(app, c.country)) {
-          const previousTemplate = c.messageTemplate;
-          c.messageTemplate = promotionalTemplate(app, c.country);
-          c.updatedAt = new Date().toISOString();
-          for (const thread of this.data.conversations.filter(thread => thread.campaignId === c.id)) {
-            const contact = this.getContactById(thread.contactId);
-            if (!contact) continue;
-            const previousContent = renderCampaignTemplate(previousTemplate, app, contact);
-            for (const message of thread.messages) {
-              if (message.direction === 'outbound' && !message.replyToProviderId && !message.attemptedAt &&
-                  !message.sentAt && !message.reviewStatus && !message.replacementMessageId &&
-                  ['preparado', 'pendiente'].includes(message.status) && message.content === previousContent) {
-                message.content = renderCampaignTemplate(c.messageTemplate, app, contact);
-              }
-            }
+        if (app && bilingualUsMarket(c.country)) {
+          const canonicalQueries = researchQueriesFor(app, c.country);
+          const queryList = c.researchQueries || [];
+          const missingQueries = canonicalQueries.filter(q => !queryList.includes(q));
+          if (c.language !== 'en' || (!c.intelligencePlanId && (missingQueries.length > 0 || queryList.length !== canonicalQueries.length)) || (c.intelligencePlanId && missingQueries.length > 0)) {
+            const nextQueries = c.intelligencePlanId
+              ? [...new Set([...canonicalQueries, ...queryList])]
+              : canonicalQueries;
+            c.language = 'en';
+            c.researchQueries = nextQueries;
+            c.messageTemplate = promotionalTemplate(app, c.country);
+            c.researchQueryIndex = nextQueries.length ? (c.researchQueryIndex || 0) % nextQueries.length : 0;
+            delete c.researchSearchFallbackQuery;
+            c.updatedAt = new Date().toISOString();
+            changed = true;
           }
-          changed = true;
         }
         if(app && repairDiscoveryPlan(c,app)){changed=true;this.addLog('info','contactos','Búsqueda reparada: consultas de prospectos y cola anterior archivada; el cupo global consumido se conserva.',{campaignId:c.id});}
         if (!c.intelligencePlanId && app?.slug === 'funeraria' && c.researchQueries?.some(q => q.includes('crematorio privado'))) {
@@ -1114,6 +1154,9 @@ class DatabaseManager {
           changed = true;
         }
       }
+    }
+    if (syncPromotionalTemplates(this.data.campaigns, this.data.applications, this.data.contacts, this.data.conversations, new Date().toISOString())) {
+      changed = true;
     }
     if (pilot) this.addLog('info', 'campañas', 'Campaña de refuerzo de Funeraria Control para México creada.', { campaignId: pilot.id }, false);
     if (created.length) this.addLog('info', 'campañas', `${created.length} campañas creadas por Central para el objetivo ${report.goal.month}.`);
