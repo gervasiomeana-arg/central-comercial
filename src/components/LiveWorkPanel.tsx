@@ -26,7 +26,7 @@ export function LocalLiveWorkPanel() {
         const result = await api.getLocalRuntime();
         if (!stopped) setRuntime(result);
       } catch {
-        if (!stopped) setRuntime(null);
+        if (!stopped) setRuntime(previous => previous ? { ...previous, reportUnavailable: true } : null);
       } finally {
         refreshing = false;
       }
@@ -57,16 +57,17 @@ export function LiveWorkPanel({runtime}: {runtime?: LocalRuntimeState | null}) {
           <p>{source}{reportAt ? ` · ${time.format(reportAt)}` : ''}</p></div>
       </div>
     </header>
-    {work && !stale ? <div className="cc-live-grid">
+    {work && stale && <p className="cc-live-empty" role="status">Último estado registrado. Sin confirmación de actividad actual.</p>}
+    {work ? <div className="cc-live-grid">
       {work.tasks.map(task => {
         const { label, icon: Icon } = lanes[task.lane];
         const stalled = task.phase === 'working' && task.startedAt && now - Date.parse(task.startedAt) >= 120000;
-        const phase = stalled ? 'stalled' : task.phase;
+        const phase = stale ? 'waiting' : stalled ? 'stalled' : task.phase;
         const since = task.startedAt && time.format(Date.parse(task.startedAt));
         return <article key={task.lane} data-phase={phase} className="cc-live-task">
           <div className="cc-live-task-head"><Icon size={15} aria-hidden="true"/><h3>{label}</h3></div>
           {(phase !== 'waiting' || (task.lane !== 'research' && task.lane !== 'email')) &&
-            <p className="cc-live-status"><span aria-hidden="true"/>{labels[phase]}{since ? ` · desde ${since}` : ''}</p>}
+            <p className="cc-live-status"><span aria-hidden="true"/>{stale ? 'Último estado: ' + labels[task.phase] : labels[phase]}{since ? ` · desde ${since}` : ''}</p>}
           <p className="cc-live-detail">{stalled ? `Última tarea iniciada: ${task.detail}` : task.detail}</p>
           {task.diagnostic && <p className="cc-live-diagnostic"><strong>{task.lane === 'email' ? 'Detalle del envío' : 'Detalle de la búsqueda'}</strong> {task.diagnostic}</p>}
           {task.emailVerification && <p className="cc-live-diagnostic"><strong>Verificación de sitios</strong> {task.emailVerification}</p>}
@@ -76,7 +77,7 @@ export function LiveWorkPanel({runtime}: {runtime?: LocalRuntimeState | null}) {
     </div> : <p className="cc-live-empty" role="status">{runtime === undefined ? 'Buscando acciones registradas…' :
       stale ? 'El estado de las tareas se mostrará al recibir un reporte vigente.' :
       'El reporte de la PC todavía no incluye el detalle de tareas.'}</p>}
-    {work && work.events.length > 0 && <details className="cc-live-history">
+    {work && work.events.length > 0 && <details className="cc-live-history" open={stale || undefined}>
       <summary>{stale ? 'Últimas acciones del reporte anterior' : 'Ver últimas 10 acciones'}<ChevronDown size={14} aria-hidden="true"/></summary>
       <ol>{work.events.map((event, index) =>
         <li key={`${event.lane}-${event.at}-${index}`}><time dateTime={event.at}>{stamp.format(Date.parse(event.at))}</time>
