@@ -319,7 +319,17 @@ adminRouter.get('/local-runtime', (req, res) => {
   const status = localRuntime.status();
   if (cloudMonitorMode() && passwordlessTestingEnabled()) {
     const { overview, work, ...activity } = status.activity || {};
-    return res.json({ ...status, activity: status.activity ? activity : undefined, overviewRequiresAuth: true });
+    // Passwordless preview exposes only generic lane states, never contact details or records.
+    const safeWork = work ? {
+      tasks: work.tasks.map(task => ({
+        lane: task.lane,
+        phase: task.phase,
+        startedAt: task.startedAt,
+        detail: 'Estado operativo de la PC',
+      })),
+      events: [],
+    } : undefined;
+    return res.json({ ...status, activity: status.activity ? { ...activity, work: safeWork } : undefined, overviewRequiresAuth: true });
   }
   res.json(status);
 });
