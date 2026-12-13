@@ -83,21 +83,67 @@ export function hasEligibleCommercialEmail(now: Date) {
 function selectCommercialEmail(status: ReturnType<typeof db.getCommercialEmailStatus>, now: Date, claim: boolean, supportsPromoVideo = true) {
   const report = db.getSalesGoalProgress(), goal = report.goal;
   if (!status.send || report.paused || !goal.enabled) return null;
-  const all = db.getConversations().flatMap(c => c.messages);
-  const expired = claim ? all.filter(m => m.channel === 'email' && m.status === 'envio_intentado' && m.sendDeadline && m.sendDeadline < now.getTime()) : [];
-  for (const m of expired) {
-    m.status = 'resultado_desconocido';
-    m.serviceError = 'El ejecutor no confirmó el resultado. Pasará a nuevo intento.';
+  const nowMs = now.getTime();
+  const allConversations = db.getConversations();
+  if (claim) {
+    let expiredCount = 0;
+    for (const conv of allConversations) {
+      for (const m of conv.messages) {
+        if (m.channel === 'email' && m.status === 'envio_intentado' && m.sendDeadline && m.sendDeadline < nowMs) {
+          m.status = 'resultado_desconocido';
+          m.serviceError = 'El ejecutor no confirmó el resultado. Pasará a nuevo intento.';
+          expiredCount++;
+        }
+      }
+    }
+    if (expiredCount) db.save();
   }
-  if (expired.length) db.save();
-  const promotionHold = emailPromotionHold(all, now.getTime());
-  const holds = campaignEmailDeliveryHolds(db.getConversations(), now.getTime());
 
-  const alreadyPromoted = priorMonthlyPromotions(db.getConversations(), goal.month);
-  for (const conv of goal.directorEnabled ? orderCommercialConversations(db.getConversations(), now, undefined, 'email', c => { const contact = db.getContactById(c.contactId); return Number(bilingualUsMarket(contact?.country || '')) * 2 + Number(Boolean(contact?.volleyballCoach)); }) : db.getConversations()) {
-    const app = db.getApplicationById(conv.appId), contact = db.getContactById(conv.contactId), campaign = conv.campaignId ? db.getCampaignById(conv.campaignId) : undefined;
-    if (!app || app.status !== 'lista' || !app.campaignsAllowed || !contact || contact.status === 'baja_solicitada' || contact.status === 'descartado' || contact.permission === 'revocado') continue;
-    if (!contact.source || !Number.isFinite(Date.parse(contact.sourceReviewDate)) || Date.parse(contact.sourceReviewDate) > now.getTime()) continue;
+  const appsById = new Map(db.getApplications().map(a => [a.id, a]));
+  const contactsById = new Map(db.getContacts().map(c => [c.id, c]));
+  const campaignsById = new Map(db.getCampaigns().map(c => [c.id, c]));
+  const candidates: Conversation[] = [];
+  for (const conv of allConversations) {
+    const app = appsById.get(conv.appId);
+    const contact = contactsById.get(conv.contactId);
+    if (!app || app.status !== 'lista' || !app.campaignsAllowed || !contact ||
+        contact.status === 'baja_solicitada' || contact.status === 'descartado' || contact.permission === 'revocado') continue;
+    const reviewedAt = Date.parse(contact.sourceReviewDate);
+    if (!contact.source || !Number.isFinite(reviewedAt) || reviewedAt > nowMs) continue;
+    const campaign = conv.campaignId ? campaignsById.get(conv.campaignId) : undefined;
+    const auto = campaign?.mode === 'automatico';
+    if (conv.messages.some(msg => msg.channel === 'email' && msg.direction === 'outbound' &&
+        (msg.status === 'preparado' || (msg.status === 'pendiente' && auto && !msg.replyToProviderId)) &&
+        !msg.campaignRouteClosed && !msg.replacementMessageId && msg.reviewStatus !== 'rejected' && !msg.attemptedAt)) {
+      candidates.push(conv);
+    }
+  }
+  if (!candidates.length) return null;
+
+  const all = allConversations.flatMap(c => c.messages);
+  const promotionHold = emailPromotionHold(all, nowMs);
+  const holds = campaignEmailDeliveryHolds(allConversations, nowMs);
+  const alreadyPromoted = priorMonthlyPromotions(allConversations, goal.month);
+  const pendingTaskConvIds = new Set<string>();
+  for (const task of db.getTasks()) {
+    if (task.status === 'pendiente' && task.relatedId) pendingTaskConvIds.add(task.relatedId);
+  }
+  const activeRunCache = new Map<string, boolean>();
+  const strategyReadyCache = new Map<string, boolean>();
+  const dayByTimezone = new Map<string, string | null>();
+  const ordered = goal.directorEnabled
+    ? orderCommercialConversations(candidates, now, allConversations, 'email', c => {
+        const contact = contactsById.get(c.contactId);
+        return Number(bilingualUsMarket(contact?.country || '')) * 2 + Number(Boolean(contact?.volleyballCoach));
+      })
+    : candidates;
+
+  for (const conv of ordered) {
+    const app = appsById.get(conv.appId)!;
+    const contact = contactsById.get(conv.contactId)!;
+    const campaign = conv.campaignId ? campaignsById.get(conv.campaignId) : undefined;
+    const hasInbound = conv.messages.some(m => m.direction === 'inbound');
+    const hasPendingTask = pendingTaskConvIds.has(conv.id);
     for (const msg of conv.messages) {
       if (msg.channel !== 'email' || msg.direction !== 'outbound' || (msg.status !== 'preparado' && !(msg.status === 'pendiente' && campaign?.mode === 'automatico' && !msg.replyToProviderId)) || msg.campaignRouteClosed || msg.replacementMessageId || msg.reviewStatus === 'rejected' || msg.attemptedAt) continue;
       const replying = Boolean(msg.replyToProviderId);
@@ -125,18 +171,34 @@ function selectCommercialEmail(status: ReturnType<typeof db.getCommercialEmailSt
       else {
         const languageAllowed = !campaign?.goalMonth || campaign.language === contact.language || (bilingualUsMarket(campaign.country) && ['en', 'es'].includes(contact.language));
         if (!languageAllowed || !campaignAudienceAllowed(app, contact, recipient) || contact.status === 'cliente' || promotionHold) continue;
-        if (!goal.sendEmail || !report.remaining || campaign&&!campaignStrategyReady(campaign,app) || (campaign && !db.campaignInActiveRun(campaign.id)) || (campaign?.goalMonth && (campaign.goalMonth !== goal.month || !goal.countries.includes(campaign.country))) || !campaign?.autoSendEmail || !campaign.channels.includes('email') || !['lista','activa','bloqueada_por_configuracion'].includes(campaign.status) || conv.messages.some(m => m.direction === 'inbound')) continue;
+        if (!goal.sendEmail || !report.remaining || !campaign?.autoSendEmail || !campaign.channels.includes('email') || !['lista','activa','bloqueada_por_configuracion'].includes(campaign.status) || hasInbound) continue;
+        if (campaign.goalMonth && (campaign.goalMonth !== goal.month || !goal.countries.includes(campaign.country))) continue;
+        let ready = strategyReadyCache.get(campaign.id);
+        if (ready === undefined) {
+          ready = campaignStrategyReady(campaign, app);
+          strategyReadyCache.set(campaign.id, ready);
+        }
+        if (!ready) continue;
+        let inActiveRun = activeRunCache.get(campaign.id);
+        if (inActiveRun === undefined) {
+          inActiveRun = db.campaignInActiveRun(campaign.id);
+          activeRunCache.set(campaign.id, inActiveRun);
+        }
+        if (!inActiveRun) continue;
         if (contact.permission !== 'autorizado' && !(contact.permission === 'desconocido' && campaign.allowPublicEmail && contact.outreachBasis === 'public_business_contact')) continue;
         if (campaign.mode !== 'automatico' && msg.reviewStatus !== 'approved') continue;
-        let day: string;
-        try { day = new Intl.DateTimeFormat('en-CA', { timeZone: campaign.timezone }).format(now); }
-        catch (error) {
-          if (!(error instanceof RangeError)) throw error;
-          continue;
+        let day = dayByTimezone.get(campaign.timezone);
+        if (day === undefined) {
+          try { day = new Intl.DateTimeFormat('en-CA', { timeZone: campaign.timezone }).format(now); }
+          catch (error) {
+            if (!(error instanceof RangeError)) throw error;
+            day = null;
+          }
+          dayByTimezone.set(campaign.timezone, day);
         }
-        if (day < campaign.startDate || day > campaign.endDate) continue;
+        if (!day || day < campaign.startDate || day > campaign.endDate) continue;
       }
-      if (!replying && conv.requiresHumanIntervention && db.getTasks().some(t => t.relatedId === conv.id && t.status === 'pendiente')) continue;
+      if (!replying && conv.requiresHumanIntervention && hasPendingTask) continue;
       if (approvedRecipient && approvedRecipient !== recipient) continue;
       const videoId = replying ? undefined : campaign?.promoVideoId;
       const video = videoId ? getPromoVideo(videoId) : undefined;
@@ -326,6 +388,7 @@ export function dailyCommercialDigest(day: string, sender: string) {
     return Number.isNaN(d.getTime()) ? '' : accountingDay(d);
   };
   const apps = db.getApplications(), contacts = db.getContacts(), conversations = db.getConversations();
+  const contactsById = new Map(contacts.map(entry => [entry.id, entry]));
   const lines = ['CENTRAL COMERCIAL — INFORME DIARIO ' + day, '', 'Registro de actividad comprobable. La aceptación del proveedor y la entrega se registran por separado.', ''];
   for (const app of apps) {
     const related = conversations.filter(c => c.appId === app.id);
@@ -348,7 +411,7 @@ export function dailyCommercialDigest(day: string, sender: string) {
     for (const c of found) lines.push('  - ' + c.orgName + ' | ' + (c.contactPerson || 'Sin persona') + ' | ' + (c.email || 'Sin email') + ' | ' + c.country);
     lines.push('Promociones con aceptación confirmada hoy: ' + promotions.size);
     for (const {contactId, message} of promotions.values()) {
-      const contact = contacts.find(entry => entry.id === contactId);
+      const contact = contactsById.get(contactId);
       const recipient = message.approvedRecipient || message.campaignRecipient || 'Destinatario sin registro';
       lines.push('  - ' + (contact?.orgName || 'Contacto') + ' | ' + recipient + ' | ' + message.channel + ' | ' + (message.emailSubject || message.content.slice(0,100)));
     }
@@ -395,7 +458,11 @@ export function registerCommercialEmailRoutes(app: Express) {
             }
             throw error;
           }
-        case 'routing': worker(data.workerId); return res.json({threads:db.getConversations().flatMap(c => c.messages.filter(m => m.direction === 'outbound' && m.channel === 'email' && m.providerMessageId && (m.status === 'aceptado_proveedor' || m.status === 'entrega_confirmada' || legacyBounce(m))).map(m => ({id:m.providerMessageId, from: m.approvedRecipient || db.getContactById(c.contactId)?.email.trim().toLowerCase()})))});
+        case 'routing': {
+          worker(data.workerId);
+          const contactsById = new Map(db.getContacts().map(c => [c.id, c]));
+          return res.json({threads:db.getConversations().flatMap(c => c.messages.filter(m => m.direction === 'outbound' && m.channel === 'email' && m.providerMessageId && (m.status === 'aceptado_proveedor' || m.status === 'entrega_confirmada' || legacyBounce(m))).map(m => ({id:m.providerMessageId, from: m.approvedRecipient || contactsById.get(c.contactId)?.email.trim().toLowerCase()})))});
+        }
         case 'inbox-review': {
           const status = worker(data.workerId);
           const now = new Date().toISOString();

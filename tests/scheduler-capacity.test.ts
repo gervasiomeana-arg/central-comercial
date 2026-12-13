@@ -824,5 +824,157 @@ test('scheduler buffers WhatsApp for rotating apps without waiting for worker st
   assert.equal(result.status, 0, result.stderr + '\n' + result.stdout);
 });
 
+test('maintainCampaignContacts batches disk saves for 40 multi-page contacts and persists verified email and WhatsApp', async t => {
+  const { spawnSync } = await import('node:child_process');
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'central-batch-save-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+
+  const apps = commercialCatalog();
+  const funeraria = apps.find(a => a.slug === 'funeraria')!;
+  const day = new Date('2026-12-03T16:00:00Z'); // Funeraria Control rotation day
+  const goal = {
+    ...defaultGoal('2026-12'),
+    enabled: true,
+    targetClients: 5,
+    directorEnabled: true,
+    countries: ['México'],
+    sendEmail: true,
+    discoverContacts: true,
+  };
+  const [campaign] = goalCampaigns(goal, [funeraria], [], day);
+  Object.assign(campaign, {
+    status: 'activa',
+    autoPrepare: true,
+    autoSendEmail: true,
+    autoSendWhatsApp: true,
+    allowPublicEmail: true,
+    channels: ['email', 'whatsapp'],
+    catalogStrategy: { version: 1, appId: funeraria.id, country: 'México' },
+  });
+
+  const ts = '2026-12-02T15:00:00Z';
+  const contacts = Array.from({ length: 40 }, (_, i) => ({
+    id: `mx-batch-${i}`,
+    orgName: `Funeraria Batch ${i}`,
+    contactPerson: '',
+    role: 'Contacto institucional público',
+    orgType: playbook(funeraria).audience,
+    country: 'México',
+    language: 'es',
+    timezone: 'America/Argentina/Buenos_Aires',
+    email: `contacto${i}@gmail.com`,
+    phone: '',
+    website: `https://funerariabatch${i}.mx`,
+    source: `https://funerariabatch${i}.mx/contacto`,
+    sourceReviewDate: ts,
+    audienceSources: { [funeraria.id]: `https://funerariabatch${i}.mx/` },
+    emailPublications: [{ url: `https://funerariabatch${i}.mx/contacto`, email: `contacto${i}@gmail.com` }],
+    interestedAppIds: [funeraria.id],
+    permission: 'desconocido' as const,
+    outreachBasis: 'public_business_contact' as const,
+    status: 'prospecto' as const,
+    preferredChannel: 'email' as const,
+    assignedTo: 'Central Comercial',
+    notes: '',
+    nextFollowUpDate: null,
+    createdAt: ts,
+    updatedAt: ts,
+    history: [],
+  }));
+
+  const conversations = contacts.map((contact, i) => ({
+    id: `conv-batch-${i}`,
+    contactId: contact.id,
+    appId: funeraria.id,
+    campaignId: campaign.id,
+    channel: 'email' as const,
+    classification: 'sin_clasificar' as const,
+    requiresHumanIntervention: false,
+    createdAt: ts,
+    lastMessageAt: ts,
+    messages: [{
+      id: `msg-batch-${i}`,
+      conversationId: `conv-batch-${i}`,
+      direction: 'outbound' as const,
+      channel: 'email' as const,
+      content: 'Presentación',
+      status: 'preparado' as const,
+      createdAt: ts,
+    }],
+  }));
+
+  await fs.writeFile(
+    path.join(directory, 'central_comercial_db.json'),
+    JSON.stringify({
+      monthlySalesGoals: [goal],
+      applications: apps,
+      campaigns: [campaign],
+      contacts,
+      conversations,
+      clients: [],
+      subscriptions: [],
+      payments: [],
+    }),
+  );
+
+  const script = `
+    import assert from 'node:assert/strict';
+    import fs from 'node:fs';
+    import path from 'node:path';
+    import { db } from './server/db.ts';
+    import { whatsappHeartbeat } from './server/commercial-whatsapp.ts';
+    import { TEST_RECIPIENTS } from './server/channelTests.ts';
+    import { maintainCampaignContacts } from './server/prospect-research.ts';
+    import { claimCommercialEmail } from './server/commercial-email.ts';
+    const day = new Date('2026-12-03T16:00:00Z');
+    const origNow = Date.now;
+    Date.now = () => day.getTime();
+    let saveCalls = 0;
+    const origSave = db.save.bind(db);
+    db.save = () => {
+      saveCalls++;
+      return origSave();
+    };
+    try {
+      db.commercialEmailHeartbeat('email-test', true, true, 'sender@example.org');
+      whatsappHeartbeat('wa-test', true, TEST_RECIPIENTS.whatsapp);
+      saveCalls = 0;
+      const changed = await maintainCampaignContacts(async url => {
+        const match = url.match(/funerariabatch(\\d+)\\.mx/);
+        const idx = match ? Number(match[1]) : 0;
+        const suffix = String(idx).padStart(4, '0');
+        if (url.endsWith('/contacto')) {
+          return {
+            url,
+            text: \`<title>Funeraria Batch \${idx}</title><p>Velatorios y cremación en México.</p><a href="mailto:contacto\${idx}@gmail.com">Mail</a><a href="https://wa.me/521551234\${suffix}">WA</a>\`,
+          };
+        }
+        return {
+          url,
+          text: \`<title>Funeraria Batch \${idx}</title><h1>Funeraria Batch \${idx}</h1><p>Servicios funerarios en CDMX, México.</p><a href="/contacto">Contacto</a>\`,
+        };
+      });
+      assert.equal(changed, true);
+      assert.ok(saveCalls <= 2, \`Expected <= 2 db.save() calls, got \${saveCalls}\`);
+      const persisted = JSON.parse(fs.readFileSync(path.join(process.env.CENTRAL_DATA_DIR, 'central_comercial_db.json'), 'utf8'));
+      const verifiedCount = persisted.contacts.filter(c => c.emailPublicationReview?.result === 'verified').length;
+      const waCount = persisted.contacts.filter(c => Boolean(c.publishedWhatsApp?.number)).length;
+      assert.equal(verifiedCount, 40);
+      assert.equal(waCount, 40);
+      const claimed = claimCommercialEmail('email-test', day);
+      assert.ok(claimed, 'Expected claimCommercialEmail to succeed after batched verification');
+    } finally {
+      Date.now = origNow;
+    }
+  `;
+  const result = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], {
+    cwd: process.cwd(),
+    env: { ...process.env, CENTRAL_LOCAL_MODE: 'true', CENTRAL_DATA_DIR: directory },
+    encoding: 'utf8',
+    timeout: 15000,
+  });
+  assert.equal(result.status, 0, result.stderr + '\n' + result.stdout);
+});
+
 
 

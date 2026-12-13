@@ -92,8 +92,18 @@ export function renderCampaignTemplate(template: string, app: Application, conta
 
 export const promoVideoCaption = '{aplicacion} · {web}';
 
+export type PrepareCampaignCache = {
+  alreadyPromotedByMonth?: Map<string, ReturnType<typeof priorMonthlyPromotions>>;
+  conversationsByCampaign?: Map<string, Conversation[]>;
+  respondedByApp?: Map<string, Set<string>>;
+  contactsById?: Map<string, Contact>;
+  contactsByApp?: Map<string, Contact[]>;
+  otherOutboundCampaignsByApp?: Map<string, Map<string, Set<string>>>;
+  excludedContactIds?: Set<string>;
+};
+
 // Preparation only: this module has no transport, credentials or sending capability.
-export function prepareCampaign(campaign: Campaign, app: Application | undefined, contacts: Contact[], conversations: Conversation[], now = new Date(), capacity?: PromotionCapacity, preferWhatsApp = true, deliveryHolds = campaignEmailDeliveryHolds(conversations, now.getTime())) {
+export function prepareCampaign(campaign: Campaign, app: Application | undefined, contacts: Contact[], conversations: Conversation[], now = new Date(), capacity?: PromotionCapacity, preferWhatsApp = true, deliveryHolds = campaignEmailDeliveryHolds(conversations, now.getTime()), precomputed?: PrepareCampaignCache) {
   const closed: {message: Message; reason: string}[] = [];
   const skipped: Record<string, number> = {};
   const drafts: Conversation[] = [];
@@ -118,10 +128,17 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
   } catch { return result('La zona horaria de la campaña no es válida.'); }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(campaign.startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(campaign.endDate) || campaign.endDate < campaign.startDate) return result('Revisá las fechas de la campaña.');
   if (day < campaign.startDate || day > campaign.endDate) return result('La campaña está fuera de su período de preparación.');
-  const alreadyPromoted = priorMonthlyPromotions(conversations, campaign.goalMonth);
-  const previous = conversations.filter(c => c.campaignId === campaign.id);
+  const monthKey = campaign.goalMonth || '';
+  let alreadyPromoted = precomputed?.alreadyPromotedByMonth?.get(monthKey);
+  if (!alreadyPromoted) {
+    alreadyPromoted = priorMonthlyPromotions(conversations, campaign.goalMonth);
+    precomputed?.alreadyPromotedByMonth?.set(monthKey, alreadyPromoted);
+  }
+  const previous = precomputed?.conversationsByCampaign
+    ? (precomputed.conversationsByCampaign.get(campaign.id) || [])
+    : conversations.filter(c => c.campaignId === campaign.id);
   const threadsByContact = new Map<string, Conversation[]>();
-  const contactMap = new Map(contacts.map(c => [c.id, c]));
+  const contactMap = precomputed?.contactsById || new Map(contacts.map(c => [c.id, c]));
   const usedRecipients = new Set<string>();
   for (const thread of previous) {
     const threads = threadsByContact.get(thread.contactId) || [];
@@ -136,12 +153,20 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
       if (message.approvedRecipient) usedRecipients.add(`${message.channel}:${message.approvedRecipient}`);
     }
   }
-  const responded = new Set(conversations.filter(c => c.appId === app.id &&
-    c.messages.some(m => m.direction === 'inbound')).map(c => c.contactId));
-  const countries = campaign.country.split(',').map(normalized);
-  const campaignLanguageAllowed = (contactLanguage?: string) =>
-    normalized(contactLanguage || '') === normalized(campaign.language) ||
-    (bilingualUsMarket(campaign.country) && ['en', 'es'].includes(normalized(contactLanguage || '')));
+  let responded = precomputed?.respondedByApp?.get(app.id);
+  if (!responded) {
+    responded = new Set<string>();
+    for (const c of conversations) {
+      if (c.appId === app.id && c.messages.some(m => m.direction === 'inbound')) responded.add(c.contactId);
+    }
+  }
+  const countries = new Set(campaign.country.split(',').map(normalized));
+  const campaignLanguageNorm = normalized(campaign.language);
+  const isUsBilingual = bilingualUsMarket(campaign.country);
+  const campaignLanguageAllowed = (contactLanguage?: string) => {
+    const lang = normalized(contactLanguage || '');
+    return lang === campaignLanguageNorm || (isUsBilingual && (lang === 'en' || lang === 'es'));
+  };
   const permitsPublicAddress = campaign.allowPublicEmail === true;
   for (const thread of previous) {
     const contact = contactMap.get(thread.contactId);
@@ -152,7 +177,7 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
         ? 'Contacto ya respondió.'
         : !contact.source?.trim() || !Number.isFinite(reviewedAt) || reviewedAt > now.getTime()
           ? 'Contacto sin fuente revisada vigente.'
-          : !contact.interestedAppIds?.includes(app.id) || !campaignLanguageAllowed(contact.language) || !countries.includes(normalized(contact.country || ''))
+          : !contact.interestedAppIds?.includes(app.id) || !campaignLanguageAllowed(contact.language) || !countries.has(normalized(contact.country || ''))
             ? 'Contacto fuera del país, idioma o aplicación de la campaña.'
             : undefined;
     for (const message of thread.messages) {
@@ -200,7 +225,7 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
     const id = `conv-${randomUUID()}`;
     const timestamp = now.toISOString();
     const messageId = `msg-${randomUUID()}`;
-    const effectiveTemplate = (!campaign.promoVideoId && bilingualUsMarket(campaign.country) && normalized(contact.language || '') === 'es' && normalized(campaign.language) !== 'es')
+    const effectiveTemplate = (!campaign.promoVideoId && isUsBilingual && normalized(contact.language || '') === 'es' && campaignLanguageNorm !== 'es')
       ? promotionalTemplateForLanguage(app, 'es')
       : template;
     const draft: Conversation = { id, contactId: contact.id, appId: app.id, campaignId: campaign.id, channel, classification: 'sin_clasificar', requiresHumanIntervention: campaign.mode !== 'automatico', createdAt: timestamp, lastMessageAt: timestamp, messages: [{ id: messageId, conversationId: id, direction: 'outbound', channel, content: renderCampaignTemplate(effectiveTemplate, app, contact), promoVideoId: campaign.promoVideoId, status: 'preparado', createdAt: timestamp,
@@ -209,18 +234,65 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
     if (original) replacements.push({ original, replacementId: messageId });
     threadsByContact.set(contact.id, [...threads, draft]);
     usedRecipients.add(recipientKey);
+    if (precomputed?.otherOutboundCampaignsByApp) {
+      let appOutbound = precomputed.otherOutboundCampaignsByApp.get(app.id);
+      if (!appOutbound) {
+        appOutbound = new Map();
+        precomputed.otherOutboundCampaignsByApp.set(app.id, appOutbound);
+      }
+      let set = appOutbound.get(contact.id);
+      if (!set) {
+        set = new Set();
+        appOutbound.set(contact.id, set);
+      }
+      set.add(campaign.id);
+    }
   };
-  const orderedContacts = [...contacts].sort((a, b) =>
-    (app.slug === 'open-voley' ? Number(Boolean(b.volleyballCoach)) - Number(Boolean(a.volleyballCoach)) : 0) ||
-    Number(bilingualUsMarket(b.country)) - Number(bilingualUsMarket(a.country))
-  );
-  for (const contact of orderedContacts) {
-    if (!contact.interestedAppIds?.includes(app.id) || !countries.includes(normalized(contact.country || '')) || !campaignLanguageAllowed(contact.language)) { skip('Fuera de aplicación, país o idioma'); continue; }
-    if (campaign.funeralShiftPilot && (!contact.funeralShiftEvidence || conversations.some(other =>
-      other.campaignId !== campaign.id && other.contactId === contact.id && other.appId === app.id &&
-      other.messages.some(message => message.direction === 'outbound' && message.reviewStatus !== 'rejected')))) {
-      skip('Sin evidencia de turnos o contacto ya incluido en otra campaña');
+  const useAppIndex = Boolean(precomputed?.contactsByApp && !precomputed?.excludedContactIds?.size);
+  const candidatePool = useAppIndex ? (precomputed!.contactsByApp!.get(app.id) || []) : contacts;
+  if (useAppIndex && contacts.length > candidatePool.length) {
+    skipped['Fuera de aplicación, país o idioma'] = (skipped['Fuera de aplicación, país o idioma'] || 0) + (contacts.length - candidatePool.length);
+  }
+  const matchedContacts: { contact: Contact; coachScore: number; usScore: number }[] = [];
+  const checkVoleyCoach = app.slug === 'open-voley';
+  for (const contact of candidatePool) {
+    if (precomputed?.excludedContactIds?.has(contact.id)) continue;
+    if (!contact.interestedAppIds?.includes(app.id) || !countries.has(normalized(contact.country || '')) || !campaignLanguageAllowed(contact.language)) {
+      skip('Fuera de aplicación, país o idioma');
       continue;
+    }
+    matchedContacts.push({
+      contact,
+      coachScore: checkVoleyCoach && contact.volleyballCoach ? 1 : 0,
+      usScore: bilingualUsMarket(contact.country) ? 1 : 0,
+    });
+  }
+  matchedContacts.sort((a, b) => (b.coachScore - a.coachScore) || (b.usScore - a.usScore));
+
+  let appOtherOutbound = precomputed?.otherOutboundCampaignsByApp?.get(app.id);
+  if (campaign.funeralShiftPilot && !appOtherOutbound) {
+    appOtherOutbound = new Map();
+    for (const other of conversations) {
+      if (other.appId !== app.id) continue;
+      if (other.messages.some(message => message.direction === 'outbound' && message.reviewStatus !== 'rejected')) {
+        let set = appOtherOutbound.get(other.contactId);
+        if (!set) {
+          set = new Set();
+          appOtherOutbound.set(other.contactId, set);
+        }
+        if (other.campaignId) set.add(other.campaignId);
+      }
+    }
+  }
+
+  for (const { contact } of matchedContacts) {
+    if (campaign.funeralShiftPilot) {
+      const otherCampaigns = appOtherOutbound?.get(contact.id);
+      const inOtherCampaign = Boolean(otherCampaigns && (otherCampaigns.size > 1 || (otherCampaigns.size === 1 && !otherCampaigns.has(campaign.id))));
+      if (!contact.funeralShiftEvidence || inOtherCampaign) {
+        skip('Sin evidencia de turnos o contacto ya incluido en otra campaña');
+        continue;
+      }
     }
     if (campaign.segment?.trim() && normalized(contact.orgType || '') !== normalized(campaign.segment)) { skip('Otro segmento'); continue; }
     const whatsappAllowed = campaign.channels.includes('whatsapp') &&

@@ -4,7 +4,8 @@ import { maintainCampaignContacts, researchGoalProspects, runBounceRecovery } fr
 import { db } from './db.js';
 import { isWhatsAppRotationApp, whatsappDailyLimit } from './commercial-whatsapp.js';
 import { campaignWhatsAppPaused } from '../src/whatsapp-policy.js';
-import type { PromotionCapacity } from './campaign-preparation.js';
+import { priorMonthlyPromotions, type PrepareCampaignCache, type PromotionCapacity } from './campaign-preparation.js';
+import type { Contact, Conversation } from '../src/types.js';
 import {intelligenceCycle} from './intelligence-cycle.js';
 import { cloudBatchesEnabled, cloudMonitorMode, diagnosticMode } from './execution-role.js';
 import { batchWindow, type CommercialBatch } from './batch-window.js';
@@ -56,43 +57,104 @@ class CommercialScheduler {
     const now = new Date();
     const contacts = db.getContacts();
     const campaigns = db.getCampaigns();
+    const appsById = new Map(db.getApplications().map(a => [a.id, a]));
     for (const camp of campaigns) {
       if (camp.status === 'activa') {
         // Re-validate connector status
-        const app = db.getApplicationById(camp.appId);
+        const app = appsById.get(camp.appId);
         if (app?.status === 'en_desarrollo' || !app?.campaignsAllowed) {
           camp.status = 'bloqueada_por_configuracion';
           camp.blockingReason = `Aplicación ${app?.name || ''} en desarrollo. Envíos bloqueados.`;
-          db.save();
-          db.addLog('warning', 'campañas', `Campaña "${camp.name}" bloqueada automáticamente: aplicación en desarrollo.`);
+          db.addLog('warning', 'campañas', `Campaña "${camp.name}" bloqueada automáticamente: aplicación en desarrollo.`, undefined, false);
         }
       }
     }
 
     const goal = db.getSalesGoalProgress();
-    const marketsWithContacts = new Set(contacts.flatMap(contact => (contact.interestedAppIds || [])
-      .map(appId => JSON.stringify([appId,normalize(contact.country).trim()]))));
+    const marketsWithContacts = new Set<string>();
+    const contactsById = new Map<string, Contact>();
+    const contactsByApp = new Map<string, Contact[]>();
+    for (const contact of contacts) {
+      contactsById.set(contact.id, contact);
+      const normCountry = normalize(contact.country).trim();
+      for (const appId of (contact.interestedAppIds || [])) {
+        marketsWithContacts.add(JSON.stringify([appId, normCountry]));
+        let list = contactsByApp.get(appId);
+        if (!list) {
+          list = [];
+          contactsByApp.set(appId, list);
+        }
+        list.push(contact);
+      }
+    }
     const conversations = db.getConversations();
     const deliveryHolds = campaignEmailDeliveryHolds(conversations, now.getTime());
     const noWhatsAppCapacity: PromotionCapacity = { whatsapp: 0 };
     const whatsappQueueTarget = whatsappDailyLimit * 2;
     const pendingWhatsAppByApp = new Map<string, number>();
+    const campaignsWithPendingDrafts = new Set<string>();
+    const conversationsByCampaign = new Map<string, Conversation[]>();
+    const respondedByApp = new Map<string, Set<string>>();
+    const otherOutboundCampaignsByApp = new Map<string, Map<string, Set<string>>>();
     for (const thread of conversations) {
-      if (thread.channel !== 'whatsapp' || !thread.campaignId) continue;
-      if (thread.messages.some(message =>
-          message.channel === 'whatsapp' && message.direction === 'outbound' &&
-          !message.replyToProviderId && !message.replacementMessageId &&
-          !message.attemptedAt && message.reviewStatus !== 'rejected' &&
-          ['preparado', 'pendiente'].includes(message.status))) {
-        pendingWhatsAppByApp.set(thread.appId, (pendingWhatsAppByApp.get(thread.appId) || 0) + 1);
+      if (thread.campaignId) {
+        let campList = conversationsByCampaign.get(thread.campaignId);
+        if (!campList) {
+          campList = [];
+          conversationsByCampaign.set(thread.campaignId, campList);
+        }
+        campList.push(thread);
       }
+      let hasInbound = false;
+      let hasActiveNonRejectedOutbound = false;
+      let hasPendingOutbound = false;
+      let hasPendingWa = false;
+      for (const message of thread.messages) {
+        if (message.direction === 'inbound') hasInbound = true;
+        else if (message.direction === 'outbound') {
+          if (message.reviewStatus !== 'rejected') hasActiveNonRejectedOutbound = true;
+          if (!message.replyToProviderId && !message.replacementMessageId &&
+              !message.attemptedAt && message.reviewStatus !== 'rejected' &&
+              ['preparado', 'pendiente'].includes(message.status)) {
+            hasPendingOutbound = true;
+            if (thread.channel === 'whatsapp' && message.channel === 'whatsapp') hasPendingWa = true;
+          }
+        }
+      }
+      if (hasInbound) {
+        let responded = respondedByApp.get(thread.appId);
+        if (!responded) {
+          responded = new Set<string>();
+          respondedByApp.set(thread.appId, responded);
+        }
+        responded.add(thread.contactId);
+      }
+      if (hasActiveNonRejectedOutbound) {
+        let appOutbound = otherOutboundCampaignsByApp.get(thread.appId);
+        if (!appOutbound) {
+          appOutbound = new Map();
+          otherOutboundCampaignsByApp.set(thread.appId, appOutbound);
+        }
+        let set = appOutbound.get(thread.contactId);
+        if (!set) {
+          set = new Set();
+          appOutbound.set(thread.contactId, set);
+        }
+        if (thread.campaignId) set.add(thread.campaignId);
+      }
+      if (thread.campaignId && hasPendingOutbound) campaignsWithPendingDrafts.add(thread.campaignId);
+      if (thread.campaignId && hasPendingWa) pendingWhatsAppByApp.set(thread.appId, (pendingWhatsAppByApp.get(thread.appId) || 0) + 1);
     }
+    const alreadyPromotedByMonth = new Map<string, ReturnType<typeof priorMonthlyPromotions>>();
+    const precomputed: PrepareCampaignCache = {
+      alreadyPromotedByMonth,
+      conversationsByCampaign,
+      respondedByApp,
+      contactsById,
+      contactsByApp,
+      otherOutboundCampaignsByApp,
+    };
     const whatsappBufferByApp = new Map<string, PromotionCapacity>();
-    const campaignsWithPendingDrafts = new Set(conversations.filter(thread =>
-      thread.campaignId && thread.messages.some(message =>
-        message.direction === 'outbound' && !message.replyToProviderId && !message.replacementMessageId &&
-        !message.attemptedAt && message.reviewStatus !== 'rejected' && ['preparado', 'pendiente'].includes(message.status))
-    ).map(thread => thread.campaignId!));
     for (const campaign of phase === 'revisar' ? [] : campaigns) {
       if(!db.campaignInActiveRun(campaign.id))continue;
       if(goal.goal.directorEnabled && campaign.goalMonth && !campaignsWithPendingDrafts.has(campaign.id) &&
@@ -102,7 +164,7 @@ class CommercialScheduler {
         // All preparations in this synchronous loop are persisted together below.
         try {
           const automatic = campaign.mode === 'automatico';
-          const app = db.getApplicationById(campaign.appId);
+          const app = appsById.get(campaign.appId);
           let capacity: PromotionCapacity | undefined;
           let preferWhatsApp = true;
           if (automatic) {
@@ -129,6 +191,7 @@ class CommercialScheduler {
             deliveryHolds,
             capacity,
             preferWhatsApp,
+            precomputed,
           });
         }
         catch (error) { db.addLog('error', 'campañas', `No se pudo preparar la campaña ${campaign.name}`, { error: String(error) }, false); }
@@ -160,6 +223,7 @@ class CommercialScheduler {
         } else {
           emptySearches = 0;
         }
+        await new Promise<void>(resolve => setImmediate(resolve));
       }
       if (createdOrReused > 0 && !db.getSchedulerState().automationsPaused) {
         if (!this.isProcessing) this.prepareEligibleCampaigns();
@@ -190,8 +254,9 @@ class CommercialScheduler {
 
       if (!phase || phase === 'revisar') db.processLedger();
       if (!phase || phase === 'buscar') db.processSalesDirector();
+      const appsById = new Map(db.getApplications().map(a => [a.id, a]));
       for(const campaign of db.getCampaigns()){
-        const app=db.getApplicationById(campaign.appId);
+        const app=appsById.get(campaign.appId);
         if(app && /voley/i.test(app.slug+' '+app.name)){
           if(/14\s+d[ií]as/i.test(campaign.objective))campaign.objective=campaign.objective.replace(/14\s+d[ií]as/gi,'7 días');
           if(/14\s+d[ií]as/i.test(campaign.messageTemplate))campaign.messageTemplate=campaign.messageTemplate.replace(/14\s+d[ií]as/gi,'7 días');
@@ -200,13 +265,16 @@ class CommercialScheduler {
       // Check tasks due
       const now = new Date();
       const contacts = db.getContacts();
+      const pendingTaskRelatedIds = !phase || phase === 'revisar'
+        ? new Set(db.getTasks().filter(t => t.status === 'pendiente' && t.relatedId).map(t => t.relatedId!))
+        : new Set<string>();
       for (const contact of !phase || phase === 'revisar' ? contacts : []) {
         if (contact.nextFollowUpDate && !['cliente','baja_solicitada','descartado'].includes(contact.status) && contact.permission !== 'revocado') {
           const followUpDate = new Date(contact.nextFollowUpDate);
           if (followUpDate <= now) {
             // Check if there is already a pending task for this follow-up
-            const existing = db.getTasks().find(t => t.relatedId === contact.id && t.status === 'pendiente');
-            if (!existing) {
+            if (!pendingTaskRelatedIds.has(contact.id)) {
+              pendingTaskRelatedIds.add(contact.id);
               db.saveTask({
                 id: `task-followup-${contact.id}-${Date.now()}`,
                 title: `Seguimiento comercial programado: ${contact.orgName}`,
@@ -218,8 +286,8 @@ class CommercialScheduler {
                 dueDate: contact.nextFollowUpDate,
                 status: 'pendiente',
                 createdAt: new Date().toISOString()
-              });
-              db.addLog('info', 'contactos', `Tarea de seguimiento generada para ${contact.orgName}`);
+              }, false);
+              db.addLog('info', 'contactos', `Tarea de seguimiento generada para ${contact.orgName}`, undefined, false);
             }
           }
         }

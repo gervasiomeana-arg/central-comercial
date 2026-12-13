@@ -10,7 +10,7 @@ import { DATA_DIR } from './data-directory.js';
 import { cloudMonitorMode, localOperationsEnabled } from './execution-role.js';
 import { bilingualUsMarket, directorMarkets, campaignCountryAllowed, spanishAudienceRequired } from './campaign-markets.js';
 import fs from 'fs';
-import { campaignEmailRecipients, prepareCampaign, promoVideoCaption, renderCampaignTemplate, type PromotionCapacity } from './campaign-preparation.js';
+import { campaignEmailRecipients, prepareCampaign, promoVideoCaption, renderCampaignTemplate, type PrepareCampaignCache, type PromotionCapacity } from './campaign-preparation.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import type {
@@ -201,39 +201,73 @@ function syncPromotionalTemplates(
   applications: Application[],
   contacts: Contact[],
   conversations: Conversation[],
-  nowIso: string
+  nowIso: string,
+  contactsByIdArg?: Map<string, Contact>,
+  convsByCampaignArg?: Map<string, Conversation[]>
 ): boolean {
   let changed = false;
   const appsById = new Map(applications.map(app => [app.id, app]));
-  const contactsById = new Map(contacts.map(contact => [contact.id, contact]));
+  const contactsById = contactsByIdArg || new Map(contacts.map(contact => [contact.id, contact]));
+  let convsByCampaign = convsByCampaignArg;
+  if (!convsByCampaign) {
+    convsByCampaign = new Map<string, Conversation[]>();
+    for (const thread of conversations) {
+      if (!thread.campaignId) continue;
+      let list = convsByCampaign.get(thread.campaignId);
+      if (!list) {
+        list = [];
+        convsByCampaign.set(thread.campaignId, list);
+      }
+      list.push(thread);
+    }
+  }
+  const templateCache = new Map<string, { target: string; prior: string[]; candidateTemplates: string[]; esTemplate: string }>();
   for (const campaign of campaigns) {
     if (!campaign.goalMonth || !campaign.id.startsWith('goal-') ||
         campaign.chatManaged || campaign.promoVideoId || campaign.funeralShiftPilot ||
         ['pausada', 'finalizada'].includes(campaign.status)) continue;
     const app = appsById.get(campaign.appId);
     if (!app || !campaignCountryAllowed(app, campaign.country)) continue;
-    const target = promotionalTemplate(app, campaign.country);
-    const prior = previousPromotionalTemplates(app, campaign.country);
+    const cacheKey = `${app.id}:${campaign.country}`;
+    let cached = templateCache.get(cacheKey);
+    if (!cached) {
+      const target = promotionalTemplate(app, campaign.country);
+      const prior = previousPromotionalTemplates(app, campaign.country);
+      const esTemplate = promotionalTemplateForLanguage(app, 'es');
+      const candidateTemplates = [...new Set([
+        ...prior,
+        esTemplate,
+        promotionalTemplateForLanguage(app, 'en'),
+        target,
+      ])];
+      cached = { target, prior, candidateTemplates, esTemplate };
+      templateCache.set(cacheKey, cached);
+    }
+    const { target, prior, candidateTemplates, esTemplate } = cached;
     if (campaign.messageTemplate !== target && !prior.includes(campaign.messageTemplate)) continue;
     if (campaign.messageTemplate !== target) {
       campaign.messageTemplate = target;
       campaign.updatedAt = nowIso;
       changed = true;
     }
-    const candidateTemplates = [...new Set([
-      ...prior,
-      promotionalTemplateForLanguage(app, 'es'),
-      promotionalTemplateForLanguage(app, 'en'),
-      target,
-    ])];
-    for (const thread of conversations) {
-      if (thread.campaignId !== campaign.id) continue;
+    const campaignThreads = convsByCampaign.get(campaign.id);
+    if (!campaignThreads?.length) continue;
+    const bilingual = bilingualUsMarket(campaign.country) && normalize(campaign.language) !== 'es';
+    for (const thread of campaignThreads) {
+      let hasEditable = false;
+      for (const message of thread.messages) {
+        if (message.direction === 'outbound' && !message.replyToProviderId && !message.attemptedAt &&
+            !message.sentAt && !message.serviceConfirmationId && !message.reviewStatus &&
+            !message.replacementMessageId && ['preparado', 'pendiente'].includes(message.status)) {
+          hasEditable = true;
+          break;
+        }
+      }
+      if (!hasEditable) continue;
       const contact = contactsById.get(thread.contactId);
       if (!contact) continue;
-      const effectiveTemplate = (bilingualUsMarket(campaign.country) &&
-        normalize(contact.language || '') === 'es' &&
-        normalize(campaign.language) !== 'es')
-        ? promotionalTemplateForLanguage(app, 'es')
+      const effectiveTemplate = (bilingual && normalize(contact.language || '') === 'es')
+        ? esTemplate
         : campaign.messageTemplate;
       const expectedBody = renderCampaignTemplate(effectiveTemplate, app, contact);
       const knownPreviousBodies = new Set<string>();
@@ -1048,6 +1082,18 @@ class DatabaseManager {
     }
     this.data.campaigns.push(...created);
     let changed = Boolean(pilot || created.length);
+    const contactsById = new Map(this.data.contacts.map(contact => [contact.id, contact]));
+    const appsById = new Map(this.data.applications.map(app => [app.id, app]));
+    const convsByCampaign = new Map<string, Conversation[]>();
+    for (const thread of this.data.conversations) {
+      if (!thread.campaignId) continue;
+      let list = convsByCampaign.get(thread.campaignId);
+      if (!list) {
+        list = [];
+        convsByCampaign.set(thread.campaignId, list);
+      }
+      list.push(thread);
+    }
     if (report.goal.directorEnabled) {
       for (const campaign of this.data.campaigns) {
         if (!campaign.funeralShiftPilot || !this.campaignInActiveRun(campaign.id) ||
@@ -1074,14 +1120,15 @@ class DatabaseManager {
         }
       }
       const channels: Campaign['channels'] = campaignWhatsAppPaused ? ['email'] : [...new Set([...(report.goal.directorChannels || ['email'] as const), 'whatsapp' as const])];
-      for (const c of this.data.campaigns.filter(c => !c.chatManaged && !c.funeralShiftPilot && this.campaignInActiveRun(c.id))) {
-        const app = this.getApplicationById(c.appId);
+      for (const c of this.data.campaigns) {
+        if (c.chatManaged || c.funeralShiftPilot || !this.campaignInActiveRun(c.id)) continue;
+        const app = appsById.get(c.appId);
         if (c.goalMonth && !c.allowPublicEmail) { c.allowPublicEmail = true; c.updatedAt = new Date().toISOString(); changed = true; }
         if (app && spanishAudienceRequired(c.country) && c.language !== 'es') {
           c.language = 'es';
           c.messageTemplate = promotionalTemplate(app, c.country);
-          for (const thread of this.data.conversations.filter(thread => thread.campaignId === c.id)) {
-            const contact = this.getContactById(thread.contactId);
+          for (const thread of (convsByCampaign.get(c.id) || [])) {
+            const contact = contactsById.get(thread.contactId);
             if (!contact) continue;
             const nextContent = renderCampaignTemplate(c.messageTemplate, app, contact);
             for (const message of thread.messages) {
@@ -1115,7 +1162,7 @@ class DatabaseManager {
             changed = true;
           }
         }
-        if(app && repairDiscoveryPlan(c,app)){changed=true;this.addLog('info','contactos','Búsqueda reparada: consultas de prospectos y cola anterior archivada; el cupo global consumido se conserva.',{campaignId:c.id});}
+        if(app && repairDiscoveryPlan(c,app)){changed=true;this.addLog('info','contactos','Búsqueda reparada: consultas de prospectos y cola anterior archivada; el cupo global consumido se conserva.',{campaignId:c.id},false);}
         if (!c.intelligencePlanId && app?.slug === 'funeraria' && c.researchQueries?.some(q => q.includes('crematorio privado'))) {
           c.researchQueries = researchQueriesFor(app, c.country);
           c.researchQueryIndex = 0;
@@ -1127,7 +1174,7 @@ class DatabaseManager {
           const queries = researchQueriesFor(app,c.country);
           if (queries.length) {
             Object.assign(c,{catalogStrategy:{version:1,appId:app.id,country:c.country},researchQueries:queries,researchQueryVersion:2,researchQueryIndex:0,researchSegment:playbook(app).audience});
-            this.addLog('info','campañas',`Base comercial del catálogo verificado aplicada a ${app.name} · ${c.country}. La búsqueda no depende de una respuesta del modelo.`,{campaignId:c.id});
+            this.addLog('info','campañas',`Base comercial del catálogo verificado aplicada a ${app.name} · ${c.country}. La búsqueda no depende de una respuesta del modelo.`,{campaignId:c.id},false);
             changed=true;
           }
         }
@@ -1155,11 +1202,11 @@ class DatabaseManager {
         }
       }
     }
-    if (syncPromotionalTemplates(this.data.campaigns, this.data.applications, this.data.contacts, this.data.conversations, new Date().toISOString())) {
+    if (syncPromotionalTemplates(this.data.campaigns, this.data.applications, this.data.contacts, this.data.conversations, new Date().toISOString(), contactsById, convsByCampaign)) {
       changed = true;
     }
     if (pilot) this.addLog('info', 'campañas', 'Campaña de refuerzo de Funeraria Control para México creada.', { campaignId: pilot.id }, false);
-    if (created.length) this.addLog('info', 'campañas', `${created.length} campañas creadas por Central para el objetivo ${report.goal.month}.`);
+    if (created.length) this.addLog('info', 'campañas', `${created.length} campañas creadas por Central para el objetivo ${report.goal.month}.`, undefined, false);
     if (changed || rolledGoal) this.save();
   }
   public getResearchState() { return this.data.researchState; }
@@ -1381,15 +1428,20 @@ class DatabaseManager {
     return { campaign };
   }
 
-  public prepareCampaignDrafts(id: string, {persist = true, capacity, preferWhatsApp = true, deliveryHolds}: {persist?: boolean; capacity?: PromotionCapacity; preferWhatsApp?: boolean; deliveryHolds?: CampaignEmailDeliveryHolds} = {}) {
+  public prepareCampaignDrafts(id: string, {persist = true, capacity, preferWhatsApp = true, deliveryHolds, precomputed}: {persist?: boolean; capacity?: PromotionCapacity; preferWhatsApp?: boolean; deliveryHolds?: CampaignEmailDeliveryHolds; precomputed?: PrepareCampaignCache} = {}) {
     const campaign = this.getCampaignById(id);
     if (!campaign) throw new Error('Campaña no encontrada');
     const app = this.getApplicationById(campaign.appId);
     if (campaign.status !== 'pausada' && campaign.status !== 'finalizada') applyCampaignChannelPause(campaign);
     const otherPilotIds = new Set(this.data.campaigns.filter(c => c.funeralShiftPilot && c.appId === campaign.appId && c.id !== id).map(c => c.id));
-    const allocated = new Set(this.data.conversations.filter(c => c.campaignId && otherPilotIds.has(c.campaignId)).map(c => c.contactId));
+    const allocated = otherPilotIds.size
+      ? new Set(this.data.conversations.filter(c => c.campaignId && otherPilotIds.has(c.campaignId)).map(c => c.contactId))
+      : new Set<string>();
     const contacts = allocated.size ? this.data.contacts.filter(c => !allocated.has(c.id)) : this.data.contacts;
-    const result = prepareCampaign(campaign, app, contacts, this.data.conversations, new Date(), capacity, preferWhatsApp, deliveryHolds);
+    const effectiveCache: PrepareCampaignCache | undefined = precomputed
+      ? (allocated.size ? { ...precomputed, excludedContactIds: allocated } : precomputed)
+      : undefined;
+    const result = prepareCampaign(campaign, app, contacts, this.data.conversations, new Date(), capacity, preferWhatsApp, deliveryHolds, effectiveCache);
     for (const {message, reason} of result.closed) {
       message.campaignRouteClosed = reason;
       if (!message.attemptedAt) message.reviewStatus = 'rejected';
@@ -1403,11 +1455,28 @@ class DatabaseManager {
       delete message.whatsappInvitation;
       delete message.emailSubject;
     }
-    if (result.drafts.length) this.data.conversations = [...result.drafts, ...this.data.conversations];
+    if (result.drafts.length) {
+      this.data.conversations = [...result.drafts, ...this.data.conversations];
+      const existing = precomputed?.conversationsByCampaign?.get(id);
+      if (existing) existing.unshift(...result.drafts);
+      else if (precomputed?.conversationsByCampaign) precomputed.conversationsByCampaign.set(id, [...result.drafts]);
+    }
     campaign.lastPreparation = { at: new Date().toISOString(), created: result.drafts.length, skipped: result.skipped, blockedReason: result.blockedReason };
-    const conversations = this.data.conversations.filter(c => c.campaignId === id);
-    campaign.stats.contactsCount = new Set(conversations.map(c => c.contactId)).size;
-    campaign.stats.messagesPending = conversations.flatMap(c => c.messages).filter(m => m.direction === 'outbound' && ['preparado', 'pendiente'].includes(m.status) && !m.replacementMessageId && m.reviewStatus !== 'rejected').length;
+    const conversations = precomputed?.conversationsByCampaign
+      ? (precomputed.conversationsByCampaign.get(id) || [])
+      : this.data.conversations.filter(c => c.campaignId === id);
+    const uniqueContacts = new Set<string>();
+    let messagesPending = 0;
+    for (const conv of conversations) {
+      uniqueContacts.add(conv.contactId);
+      for (const m of conv.messages) {
+        if (m.direction === 'outbound' && ['preparado', 'pendiente'].includes(m.status) && !m.replacementMessageId && m.reviewStatus !== 'rejected') {
+          messagesPending++;
+        }
+      }
+    }
+    campaign.stats.contactsCount = uniqueContacts.size;
+    campaign.stats.messagesPending = messagesPending;
     if (result.drafts.length) this.addLog('info', 'campañas', `${result.drafts.length} borradores de promoción preparados para ${campaign.name}. Sin envíos.`, { campaignId: id }, false);
     if (persist) this.save();
     return campaign.lastPreparation;
@@ -1687,16 +1756,16 @@ class DatabaseManager {
     return this.data.tasks;
   }
 
-  public saveTask(task: CommercialTask): CommercialTask {
+  public saveTask(task: CommercialTask, persist = true): CommercialTask {
     const index = this.data.tasks.findIndex(t => t.id === task.id);
     if (index >= 0) {
       this.data.tasks[index] = task;
     } else {
       task.createdAt = new Date().toISOString();
       this.data.tasks.unshift(task);
-      this.addLog('info', 'sistema', `Nueva tarea comercial: ${task.title}`);
+      this.addLog('info', 'sistema', `Nueva tarea comercial: ${task.title}`, undefined, false);
     }
-    this.save();
+    if (persist) this.save();
     return task;
   }
 
@@ -1776,6 +1845,8 @@ class DatabaseManager {
     const attemptedIds = new Set<string>();
     const includedContactIds = new Set(contacts.map(contact => contact.id));
     const allContactsById = new Map(this.data.contacts.map(contact => [contact.id, contact]));
+    const appsById = new Map(this.data.applications.map(app => [app.id, app]));
+    const clientsById = new Map(this.data.clients.map(client => [client.id, client]));
     let messagesPending = 0;
     let emailPendingVerification = 0;
     let emailPendingDeliveryHold = 0;
@@ -1790,6 +1861,7 @@ class DatabaseManager {
     let messagesUnknown = 0;
     let responsesReceived = 0;
     const respondedInPeriod = new Set<string>();
+    const positiveInboundContactIds = new Set<string>();
     const nonInterestOnly = nonInterestOnlyContacts(this.data.conversations.filter(c => appFilter === 'all' || c.appId === appFilter));
 
     for (const conv of this.data.conversations) {
@@ -1804,7 +1876,7 @@ class DatabaseManager {
             const contact = allContactsById.get(conv.contactId);
             if (!contact || ['descartado', 'baja_solicitada'].includes(contact.status) || contact.permission === 'revocado' ||
                 (contact.status === 'cliente' && !m.replyToProviderId)) continue;
-            const app = this.getApplicationById(conv.appId);
+            const app = appsById.get(conv.appId);
             if (!m.replyToProviderId && contact && app && !campaignAudienceAllowed(app, contact)) audiencePendingVerification++;
             else if (m.channel === 'email' && !m.replyToProviderId && contact) {
               const {recipients, needsVerification} = campaignEmailRecipients(conv.appId, contact, emailDeliveryHolds, m);
@@ -1833,9 +1905,14 @@ class DatabaseManager {
             if (m.channel === 'email' && /^Rebote permanente confirmado:/.test(m.serviceError || '')) messagesBounced++;
           }
           else if (m.status === 'resultado_desconocido') messagesUnknown++;
-        } else if (m.direction === 'inbound' && inPeriod(m.createdAt) && !isAutomaticNotice(m.content)) {
-          responsesReceived++;
-          respondedInPeriod.add(conv.contactId);
+        } else if (m.direction === 'inbound' && inPeriod(m.createdAt)) {
+          if (!isAutomaticNotice(m.content)) {
+            responsesReceived++;
+            respondedInPeriod.add(conv.contactId);
+          }
+          if (commercialInterest(m.content) === 'positive') {
+            positiveInboundContactIds.add(conv.contactId);
+          }
         }
       }
     }
@@ -1861,12 +1938,11 @@ class DatabaseManager {
       messagesBounced,
       messagesUnknown,
       responsesReceived,
-      interestedCount: contacts.filter(c => c.status === 'interesado' && !nonInterestOnly.has(c.id) && (!firstDay || respondedInPeriod.has(c.id)) &&
-        this.data.conversations.some(thread => thread.contactId === c.id && (appFilter === 'all' || thread.appId === appFilter) &&
-          thread.messages.some(message => message.direction === 'inbound' && (!firstDay || inPeriod(message.createdAt)) && commercialInterest(message.content) === 'positive'))).length,
+      interestedCount: contacts.filter(c => c.status === 'interesado' && !nonInterestOnly.has(c.id) &&
+        (!firstDay || respondedInPeriod.has(c.id)) && positiveInboundContactIds.has(c.id)).length,
       trialClientsCount: new Set([
         ...contacts.filter(c => c.status === 'en_prueba').map(c => c.id),
-        ...subscriptions.filter(s => s.status === 'en_prueba').map(s => this.data.clients.find(c => c.id === s.clientId)?.contactId || s.clientId),
+        ...subscriptions.filter(s => s.status === 'en_prueba').map(s => clientsById.get(s.clientId)?.contactId || s.clientId),
       ]).size,
       activeSubscriptionsCount: subscriptions.filter(s => s.status === 'activa').length,
       expiredSubscriptionsCount: subscriptions.filter(s => s.status === 'vencida').length,
@@ -1883,28 +1959,42 @@ class DatabaseManager {
     const daemonRunning = this.data.scheduler.isRunning;
     const automationsPaused = this.data.scheduler.automationsPaused;
     const activeCampaigns = this.data.campaigns.filter(c => c.status === 'activa');
+    const contactsById = new Map(this.data.contacts.map(c => [c.id, c]));
+    const appsById = new Map(this.data.applications.map(a => [a.id, a]));
+    const clientsById = new Map(this.data.clients.map(c => [c.id, c]));
+    const convsByApp = new Map<string, Conversation[]>();
+    for (const c of this.data.conversations) {
+      let list = convsByApp.get(c.appId);
+      if (!list) {
+        list = [];
+        convsByApp.set(c.appId, list);
+      }
+      list.push(c);
+    }
 
     const byApplication = this.data.applications.map(app => {
       const contacts = this.data.contacts.filter(c => c.interestedAppIds.includes(app.id));
       const contactsVerified = contacts.filter(c => c.permission === 'autorizado' || (c.source && c.source.length > 3)).length;
-      const appConvs = this.data.conversations.filter(c => c.appId === app.id);
+      const appConvs = convsByApp.get(app.id) || [];
       let messagesSent = 0;
       let responsesReceived = 0;
+      const positiveContacts = new Set<string>();
       for (const conv of appConvs) {
         for (const m of conv.messages) {
           if (m.direction === 'outbound' && (m.status === 'enviado' || m.status === 'aceptado_proveedor' || m.status === 'entrega_confirmada')) {
             messagesSent++;
-          } else if (m.direction === 'inbound' && !isAutomaticNotice(m.content)) {
-            responsesReceived++;
+          } else if (m.direction === 'inbound') {
+            if (!isAutomaticNotice(m.content)) responsesReceived++;
+            if (commercialInterest(m.content) === 'positive') positiveContacts.add(conv.contactId);
           }
         }
       }
       const nonInterestOnly = nonInterestOnlyContacts(appConvs);
       const interestedCount = contacts.filter(c => c.status === 'interesado' && !nonInterestOnly.has(c.id) &&
-        appConvs.some(thread => thread.contactId === c.id && thread.messages.some(m => m.direction === 'inbound' && commercialInterest(m.content) === 'positive'))).length;
+        positiveContacts.has(c.id)).length;
       const trialCount = new Set([
         ...contacts.filter(c => c.status === 'en_prueba').map(c => c.id),
-        ...this.data.subscriptions.filter(s => s.appId === app.id && s.status === 'en_prueba').map(s => this.data.clients.find(c => c.id === s.clientId)?.contactId || s.clientId),
+        ...this.data.subscriptions.filter(s => s.appId === app.id && s.status === 'en_prueba').map(s => clientsById.get(s.clientId)?.contactId || s.clientId),
       ]).size;
       const clientsCount = new Set(this.data.subscriptions.filter(s => s.appId === app.id && s.status === 'activa').map(s => s.clientId)).size;
 
@@ -1949,8 +2039,8 @@ class DatabaseManager {
     const pendingManualPayments = this.data.payments
       .filter(p => p.status === 'pendiente_confirmacion_manual')
       .map(p => {
-        const client = this.data.clients.find(c => c.id === p.clientId);
-        const app = this.data.applications.find(a => a.id === p.appId);
+        const client = clientsById.get(p.clientId);
+        const app = appsById.get(p.appId);
         return {
           id: p.id,
           clientName: p.clientName || client?.orgName || 'Cliente registrado',
@@ -1966,8 +2056,8 @@ class DatabaseManager {
     const humanInterventionConversations = this.data.conversations
       .filter(c => c.requiresHumanIntervention)
       .map(c => {
-        const contact = this.data.contacts.find(ct => ct.id === c.contactId);
-        const app = this.data.applications.find(a => a.id === c.appId);
+        const contact = contactsById.get(c.contactId);
+        const app = appsById.get(c.appId);
         const lastMsg = c.messages[c.messages.length - 1];
         return {
           id: c.id,
@@ -1990,7 +2080,7 @@ class DatabaseManager {
     const blockedCampaigns = this.data.campaigns
       .filter(c => c.status === 'bloqueada_por_configuracion')
       .map(c => {
-        const app = this.data.applications.find(a => a.id === c.appId);
+        const app = appsById.get(c.appId);
         return {
           id: c.id,
           name: c.name,

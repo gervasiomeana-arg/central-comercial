@@ -12,14 +12,27 @@ export { normalize } from './campaign-markets.js';
 // Give each application an opportunity before one with more drafts takes another turn.
 export function orderCommercialConversations(conversations: Conversation[], now: Date, history = conversations, channel?: 'email' | 'whatsapp', priority = (_conversation: Conversation) => 0) {
   const day = accountingDay(now);
-  const attempts = new Map<string,number>();
+  const dayMidMs = Date.parse(`${day}T12:00:00Z`);
+  const attempts = new Map<string, number>();
   for (const conversation of history) {
-    const count = conversation.messages.filter(message => message.direction === 'outbound' &&
-      (!channel || message.channel === channel) && !message.replyToProviderId && message.attemptedAt && accountingDay(new Date(message.attemptedAt)) === day).length;
-    attempts.set(conversation.appId, (attempts.get(conversation.appId) || 0) + count);
+    let count = 0;
+    for (const message of conversation.messages) {
+      if (message.direction !== 'outbound' || (channel && message.channel !== channel) || message.replyToProviderId || !message.attemptedAt) continue;
+      const ms = Date.parse(message.attemptedAt);
+      if (!Number.isFinite(ms) || Math.abs(ms - dayMidMs) > 20 * 3600_000) continue;
+      if (accountingDay(new Date(ms)) === day) count++;
+    }
+    if (count > 0) attempts.set(conversation.appId, (attempts.get(conversation.appId) || 0) + count);
   }
-  return [...conversations].sort((a,b)=>(attempts.get(a.appId)||0)-(attempts.get(b.appId)||0) ||
-    priority(b) - priority(a) || a.createdAt.localeCompare(b.createdAt));
+  const priorities = new Map<string, number>();
+  for (const conversation of conversations) {
+    priorities.set(conversation.id, priority(conversation));
+  }
+  return [...conversations].sort((a, b) =>
+    (attempts.get(a.appId) || 0) - (attempts.get(b.appId) || 0) ||
+    (priorities.get(b.id) || 0) - (priorities.get(a.id) || 0) ||
+    a.createdAt.localeCompare(b.createdAt)
+  );
 }
 
 export function unlimitedDirectorOutreach(goal: MonthlySalesGoal) {
@@ -165,8 +178,8 @@ export function campaignStrategyReady(c: Campaign, app: Application | undefined)
   if (c.funeralShiftPilot && c.researchQueries?.length && c.researchQueries.every(q => funeralShiftQueries.includes(q))) return true;
   const base = c.catalogStrategy;
   if (!app || app.status !== 'lista' || !app.campaignsAllowed || !base || base.version !== 1 || base.appId !== app.id || base.country !== c.country) return false;
-  const canonical = researchQueriesFor(app, c.country);
-  return Boolean(c.researchQueries?.length && c.researchQueries.every(q => canonical.includes(q)));
+  const canonical = new Set(researchQueriesFor(app, c.country));
+  return Boolean(c.researchQueries?.length && c.researchQueries.every(q => canonical.has(q)));
 }
 export function goalProgress(goal: MonthlySalesGoal, applications: Application[], payments: PaymentRecord[], clients: Client[], now = new Date()) {
   const eligibleApps = applications.filter(a => a.status === 'lista' && a.campaignsAllowed);

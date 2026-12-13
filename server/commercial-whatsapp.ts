@@ -53,23 +53,38 @@ export function whatsappDispatchApp(now: Date, allowExisting = false, activity =
 function* eligibleWhatsApp(now: Date, promotionsOnly = false, supportsPromoVideo = true, activity = dailyWhatsAppRecipients(now)) {
  const report = db.getSalesGoalProgress();
  if (report.paused || !report.goal.enabled) return;
- const threads = db.getConversations().filter(c => c.channel === 'whatsapp');
- const candidates = threads.filter(c => c.messages.some(m => m.direction === 'outbound' && m.channel === 'whatsapp' &&
-   ['preparado','pendiente'].includes(m.status) && !m.replacementMessageId && m.reviewStatus !== 'rejected' && !m.attemptedAt));
- if (!candidates.length) return;
- const history = db.getConversations();
- const alreadyPromoted = priorMonthlyPromotions(history, report.goal.month);
  const scheduledApp = whatsappDispatchApp(now, true, activity);
  if (!scheduledApp) return;
+ const history = db.getConversations();
+ const appsById = new Map(db.getApplications().map(a => [a.id, a]));
+ const candidates = history.filter(c => c.channel === 'whatsapp' &&
+   appsById.get(c.appId)?.slug === scheduledApp &&
+   c.messages.some(m => m.direction === 'outbound' && m.channel === 'whatsapp' &&
+     ['preparado','pendiente'].includes(m.status) && !m.replacementMessageId && m.reviewStatus !== 'rejected' && !m.attemptedAt));
+ if (!candidates.length) return;
+ const contactsById = new Map(db.getContacts().map(c => [c.id, c]));
+ const campaignsById = new Map(db.getCampaigns().map(c => [c.id, c]));
+ const alreadyPromoted = priorMonthlyPromotions(history, report.goal.month);
  const directorUnlimited=unlimitedDirectorOutreach(report.goal);
- const conversations = !promotionsOnly && report.goal.directorEnabled ? orderCommercialConversations(candidates, now, history, 'whatsapp', c => { const contact = db.getContactById(c.contactId); return Number(bilingualUsMarket(contact?.country || '')) * 2 + Number(Boolean(contact?.volleyballCoach)); }) : candidates;
+ const conversations = !promotionsOnly && report.goal.directorEnabled ? orderCommercialConversations(candidates, now, history, 'whatsapp', c => { const contact = contactsById.get(c.contactId); return Number(bilingualUsMarket(contact?.country || '')) * 2 + Number(Boolean(contact?.volleyballCoach)); }) : candidates;
  if (!promotionsOnly) {
   const pilotIds = new Set(db.getCampaigns().filter(c => c.funeralShiftPilot).map(c => c.id));
-  conversations.sort((a, b) => Number(pilotIds.has(b.campaignId || '')) - Number(pilotIds.has(a.campaignId || '')));
+  if (pilotIds.size) conversations.sort((a, b) => Number(pilotIds.has(b.campaignId || '')) - Number(pilotIds.has(a.campaignId || '')));
  }
+ const pendingTaskConvIds = new Set<string>();
+ for (const task of db.getTasks()) {
+  if (task.status === 'pendiente' && task.relatedId) pendingTaskConvIds.add(task.relatedId);
+ }
+ const activeRunCache = new Map<string, boolean>();
+ const strategyReadyCache = new Map<string, boolean>();
+ const dayByTimezone = new Map<string, string | null>();
+ const attemptedContactsByCampaign = new Map<string, Set<string>>();
+ const sentTodayByCampaign = new Map<string, Set<string>>();
  for(const conv of conversations){
-  const contact=db.getContactById(conv.contactId),app=db.getApplicationById(conv.appId),campaign=conv.campaignId?db.getCampaignById(conv.campaignId):undefined;
+  const contact=contactsById.get(conv.contactId),app=appsById.get(conv.appId),campaign=conv.campaignId?campaignsById.get(conv.campaignId):undefined;
   if(!contact||!app||app.slug!==scheduledApp||app.status!=='lista'||!app.campaignsAllowed||!whatsappCampaignEligible(contact,now))continue;
+  const hasInbound = conv.messages.some(m => m.direction === 'inbound');
+  const hasPendingTask = pendingTaskConvIds.has(conv.id);
   for(const msg of conv.messages){
    if(msg.direction!=='outbound'||msg.channel!=='whatsapp'||(msg.status!=='preparado' && !(msg.status==='pendiente' && campaign?.mode==='automatico' && !msg.replyToProviderId))||msg.replacementMessageId||msg.reviewStatus==='rejected'||msg.attemptedAt)continue;
    const reply=Boolean(msg.replyToProviderId);
@@ -82,28 +97,51 @@ function* eligibleWhatsApp(now: Date, promotionsOnly = false, supportsPromoVideo
     if (!languageAllowed || !campaignAudienceAllowed(app, contact) || contact.status === 'cliente') continue;
     const reviewedAt = Date.parse(contact.sourceReviewDate);
     if (!contact.source?.trim() || !Number.isFinite(reviewedAt) || reviewedAt > now.getTime()) continue;
-    if(!report.remaining||!campaign?.autoSendWhatsApp||!campaign.channels.includes('whatsapp')||!db.campaignInActiveRun(campaign.id)||!campaignStrategyReady(campaign,db.getApplicationById(campaign.appId))||!['lista','activa','bloqueada_por_configuracion'].includes(campaign.status)||conv.messages.some(m=>m.direction==='inbound'))continue;
+    if(!report.remaining||!campaign?.autoSendWhatsApp||!campaign.channels.includes('whatsapp')||!['lista','activa','bloqueada_por_configuracion'].includes(campaign.status)||hasInbound)continue;
     if(campaign.goalMonth&&(campaign.goalMonth!==report.goal.month||!report.goal.countries.includes(campaign.country)))continue;
+    let inActiveRun = activeRunCache.get(campaign.id);
+    if (inActiveRun === undefined) {
+     inActiveRun = db.campaignInActiveRun(campaign.id);
+     activeRunCache.set(campaign.id, inActiveRun);
+    }
+    if (!inActiveRun) continue;
+    let ready = strategyReadyCache.get(campaign.id);
+    if (ready === undefined) {
+     ready = campaignStrategyReady(campaign, app);
+     strategyReadyCache.set(campaign.id, ready);
+    }
+    if (!ready) continue;
     if(campaign.mode!=='automatico'&&msg.reviewStatus!=='approved')continue;
     const unlimited=directorUnlimited&&unlimitedCampaignOutreach(campaign);
     if(!unlimited&&campaign.dailyLimit<0)continue;
-    let day: string;
-    try { day = new Intl.DateTimeFormat('en-CA', {timeZone:campaign.timezone}).format(now); }
-    catch { continue; }
-    if (day < campaign.startDate || day > campaign.endDate) continue;
+    let day = dayByTimezone.get(campaign.timezone);
+    if (day === undefined) {
+     try { day = new Intl.DateTimeFormat('en-CA', {timeZone:campaign.timezone}).format(now); }
+     catch { day = null; }
+     dayByTimezone.set(campaign.timezone, day);
+    }
+    if (!day || day < campaign.startDate || day > campaign.endDate) continue;
     // The global 20-attempt rotation applies before any job is claimed.
     // Existing campaign-specific WhatsApp safeguards can only reduce that ceiling.
     if (campaign.maxContacts !== undefined) {
-      const attemptedContacts = new Set(history.filter(c => c.campaignId === campaign.id &&
-        c.messages.some(m => m.channel === 'whatsapp' && m.direction === 'outbound' && !m.replyToProviderId && m.attemptedAt)).map(c => c.contactId));
+      let attemptedContacts = attemptedContactsByCampaign.get(campaign.id);
+      if (!attemptedContacts) {
+        attemptedContacts = new Set(history.filter(c => c.campaignId === campaign.id &&
+          c.messages.some(m => m.channel === 'whatsapp' && m.direction === 'outbound' && !m.replyToProviderId && m.attemptedAt)).map(c => c.contactId));
+        attemptedContactsByCampaign.set(campaign.id, attemptedContacts);
+      }
       if (!attemptedContacts.has(conv.contactId) && attemptedContacts.size >= campaign.maxContacts) continue;
     }
     if (!unlimited && campaign.dailyLimit > 0) {
-      const sentToday = dailyOutreachKeys(history, now, campaign.id, 'whatsapp');
+      let sentToday = sentTodayByCampaign.get(campaign.id);
+      if (!sentToday) {
+        sentToday = dailyOutreachKeys(history, now, campaign.id, 'whatsapp');
+        sentTodayByCampaign.set(campaign.id, sentToday);
+      }
       if (sentToday.size >= campaign.dailyLimit && !sentToday.has(outreachKey(conv, msg))) continue;
     }
    }
-   if(!reply&&db.getTasks().some(t=>t.relatedId===conv.id&&t.status==='pendiente'))continue;
+   if(!reply&&hasPendingTask)continue;
    const recipient=whatsappPhone(contact.phone);if(msg.approvedRecipient&&msg.approvedRecipient!==recipient)continue;
    const previouslyReserved = activity.recipients.has(canonical(recipient));
    if (activity.recipients.size >= whatsappDailyLimit && !previouslyReserved) continue;
