@@ -114,8 +114,10 @@ async function fetchPublicPage(value: string, signal: AbortSignal, redirects: nu
       if (!/text\/html|xml|rss|text\/plain/i.test(contentType) && !(mapRequest && /^application\/json\b/i.test(contentType))) {
         response.resume(); reject(new Error('La página no contiene texto público.')); return;
       }
+      const isTodoTrabajoListing = /^(?:www\.)?todotrabajo\.net$/.test(url.hostname) && url.pathname === '/';
+      const maxResponseBytes = isTodoTrabajoListing ? 1_500_000 : 750_000;
       let size = 0; const chunks: Buffer[] = [];
-      response.on('data', chunk => { size += chunk.length; if (size > 750000) request.destroy(new Error('Página demasiado grande.')); else chunks.push(chunk); });
+      response.on('data', chunk => { size += chunk.length; if (size > maxResponseBytes) request.destroy(new Error('Página demasiado grande.')); else chunks.push(chunk); });
       response.on('end', () => { resolve({ url: url.href, text: Buffer.concat(chunks).toString('utf8') }); });
       response.on('error', reject); response.on('aborted', () => reject(new Error('La página interrumpió la consulta.')));
     });

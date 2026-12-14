@@ -32,3 +32,35 @@ test('remote search includes public job posts and follows individual vacancies f
     fs.rmSync(directory, {recursive:true, force:true});
   }
 });
+
+test('Todo Trabajo descubre avisos administrativos de Tucumán y verifica el destino', async () => {
+  const { todoTrabajoTucumanLinks, reviewJobPage } = await import('../server/job-search.js');
+  const retail = 'https://supernorte-fixture.com.ar/carreras/asistente';
+  const transport = 'https://transportenorte-fixture.com.ar/carreras/administracion';
+  const ofertas = [
+    { empresa:'Supermercado del Norte', posicion:'Asistente administrativo', provincia:'Tucumán', pais:'Argentina', redirect_url:retail },
+    { empresa:'Transporte del Norte', posicion:'Administrativo/a', provincia:'Tucumán', pais:'Argentina', redirect_url:transport },
+    { empresa:'Otro comercio', posicion:'Administrativo', provincia:'Salta', pais:'Argentina', redirect_url:'https://otro.example.org/avisos/1' },
+    { empresa:'Transporte del Norte', posicion:'Chofer', provincia:'Tucumán', pais:'Argentina', redirect_url:'https://transportenorte-fixture.com.ar/carreras/chofer' },
+  ];
+  const row = ['$', 'section', null, {id:'busquedas-externas', children:['$', '$L23', null, {jobs:ofertas}]}];
+  const page = `<script>self.__next_f.push(${JSON.stringify([1, `1f:${JSON.stringify(row)}\n`])})</script>`;
+  assert.deepEqual(todoTrabajoTucumanLinks(page), [
+    {url:retail, target:'tucuman_administracion'},
+    {url:transport, target:'tucuman_administracion'},
+  ]);
+
+  const job = `<title>Asistente administrativo</title><h1>Asistente administrativo</h1>
+    <p>Supermercado del Norte en San Miguel de Tucumán. Vacante activa.</p>
+    <p>Consultas generales: info@supernorte-fixture.com.ar</p>
+    <a href="/postular/asistente">Postularme</a>`;
+  const result = reviewJobPage(job, retail, 'tucuman_administracion');
+  assert.equal(result.application?.email, undefined);
+  assert.equal(result.application?.portalUrl, 'https://supernorte-fixture.com.ar/postular/asistente');
+  assert.equal(reviewJobPage(job.replace('San Miguel de Tucumán', 'Salta'), retail, 'tucuman_administracion').application, null);
+  assert.equal(reviewJobPage(job.replace('Vacante activa', 'Vacante vencida'), retail, 'tucuman_administracion').application, null);
+
+  const direct = `<title>Administrativo/a</title><h1>Empresa de transporte del Norte</h1>
+    <p>Vacante en San Miguel de Tucumán. Enviar CV a rrhh@transportenorte-fixture.com.ar.</p>`;
+  assert.equal(reviewJobPage(direct, transport, 'tucuman_administracion').application?.email, 'rrhh@transportenorte-fixture.com.ar');
+});

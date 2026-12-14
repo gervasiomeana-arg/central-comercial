@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type JobSearchSummary } from '../api.js';
 
+const jobTargets: Record<JobSearchSummary['applications'][number]['target'], string> = {
+  tucuman_salud: 'Tucumán · Salud',
+  tucuman_administracion: 'Tucumán · Comercio y transporte',
+  remoto_es: 'Remoto en español',
+};
+
 const statusLabels: Record<string, string> = {
   preparada: 'Lista para enviar CV',
   encontrada: 'Esperando CV PDF',
@@ -107,7 +113,7 @@ export function JobProfileView({ local }: { local: boolean }) {
     <div className="grid gap-4 md:grid-cols-2">
       <section className="rounded-2xl border border-stone-200 bg-white p-5">
         <h2 className="text-lg font-semibold">San Miguel de Tucumán</h2>
-        <p className="mt-2">Clínicas, sanatorios y centros médicos. Administración de salud, admisión, coordinación, atención al paciente y gestión de datos. Contactos de gerencia, jefaturas o selección habilitados para recibir postulaciones.</p>
+        <p className="mt-2">Clínicas, sanatorios y centros médicos. Administración de salud, admisión, coordinación, atención al paciente y gestión de datos. Búsqueda de puestos administrativos en supermercados, hipermercados y empresas de transporte. Fuentes de empleo como Todo Trabajo.</p>
       </section>
       <section className="rounded-2xl border border-stone-200 bg-white p-5">
         <h2 className="text-lg font-semibold">Remoto en América y España</h2>
@@ -206,7 +212,7 @@ export function JobProfileView({ local }: { local: boolean }) {
                       <td className="py-2 pr-3 font-medium">
                         <a href={item.sourceUrl} target="_blank" rel="noopener noreferrer" className="underline">{item.organization}</a>
                       </td>
-                      <td className="py-2 pr-3 text-stone-600">{item.target === 'tucuman_salud' ? 'Tucumán Salud' : 'Remoto Español'}</td>
+                      <td className="py-2 pr-3 text-stone-600">{jobTargets[item.target]}</td>
                       <td className="py-2 pr-3">
                         {item.email ? <span>{item.email}</span> : item.portalUrl ? <a href={item.portalUrl} target="_blank" rel="noopener noreferrer" className="underline">Abrir portal</a> : '—'}
                       </td>

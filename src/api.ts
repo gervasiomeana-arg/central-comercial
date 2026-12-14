@@ -106,7 +106,7 @@ export interface JobSearchSummary {
   };
   applications: Array<{
     id: string;
-    target: 'tucuman_salud' | 'remoto_es';
+    target: 'tucuman_salud' | 'tucuman_administracion' | 'remoto_es';
     organization: string;
     role: string;
     email?: string;
