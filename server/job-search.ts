@@ -10,7 +10,7 @@ import { normalize } from './campaign-markets.js';
 import { normalizeContactEmail, usableContactEmail } from '../src/email-policy.js';
 import { db } from './db.js';
 
-export type JobTarget = 'tucuman_salud' | 'remoto_es';
+export type JobTarget = 'tucuman_salud' | 'tucuman_administracion' | 'remoto_es';
 
 export type JobApplicationStatus =
   | 'encontrada'
@@ -78,9 +78,22 @@ const publicJobPage = (url: URL) => {
 const jobBoard = (url: URL) => /(?:^|\.)(?:computrabajo\.com|bumeran\.com\.ar|infojobs\.net|indeed\.com|linkedin\.com|getonbrd\.com)$/i.test(url.hostname);
 const jobDetail = (url: URL) => /\/(?:jobs\/view\/|ofertas?-de-trabajo\/|ofertas-trabajo\/|empleos\/|viewjob\b|Detail\/\d+)/i.test(url.pathname);
 
+const todoTrabajoUrl = 'https://www.todotrabajo.net/';
+const tucumanCity = /\b(?:san miguel de tucuman|capital tucuman|tucuman capital)\b/;
+const adminRole = /\b(?:administraci[oó]n|administrativ[oa]s?|administrativ[oa]\/a|auxiliar contable|asistente contable)\b/;
+const retailOrTransport = /\b(?:hipermercados?|supermercados?|supermercadista|carrefour|cencosud|transporte|transportes|transportista|logistica|logistico|logistica y distribucion)\b/;
+const healthSector = /\b(?:clinica|sanatorio|centro medico|hospital|consultorios?|medicina|salud|asistencial|paciente|turnos medicos|obras? sociales?|diagnostico|geriatricos?|rehabilitacion|kinesiologia|prepagas?|mutuales?)\b/;
+const targetNames: Record<JobTarget, string> = {
+  tucuman_salud: 'Tucumán salud',
+  tucuman_administracion: 'Tucumán comercio y transporte',
+  remoto_es: 'Remoto español',
+};
+
 const jobQueries: Array<{ target: JobTarget; query: string; mkt: [string, string] }> = [
   { target: 'tucuman_salud', query: 'hospitales publicos privados geriatricos centros diagnostico San Miguel de Tucuman empleo RRHH CV', mkt: ['es-AR', 'ar-es'] },
+  { target: 'tucuman_administracion', query: 'vacante administrativo supermercado hipermercado "San Miguel de Tucumán" postulación', mkt: ['es-AR', 'ar-es'] },
   { target: 'tucuman_salud', query: 'centros rehabilitacion kinesiologia San Miguel de Tucuman administracion empleo contacto', mkt: ['es-AR', 'ar-es'] },
+  { target: 'tucuman_administracion', query: 'vacante administrativo transporte logística "San Miguel de Tucumán" trabaja con nosotros', mkt: ['es-AR', 'ar-es'] },
   { target: 'tucuman_salud', query: 'obras sociales medicina prepaga mutuales San Miguel de Tucuman trabaja con nosotros RRHH', mkt: ['es-AR', 'ar-es'] },
   { target: 'remoto_es', query: 'empleo remoto recursos humanos RRHH seleccion personal español America España postular formulario', mkt: ['es-AR', 'ar-es'] },
   { target: 'tucuman_salud', query: 'sanatorio clinica centro medico administracion admision RRHH contacto "San Miguel de Tucumán"', mkt: ['es-AR', 'ar-es'] },
@@ -235,6 +248,45 @@ export function jobListingLinks(html: string, base: string): string[] {
   }))].slice(0, 12);
 }
 
+// The public external-offers section exposes the employer links as Next.js page data.
+export function todoTrabajoTucumanLinks(html: string): { url: string; target: JobTarget }[] {
+  const links = new Map<string, JobTarget>();
+  for (const [, payload] of html.matchAll(/<script\b[^>]*>\s*self\.__next_f\.push\((\[[\s\S]*?\])\)\s*;?\s*<\/script>/gi)) {
+    try {
+      const [, rows] = JSON.parse(payload);
+      if (typeof rows !== 'string') continue;
+      const section = rows.split('\n').find(row => row.includes('"id":"busquedas-externas"') && row.includes('"jobs":'));
+      if (!section) continue;
+      const root = JSON.parse(section.slice(section.indexOf(':') + 1));
+      const nodes = [root];
+      while (nodes.length) {
+        const node = nodes.pop();
+        if (!Array.isArray(node)) continue;
+        const props = node[3];
+        if (node[0] === '$' && props && !Array.isArray(props) && typeof props === 'object') {
+          if (props.children) nodes.push(props.children);
+          if (!Array.isArray(props.jobs)) continue;
+          for (const offer of props.jobs) {
+            if (typeof offer?.redirect_url !== 'string' || typeof offer.posicion !== 'string' ||
+                normalize(offer.provincia) !== 'tucuman' || normalize(offer.pais) !== 'argentina' ||
+                !adminRole.test(normalize(offer.posicion))) continue;
+            try {
+              const link = publicUrl(offer.redirect_url);
+              if (isNonPageUrl(link) || !publicJobPage(link) || link.pathname === '/') continue;
+              const target = healthSector.test(normalize(`${offer.empresa} ${offer.posicion}`))
+                ? 'tucuman_salud' : 'tucuman_administracion';
+              links.set(link.href, target);
+            } catch {}
+          }
+        } else {
+          nodes.push(...node);
+        }
+      }
+    } catch {}
+  }
+  return [...links].slice(0, 12).map(([url, target]) => ({ url, target }));
+}
+
 export function tucumanHealthMapUrl(cursor: MapSearchCursor) {
   const elementTypes = ['node', 'way', 'relation'] as const;
   const element = elementTypes[cursor.element] || 'node';
@@ -286,14 +338,16 @@ export function reviewJobPage(html: string, url: string, target: JobTarget, now 
   const heading = decode(clean.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1]?.replace(/<[^>]+>/g, ' ').trim() || '');
   const text = normalize(decode(clean.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' '));
 
-  const tucumanMatch = /\b(?:san miguel de tucuman|capital tucuman|tucuman capital)\b/.test(text);
-  const saludMatch = /\b(?:clinica|sanatorio|centro medico|hospital|consultorios?|medicina|salud|asistencial|paciente|turnos medicos|obras? sociales?|diagnostico|geriatricos?|rehabilitacion|kinesiologia|prepagas?|mutuales?)\b/.test(text);
+  const tucumanMatch = tucumanCity.test(text);
+  const saludMatch = healthSector.test(text);
   const remotoMatch = /\b(?:remoto|teletrabajo|home office|desde casa|trabajar desde argentina|modalidad remota|100% remoto|remote)\b/.test(text);
   const adminOrJobMatch = /\b(?:administraci[oó]n|administrativ[oa]|admision|recepcion|coordinaci[oó]n|atencion al (?:paciente|cliente)|gestion de datos|datos|rrhh|recursos humanos|seleccion|trabaja con nosotros|vacante|empleo|postular|curriculum|cv)\b/.test(text);
 
-  const relevant = target === 'tucuman_salud'
-    ? (saludMatch && tucumanMatch)
-    : (remotoMatch && adminOrJobMatch);
+  const localAdministration = target === 'tucuman_administracion';
+  const relevant = localAdministration
+    ? tucumanMatch && retailOrTransport.test(text) && adminRole.test(normalize(`${heading} ${title}`)) &&
+      !/\b(?:vacante (?:cerrada|vencida)|oferta (?:finalizada|vencida|no disponible)|posicion cubierta)\b/.test(text)
+    : target === 'tucuman_salud' ? saludMatch && tucumanMatch : remotoMatch && adminOrJobMatch;
 
   const { contactLinks, portalUrl } = findJobLinksInPage(clean, url);
 
@@ -322,7 +376,13 @@ export function reviewJobPage(html: string, url: string, target: JobTarget, now 
     !illustrative.has(email) && usableContactEmail(email, page.origin));
 
   const hrPriority = /^(?:rrhh|recursoshumanos|recursos\.humanos|seleccion|talento|empleo|empleos|postulaciones|cv|curriculum|gerencia|administracion|admision|info|contacto)@/i;
-  const email = emails.sort((a, b) => Number(hrPriority.test(b)) - Number(hrPriority.test(a)))[0];
+  const applicationEmails = localAdministration ? emails.filter(email => {
+    const address = visibleText.toLowerCase().indexOf(email);
+    return address >= 0 && /(?:envi[aá]r?|envi[aá]nos|remitir|mand[aá]r?|postul[aá]r?se).{0,90}(?:\bcv\b|curr[ií]culum)/is
+      .test(visibleText.slice(Math.max(0, address - 160), address));
+  }) : emails;
+  const portalRequired = localAdministration && /(?:solo|unicamente|exclusivamente) (?:por|mediante|a traves de) (?:el |un |la )?(?:portal|formulario|plataforma)|no (?:se reciben|aceptamos) (?:cv|postulaciones) por (?:correo|mail|email)/.test(text);
+  const email = portalRequired ? undefined : applicationEmails.sort((a, b) => Number(hrPriority.test(b)) - Number(hrPriority.test(a)))[0];
 
   if (!email && !portalUrl) {
     return { application: null, followLinks: contactLinks, reason: 'Sin correo ni portal de postulación publicado' };
@@ -330,12 +390,14 @@ export function reviewJobPage(html: string, url: string, target: JobTarget, now 
 
   const org = (heading && heading.length > 3 && heading.length < 90 && !/^(contacto|empleo|trabaja|inicio|home)$/i.test(heading))
     ? heading : title.split(/\s+[|–—-]\s+/)[0] || page.hostname;
-  const role = target === 'tucuman_salud'
-    ? 'Administración de salud, admisión, coordinación y gestión de datos'
+  const role = localAdministration ? 'Administración · Comercio y transporte'
+    : target === 'tucuman_salud' ? 'Administración de salud, admisión, coordinación y gestión de datos'
     : 'Administración remota, atención al cliente, gestión de datos y recursos humanos';
 
   const subject = `Postulación laboral · ${role} · ${org}`;
-  const coverLetter = target === 'tucuman_salud'
+  const coverLetter = localAdministration
+    ? `Estimado equipo de selección:\n\nMe interesa su búsqueda para un puesto administrativo en San Miguel de Tucumán. Adjunto mi CV para que puedan evaluar mi perfil. Me interesa aportar al seguimiento de las operaciones, el orden de la documentación y el registro de datos.\n\nGracias por considerar mi postulación.\n\nSaludos cordiales.`
+    : target === 'tucuman_salud'
     ? `Estimado equipo de ${org}:\n\nMe pongo en contacto para acercar mi currículum vitae y postularme a oportunidades en las áreas de administración de salud, admisión de pacientes, coordinación operativa y gestión de datos en San Miguel de Tucumán.\n\nCuento con experiencia en organización administrativa, atención al paciente y manejo ordenado de registros e información clínica/administrativa.\n\nAdjunto mi CV en PDF para su consideración y quedo a total disposición para una entrevista.\n\nSaludos cordiales.`
     : `Estimado equipo de ${org}:\n\nMe comunico para acercar mi postulación a posiciones remotas en español (desde Argentina) vinculadas a administración, gestión de datos, atención al cliente, recursos humanos y soporte operativo, con especial interés en organizaciones del sector salud.\n\nAporto experiencia en gestión ordenada de datos, seguimiento administrativo y comunicación clara con usuarios y equipos de trabajo.\n\nAdjunto mi CV en PDF y quedo a disposición para conversar cuando lo consideren oportuno.\n\nMuchas gracias y saludos cordiales.`;
 
@@ -523,6 +585,23 @@ export async function runJobSearchCycle(fetcher: typeof fetchPublicText = fetchP
 
     const readyIdx = state.queue.findIndex(item => (item.retryAt || 0) <= now);
     if (readyIdx < 0) {
+      if ((state.sourceRetryByUrl[todoTrabajoUrl] || 0) <= now) {
+        try {
+          const page = await fetcher(todoTrabajoUrl);
+          state.sourceRetryByUrl[todoTrabajoUrl] = now + 6 * 60 * 60_000;
+          const before = state.queue.length;
+          if (new URL(page.url).hostname.replace(/^www\./, '') === 'todotrabajo.net') {
+            for (const offer of todoTrabajoTucumanLinks(page.text)) enqueue(offer.url, offer.target, 'Todo Trabajo');
+          }
+          if (state.queue.length > before) {
+            state.lastOutcome = 'Todo Trabajo: avisos administrativos de Tucumán pendientes de verificar.';
+            saveState(state);
+            return getJobProfileSummary();
+          }
+        } catch (error) {
+          state.sourceRetryByUrl[todoTrabajoUrl] = error instanceof PublicRateLimit ? error.retryAt : now + 60 * 60_000;
+        }
+      }
       // Discovery priority: fixed Tucumán health sources -> Tucumán health Overpass map -> Bing & DuckDuckGo queries
       const srcOffset = officialHealthSources.findIndex((_, i) => {
         const idx = (state.sourceIndex + i) % officialHealthSources.length;
@@ -578,7 +657,7 @@ export async function runJobSearchCycle(fetcher: typeof fetchPublicText = fetchP
           }
         }
         state.lastOutcome = added > 0
-          ? `Búsqueda laboral: ${added} sitios nuevos en cola (${q.target === 'tucuman_salud' ? 'Tucumán salud' : 'Remoto español'}).`
+          ? `Búsqueda laboral: ${added} sitios nuevos en cola (${targetNames[q.target]}).`
           : 'Búsqueda laboral sin enlaces nuevos; rotando consulta en el próximo ciclo.';
         saveState(state);
         return getJobProfileSummary();
