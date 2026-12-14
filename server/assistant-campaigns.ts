@@ -1,7 +1,7 @@
 import { db } from './db.js';
 import { accountingDay } from '../src/ledger.js';
-import { campaignCountryAllowed, marketLanguage } from './campaign-markets.js';
-import { normalize, researchQueriesFor } from './sales-director.js';
+import { campaignCountryAllowed } from './campaign-markets.js';
+import { campaignMarketLanguage, normalize, researchQueriesFor } from './sales-director.js';
 import { diagnosticMode } from './execution-role.js';
 import { whatsappStatus } from './commercial-whatsapp.js';
 import type { Campaign } from '../src/types.js';
@@ -60,7 +60,7 @@ export function applyCampaignProposal(entryId: string, appId: string, proposal: 
     end.setUTCMonth(end.getUTCMonth()+1, 0);
     const campaign: Campaign = {
       id, appId, name, country, objective, messageTemplate, chatManaged:true, goalMonth:goal.month,
-      language:marketLanguage(country), segment:'', channels:['email'], researchQueries:researchQueriesFor(app,country),
+      language:campaignMarketLanguage(app,country), segment:'', channels:['email'], researchQueries:researchQueriesFor(app,country),
       researchQueryVersion:2, researchDiscoveryVersion:3, followUpTemplates:[], timezone:'America/Argentina/Buenos_Aires',
       sendWindowStart:'00:00', sendWindowEnd:'23:59', dailyLimit:0, startDate:day, endDate:end.toISOString().slice(0,10),
       maxFollowUps:0, followUpIntervalDays:4, stopCriteria:['respuesta_recibida','solicitud_baja'],

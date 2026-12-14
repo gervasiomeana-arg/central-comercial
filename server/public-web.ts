@@ -7,7 +7,7 @@ import dns from 'node:dns/promises';
 import net from 'node:net';
 import type { Application, Contact, ResearchEvidence } from '../src/types.js';
 import { bilingualUsMarket, directorMarkets, internationalMarket, spanishAudienceRequired, marketFor, marketLanguage, mexicoCities, mexicoRegions, usMarketHubs } from './campaign-markets.js';
-import { playbook, normalize, prospectingTerms } from './sales-director.js';
+import { campaignMarketLanguage, playbook, normalize, prospectingTerms } from './sales-director.js';
 import { randomUUID } from 'node:crypto';
 
 const nonPageAssetPattern = /\.(?:css|js|mjs|cjs|map|json|xml|rss|png|jpe?g|gif|webp|avif|svg|ico|woff2?|ttf|eot|otf|pdf|zip|rar|7z|mp3|mp4|webm|mov)$/i;
@@ -35,6 +35,9 @@ export function publicUrl(value: string) {
   if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443') || net.isIP(url.hostname) || !url.hostname.includes('.') || /\.(local|internal|localhost)$/i.test(url.hostname)) throw new Error('Solo se investigan sitios públicos HTTPS.');
   url.hash = ''; return url;
 }
+// These country-code domains are also used internationally. They cannot prove location.
+const genericCountryDomains = new Set('AC AD AI AS CC CD CO DJ FM GG IO LA LY ME MS NU SH SX TO TV VC VG WS'.split(' '));
+
 export const searchRetryInterval = 5 * 60_000;
 
 export class PublicRateLimit extends Error {
@@ -220,7 +223,7 @@ export function reviewContactPage(html: string, url: string, app: Application, c
   const countryText = rule?.iso === 'MX' ? profileText.replace(/\b(?:new|nuevo) m[eé]xico\b/gi, '') : profileText;
   const structuredCountry = structured.countries.some(name =>
     (rule?.aliases || [country]).some(alias => normalize(alias) === normalize(name)) || rule?.iso === name.toUpperCase());
-  const cctld = Boolean(rule && rule.iso !== 'CO' && page.hostname.toLowerCase().endsWith('.' + rule.iso.toLowerCase()));
+  const cctld = Boolean(rule && !genericCountryDomains.has(rule.iso) && page.hostname.toLowerCase().endsWith('.' + rule.iso.toLowerCase()));
   const spanishGuadalajara = word(countryText, 'guadalajara') && (word(countryText, 'espana') || word(countryText, 'castilla'));
   const mexicanCity = rule?.iso === 'MX' && mexicoCities.some(city =>
     word(countryText, city) && !(normalize(city) === 'guadalajara' && spanishGuadalajara));
@@ -286,7 +289,7 @@ export function reviewContactPage(html: string, url: string, app: Application, c
   if (profile === 'coach' && !email && !phone) return {contact:null,evidence:{...evidence,volleyballSource:undefined,topicVerified:false},reason:'Perfil técnico sin contacto profesional publicado'};
   if(!email&&!phone)return {contact:null,evidence,reason:'Sin email ni enlace de WhatsApp publicados'};
   const additional=inherited?` Actividad y país contrastados también en ${inherited.url}.`:'';
-  const contactLanguage = bilingualUsMarket(country) && spanishPageEvidence ? 'es' : marketLanguage(country);
+  const contactLanguage = bilingualUsMarket(country) && spanishPageEvidence ? 'es' : campaignMarketLanguage(app, country);
   const contact:Contact={id:`contact-${randomUUID()}`,orgName:inherited?.title&&!/^(contacto|contact|contato|home|inicio)$/i.test(inherited.title)?inherited.title:title,contactPerson:'',role:'Contacto institucional público',orgType:playbook(app).audience,country,language:contactLanguage,timezone:'America/Argentina/Buenos_Aires',website:socialProfile ? organizationSourceHome(page) : page.origin,email,phone,emailPublications:email&&!/\b(?:directorio|ranking|lista de|mejores funerarias)\b/i.test(title)?[{url,email}]:undefined,funeralShiftEvidence,publishedWhatsApp:phone?{number:phone,source:url}:undefined,source:url,sourceReviewDate:now.toISOString(),interestedAppIds:[app.id],assignedTo:'Central Comercial',notes:`Datos publicados por la organización y verificados en su sitio.${additional}`,history:[],preferredChannel:phone?'whatsapp':'email',permission:'desconocido',outreachBasis:'public_business_contact',status:'prospecto',nextFollowUpDate:null,createdAt:now.toISOString(),updatedAt:now.toISOString()};
   if (audienceSource) contact.audienceSources = { [app.id]: audienceSource };
   if (volleyball && volleyballSource) contact.volleyballSource = volleyballSource;

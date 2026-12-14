@@ -8,7 +8,7 @@ import { accountingDay, generateCharges, validateLedgerSubscription, clientLedge
 import { commercialCatalog, mergeCommercialCatalog } from './commercial-catalog.js';
 import { DATA_DIR } from './data-directory.js';
 import { cloudMonitorMode, localOperationsEnabled } from './execution-role.js';
-import { bilingualUsMarket, directorMarkets, campaignCountryAllowed, spanishAudienceRequired } from './campaign-markets.js';
+import { bilingualUsMarket, directorMarkets, campaignCountryAllowed, directorEmailOnlyMarket, spanishAudienceRequired } from './campaign-markets.js';
 import fs from 'fs';
 import { campaignEmailRecipients, prepareCampaign, promoVideoCaption, renderCampaignTemplate, type PrepareCampaignCache, type PromotionCapacity } from './campaign-preparation.js';
 import path from 'path';
@@ -1040,7 +1040,7 @@ class DatabaseManager {
     validateGoal(current);
     if (current.targetClients < 1) throw new Error('Definí primero el objetivo mensual de clientes.');
     if (!this.data.applications.some(a => a.status === 'lista' && a.campaignsAllowed)) throw new Error('No hay aplicaciones habilitadas para vender.');
-    const goal: MonthlySalesGoal = { ...current, enabled: true, directorEnabled: true, ...(!cloudMonitorMode() ? { sendEmail: true } : {}),
+    const goal: MonthlySalesGoal = { ...current, enabled: true, directorEnabled: true, ...(!cloudMonitorMode() ? { sendEmail: true, countries: [...directorMarkets] } : {}),
       directorChannels: campaignWhatsAppPaused ? ['email'] : (preferredChannel ?? current.directorChannels?.[0]) === 'whatsapp'
         ? ['whatsapp', 'email'] : ['email', 'whatsapp'], updatedAt: new Date().toISOString() };
     const i = this.data.monthlySalesGoals.findIndex(g => g.month === goal.month);
@@ -1119,10 +1119,17 @@ class DatabaseManager {
           changed = true;
         }
       }
-      const channels: Campaign['channels'] = campaignWhatsAppPaused ? ['email'] : [...new Set([...(report.goal.directorChannels || ['email'] as const), 'whatsapp' as const])];
+      const directorChannels: Campaign['channels'] = campaignWhatsAppPaused ? ['email'] : [...new Set([...(report.goal.directorChannels || ['email'] as const), 'whatsapp' as const])];
       for (const c of this.data.campaigns) {
         if (c.chatManaged || c.funeralShiftPilot || !this.campaignInActiveRun(c.id)) continue;
         const app = appsById.get(c.appId);
+        if (c.status === 'pausada') {
+          if (!app || c.mode !== 'automatico' || c.blockingReason !== 'Campaña fuera del alcance geográfico autorizado.' ||
+              !campaignCountryAllowed(app, c.country)) continue;
+          c.status = 'lista';
+          delete c.blockingReason;
+          changed = true;
+        }
         if (c.goalMonth && !c.allowPublicEmail) { c.allowPublicEmail = true; c.updatedAt = new Date().toISOString(); changed = true; }
         if (app && spanishAudienceRequired(c.country) && c.language !== 'es') {
           c.language = 'es';
@@ -1190,6 +1197,7 @@ class DatabaseManager {
           c.updatedAt = new Date().toISOString();
           changed = true;
         }
+        const channels: Campaign['channels'] = directorEmailOnlyMarket(app, c.country) ? ['email'] : directorChannels;
         if (channels.includes('whatsapp') && !unlimitedDirectorOutreach(report.goal) &&
             !c.channels.includes('whatsapp') && c.dailyLimit === 0) {
           c.dailyLimit = 10;

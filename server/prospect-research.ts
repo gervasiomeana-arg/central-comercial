@@ -4,10 +4,10 @@ import { organizationSourceHome, organizationSourceKey } from '../src/organizati
 import { emailDomainsWithDeliveryProblems, recoverableEmailFailure, normalizeContactEmail, publishedCampaignRecipients, usableContactEmail } from '../src/email-policy.js';
 import { campaignWhatsAppPaused, whatsappCampaignEligible, whatsappPhone } from '../src/whatsapp-policy.js';
 import { countEligibleWhatsAppPromotions, dailyWhatsAppRecipients, whatsappAppForDay, whatsappDailyLimit } from './commercial-whatsapp.js';
-import { bilingualUsMarket, campaignCountryAllowed } from './campaign-markets.js';
+import { bilingualUsMarket, campaignCountryAllowed, commercialAppWeight, commercialMarketPriority } from './campaign-markets.js';
 import { officialDirectoryLinks, officialSourcesFor } from './official-discovery.js';
 import { mapDirectory, mapDiscoveryAvailable, mapDiscoveryUrl, readMapDiscovery } from './map-discovery.js';
-import {campaignStrategyReady, normalize, researchQueriesFor} from './sales-director.js';
+import {campaignMarketLanguage, campaignStrategyReady, normalize, researchQueriesFor} from './sales-director.js';
 import { db } from './db.js';
 import { accountingDay } from '../src/ledger.js';
 import { fetchPublicText, contactLinks, reviewContactPage, publicUrl, PublicRateLimit, relevantSearchLinks, isNonPageUrl } from './public-web.js';
@@ -706,17 +706,21 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
     }).sort((a,b)=>{
       const aWa = prioritizeWaApp && appsById.get(a.appId)?.slug === prioritizeWaApp ? 1 : 0;
       const bWa = prioritizeWaApp && appsById.get(b.appId)?.slug === prioritizeWaApp ? 1 : 0;
-      const usReady = (c: typeof a) => bilingualUsMarket(c.country) && (readyForReview.has(c.id) || now - (Date.parse(c.lastResearchAt || '') || 0) > 120_000);
-      return (lastAppResearch.get(a.appId) || '').localeCompare(lastAppResearch.get(b.appId) || '') ||
+      const aSlug = appsById.get(a.appId)?.slug;
+      const bSlug = appsById.get(b.appId)?.slug;
+      const aAppAt = Date.parse(lastAppResearch.get(a.appId) || '') || 0;
+      const bAppAt = Date.parse(lastAppResearch.get(b.appId) || '') || 0;
+      const appPreferenceMs = 60_000;
+      // Prefer priority apps within a bounded interval so older work eventually takes precedence.
+      return (aAppAt - commercialAppWeight(aSlug) * appPreferenceMs) - (bAppAt - commercialAppWeight(bSlug) * appPreferenceMs) ||
         bWa - aWa ||
-        Number(usReady(b)) - Number(usReady(a)) ||
-        (a.lastResearchAt||'').localeCompare(b.lastResearchAt||'');
+        (a.lastResearchAt || '').localeCompare(b.lastResearchAt || '') ||
+        commercialMarketPriority(bSlug, b.country) - commercialMarketPriority(aSlug, a.country);
     });
     // Finish known leads promptly and keep a turn for fresh discovery.
     const queuedCampaign = eligible.find(c => readyForReview.has(c.id));
-    const searchCampaign = eligible.find(c => !readyForReview.has(c.id) && availableSourceIndexes.has(c.id)) ||
-      eligible.find(c => !readyForReview.has(c.id) && availableMapCampaigns.has(c.id)) ||
-      eligible.find(c => !readyForReview.has(c.id) && availableSearchCampaigns.has(c.id));
+    const searchCampaign = eligible.find(c => !readyForReview.has(c.id) &&
+      (availableSourceIndexes.has(c.id) || availableMapCampaigns.has(c.id) || availableSearchCampaigns.has(c.id)));
     // WhatsApp breaks ties between apps that have waited equally long.
     const campaign = consecutiveQueueReviews < 2
       ? queuedCampaign || searchCampaign
@@ -782,7 +786,7 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
             if (remaining() <= 0 || db.getSchedulerState().automationsPaused) break;
             try {
               nextWebSearchAt = Date.now() + 2_500;
-              const page = await fetchPage(searchRequest(query, country, engine.html), 'search');
+              const page = await fetchPage(searchRequest(query, country, engine.html, campaignMarketLanguage(app, country)), 'search');
               retryByUrl[engine.key] = Date.now() + 15_000;
               outcome.checked++;
               const beforeQueue = queue.length;

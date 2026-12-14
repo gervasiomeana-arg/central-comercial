@@ -1,7 +1,7 @@
 import { promotionReceipt, recordedDay } from './daily-statistics.js';
 import { campaignAudienceAllowed } from './campaign-audience.js';
 import { campaignWhatsAppPaused, whatsappAuthorized, whatsappCampaignEligible, whatsappPhone } from '../src/whatsapp-policy.js';
-import { bilingualUsMarket, marketLanguage } from './campaign-markets.js';
+import { bilingualUsMarket, commercialAppWeight, commercialMarketPriority, marketLanguage } from './campaign-markets.js';
 import {campaignEmailAddress, campaignEmailDeliveryHolds, emailPromotionHold, invalidEmailDestination, normalizeContactEmail, recoverableEmailFailure, isAutomaticNotice, isReferralAcknowledgement, usableContactEmail} from '../src/email-policy.js';
 import {campaignStrategyReady, orderCommercialConversations} from './sales-director.js';
 import { randomUUID, createHash } from 'node:crypto';
@@ -24,6 +24,9 @@ const whatsappInvitations = {
   nl: 'Als u via WhatsApp informatie en aanbiedingen van Central Comercial over zijn apps wilt ontvangen, antwoord dan alleen met WHATSAPP OK gevolgd door uw internationale nummer met +.',
 };
 
+const replyTaskId = (providerId: string) => `reply-${hash(providerId).slice(0,24)}`;
+const replyWindow = 14 * 86_400_000;
+const replyLikeSubject = /^(re\s*:|reply to\b|respuesta a\b|r[eé]ponse [aà]\b|resposta (a|para)\b)/i;
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 export function currentReplyText(text: string) {
   return text.split(/\n(?:>+|On .{0,250}wrote:|El .{0,250}escribi[oó]:|Em .{0,250}escreveu:|_{5,}|-{3,}\s*(?:Original|Mensaje|Mensagem))/i)[0].trim();
@@ -134,8 +137,8 @@ function selectCommercialEmail(status: ReturnType<typeof db.getCommercialEmailSt
   const ordered = goal.directorEnabled
     ? orderCommercialConversations(candidates, now, allConversations, 'email', c => {
         const contact = contactsById.get(c.contactId);
-        return Number(bilingualUsMarket(contact?.country || '')) * 2 + Number(Boolean(contact?.volleyballCoach));
-      })
+        return commercialMarketPriority(appsById.get(c.appId)?.slug, contact?.country || '') * 2 + Number(Boolean(contact?.volleyballCoach));
+      }, id => commercialAppWeight(appsById.get(id)?.slug))
     : candidates;
 
   for (const conv of ordered) {
@@ -224,6 +227,13 @@ export function completeCommercialEmail(input: any) {
     if (contact.status === 'prospecto') contact.status = 'contactado';
     contact.history.push({ id: randomUUID(), type:'mensaje_enviado', timestamp:msg.acceptedAt, description:'Correo aceptado por SMTP. No confirma entrega ni lectura.', author:'Central Comercial' });
     if (conv.campaignId) { const c = db.getCampaignById(conv.campaignId); if(c) c.stats.messagesSent++; }
+    if (msg.replyToProviderId) {
+      const task = db.getTasks().find(t => t.id === replyTaskId(msg.replyToProviderId!) && t.relatedId === conv.id && t.status === 'pendiente');
+      if (task?.replyReceivedAt && !/pago|comprobante/i.test(task.description)) {
+        task.status = 'completada';
+        conv.requiresHumanIntervention = db.getTasks().some(t => t.relatedId === conv.id && t.status === 'pendiente');
+      }
+    }
   } else {
     const at = new Date().toISOString();
     msg.serviceError = String(input.response || 'Sin confirmación del proveedor').slice(0,500);
@@ -355,11 +365,27 @@ export function importCommercialReply(input: any) {
   input.text = currentReplyText(input.text);
   if (!input.text) return {success:true, skipped:true};
   const sender = String(input.from).trim().toLowerCase();
-  const conv = db.getConversations().find(c => c.messages.some(m => m.direction === 'outbound' && m.channel === 'email' &&
+  const now = Date.now();
+  const reportedAt = typeof input.receivedAt === 'string' ? Date.parse(input.receivedAt) : NaN;
+  const receivedAt = Number.isFinite(reportedAt) && reportedAt <= now ? reportedAt : now;
+  const conversations = db.getConversations();
+  if (conversations.some(c => c.messages.some(m => m.providerMessageId === input.messageId))) return { success:true, duplicate:true };
+
+  const related = (c: Conversation, m: Message) => m.direction === 'outbound' && m.channel === 'email' &&
     (m.approvedRecipient || db.getContactById(c.contactId)?.email)?.trim().toLowerCase() === sender &&
-    m.providerMessageId && (m.status === 'aceptado_proveedor' || m.status === 'entrega_confirmada') && input.references.includes(m.providerMessageId)));
+    m.providerMessageId && (m.status === 'aceptado_proveedor' || m.status === 'entrega_confirmada');
+  const directMatch = conversations.find(c => c.messages.some(m => related(c, m) && input.references.includes(m.providerMessageId)));
+  const subject = typeof input.subject === 'string' ? input.subject.trim() : '';
+  const automatic = isAutomaticNotice(input.text) || isReferralAcknowledgement(input.text);
+  const separateReplies = !directMatch && !input.references.length && !automatic && replyLikeSubject.test(subject)
+    ? conversations.filter(c => c.campaignId && db.getApplicationById(c.appId)?.campaignsAllowed && c.messages.some(m => {
+      if (!related(c, m) || m.replyToProviderId || m.emailFailureAt) return false;
+      const acceptedAt = Date.parse(m.acceptedAt || m.sentAt || '');
+      return acceptedAt <= receivedAt && receivedAt - acceptedAt <= replyWindow;
+    }))
+    : [];
+  const conv = directMatch || (separateReplies.length === 1 ? separateReplies[0] : undefined);
   if (!conv) throw new Error('La respuesta no corresponde a un envío registrado.');
-  if (db.getConversations().some(c => c.messages.some(m => m.providerMessageId === input.messageId))) return { success:true, duplicate:true };
   const contact = db.getContactById(conv.contactId)!, app = db.getApplicationById(conv.appId)!;
   const optIn = /^WHATSAPP OK (\+[1-9]\d{9,14})$/i.exec(input.text);
   const invitation = optIn && conv.messages.find(m => m.channel === 'email' && m.direction === 'outbound' &&
@@ -367,19 +393,29 @@ export function importCommercialReply(input: any) {
     input.references.includes(m.providerMessageId));
   const optedIn = Boolean(optIn && invitation && registerWhatsAppRequest(contact, conv, invitation, optIn[1], input.messageId));
   db.addMessageToConversation(conv.id, { conversationId:conv.id, direction:'inbound', channel:'email', content:input.text, providerMessageId:input.messageId, status:'enviado' });
-  if (isAutomaticNotice(input.text) || isReferralAcknowledgement(input.text)) return {success:true, decision:'acknowledgement'};
+  if (automatic) return {success:true, decision:'acknowledgement'};
   if (optedIn) return {success:true, decision:'whatsapp_opt_in'};
   const decision = replyDecision(input.text, app, contact.country);
-  if (decision.kind === 'unsubscribe') { for (const record of db.getContacts().filter(c => c.email.trim().toLowerCase() === contact.email.trim().toLowerCase())) { record.permission = 'revocado'; record.status = 'baja_solicitada'; record.nextFollowUpDate = null; } conv.requiresHumanIntervention = false; }
-  else if (decision.kind === 'answer' && db.getMonthlyGoal().answerEmail && !conv.requiresHumanIntervention) {
+  if (decision.kind === 'unsubscribe') {
+    const unsubscribed = db.getContacts().filter(c => c.email.trim().toLowerCase() === contact.email.trim().toLowerCase());
+    const unsubscribedIds = new Set(unsubscribed.map(record => record.id));
+    for (const record of unsubscribed) { record.permission = 'revocado'; record.status = 'baja_solicitada'; record.nextFollowUpDate = null; }
+    const affected = new Set(conversations.filter(c => unsubscribedIds.has(c.contactId)).map(c => c.id));
+    for (const task of db.getTasks()) {
+      if (task.relatedId && affected.has(task.relatedId) && task.replyReceivedAt && task.status === 'pendiente') task.status = 'cancelada';
+    }
+    conv.requiresHumanIntervention = false;
+  }
+  else if (directMatch && decision.kind === 'answer' && db.getMonthlyGoal().answerEmail && !conv.requiresHumanIntervention) {
     conv.messages.push({ id:randomUUID(), conversationId:conv.id, direction:'outbound', channel:'email', content:decision.text, replyToProviderId:input.messageId, status:'preparado', reviewStatus:'approved', reviewedAt:new Date().toISOString(), reviewedBy:'Regla comercial: catálogo verificado', approvedRecipient:sender, createdAt:new Date().toISOString() });
   } else {
     conv.requiresHumanIntervention = true;
-    if (decision.kind === 'purchase') db.convertContactToClient(contact.id);
-    const reason = 'reason' in decision ? decision.reason : 'Revisar y responder al interesado.';
-    db.saveTask({ id:`reply-${hash(input.messageId).slice(0,24)}`, title:`Responder a ${contact.orgName} · ${app.name}`, description:reason || 'Revisar consulta.', priority:'alta', category:'intervencion_ia', relatedType:'conversacion', relatedId:conv.id, dueDate:null, status:'pendiente', createdAt:new Date().toISOString() });
+    if (directMatch && decision.kind === 'purchase') db.convertContactToClient(contact.id);
+    const reason = !directMatch ? 'El contacto escribió en un hilo nuevo. Revisá su consulta y respondé desde Conversaciones.'
+      : 'reason' in decision ? decision.reason : 'Revisar y responder al interesado.';
+    db.saveTask({ id:replyTaskId(input.messageId), title:`Responder a ${contact.orgName} · ${app.name}`, description:reason || 'Revisar consulta.', priority:'alta', category:'intervencion_ia', relatedType:'conversacion', relatedId:conv.id, dueDate:accountingDay(new Date(receivedAt + 3 * 86_400_000)), replyReceivedAt:new Date(receivedAt).toISOString(), status:'pendiente', createdAt:new Date(now).toISOString() }, false);
   }
-  db.save(); return { success:true, decision:decision.kind };
+  db.save(); return { success:true, decision:!directMatch && decision.kind !== 'unsubscribe' ? 'human' : decision.kind };
 }
 // Daily owner-only activity digest, sourced exclusively from persisted records.
 export function dailyCommercialDigest(day: string, sender: string) {
@@ -461,7 +497,14 @@ export function registerCommercialEmailRoutes(app: Express) {
         case 'routing': {
           worker(data.workerId);
           const contactsById = new Map(db.getContacts().map(c => [c.id, c]));
-          return res.json({threads:db.getConversations().flatMap(c => c.messages.filter(m => m.direction === 'outbound' && m.channel === 'email' && m.providerMessageId && (m.status === 'aceptado_proveedor' || m.status === 'entrega_confirmada' || legacyBounce(m))).map(m => ({id:m.providerMessageId, from: m.approvedRecipient || contactsById.get(c.contactId)?.email.trim().toLowerCase()})))});
+          const cutoff = Date.now() - replyWindow;
+          const threads = db.getConversations().flatMap(c => c.messages.filter(m => m.direction === 'outbound' && m.channel === 'email' && m.providerMessageId &&
+            (m.status === 'aceptado_proveedor' || m.status === 'entrega_confirmada' || legacyBounce(m))).map(m => ({
+            id:m.providerMessageId, from: (m.approvedRecipient || contactsById.get(c.contactId)?.email)?.trim().toLowerCase(),
+            recentPromotion: Boolean(c.campaignId && !m.replyToProviderId && !m.emailFailureAt &&
+              (m.status === 'aceptado_proveedor' || m.status === 'entrega_confirmada') && Date.parse(m.acceptedAt || m.sentAt || '') >= cutoff) || undefined,
+          })));
+          return res.json({threads});
         }
         case 'inbox-review': {
           const status = worker(data.workerId);

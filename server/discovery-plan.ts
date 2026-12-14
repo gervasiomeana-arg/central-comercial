@@ -31,7 +31,7 @@ export function repairDiscoveryPlan(c:Campaign,app:Application){
  delete c.researchNextAttemptAt;delete c.researchSearchFallbackQuery;
  return true;
 }
-export function searchRequest(query:string,country:string,html=false){
+export function searchRequest(query:string,country:string,html=false,languageOverride?: string){
  const markets:Record<string,[string,string]>={
   argentina:['es-AR','ar-es'],brasil:['pt-BR','br-pt'],mexico:['es-MX','mx-es'],chile:['es-CL','cl-es'],
   uruguay:['es-UY','ar-es'],paraguay:['es-PY','ar-es'],colombia:['es-CO','co-es'],peru:['es-PE','pe-es'],bolivia:['es-BO','ar-es'],
@@ -40,9 +40,9 @@ export function searchRequest(query:string,country:string,html=false){
  };
  const entry=marketFor(country);
  const usSpanish = bilingualUsMarket(country) && /\b(?:en espanol|contacto|servicios|club voley|entrenador de voleibol|fundacion privada|asociacion de|clinica privada)\b/.test(normalize(query));
- const language=(usSpanish ? 'es' : marketLanguage(country)).split('-')[0];
+ const language=(usSpanish ? 'es' : languageOverride || marketLanguage(country)).split('-')[0];
  const languageMarkets: Record<string,string> = { en:'en-US', fr:'fr-CA', nl:'nl-NL', es:'es-US' };
- const market=(bilingualUsMarket(country) ? [usSpanish ? 'es-US' : 'en-US', usSpanish ? 'us-es' : 'us-en'] as [string, string] : undefined) || markets[normalize(country)] || (entry && internationalMarket(country) ? [language + '-' + entry.iso, (entry.iso === 'GB' ? 'uk' : entry.iso.toLowerCase()) + '-' + language] : undefined) ||[entry && ['US','CA','ES'].includes(entry.iso)?language+'-'+entry.iso:languageMarkets[language]||'en-US','wt-wt'];
+ const market=(bilingualUsMarket(country) ? [usSpanish ? 'es-US' : 'en-US', usSpanish ? 'us-es' : 'us-en'] as [string, string] : undefined) || markets[normalize(country)] || (entry && internationalMarket(country) ? [language + '-' + entry.iso, (entry.iso === 'GB' ? 'uk' : entry.iso.toLowerCase()) + '-' + language] : undefined) ||[entry ? language+'-'+entry.iso : languageMarkets[language]||'en-US','wt-wt'];
  const url=new URL(html?'https://html.duckduckgo.com/html/':'https://www.bing.com/search');
  url.searchParams.set('q',query);
  if(html)url.searchParams.set('kl',market[1]);else{const cc=market[0].split('-')[1];if(cc)url.searchParams.set('cc',cc);url.searchParams.set('mkt',market[0]);url.searchParams.set('setlang',market[0]);}

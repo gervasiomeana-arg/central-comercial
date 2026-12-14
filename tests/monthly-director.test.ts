@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { directorEmailOnlyMarket, directorMarkets } from '../server/campaign-markets.js';
 
 test('monthly director creates its own campaigns, persists limits, excludes development and keeps the pilot separate', async () => {
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'cc-director-'));
@@ -16,14 +17,17 @@ test('monthly director creates its own campaigns, persists limits, excludes deve
   db.startMonthlyDirector();
   let report=db.getAutonomousRunReport(true);
   assert.equal(report.run,null);assert.equal(report.director?.target,5);assert.equal(report.director?.dailyLimit,0);
-  assert.equal(report.director?.campaigns.length,ready.filter(a=>a.slug!=='funeraria').length);
+  assert.equal(report.director?.campaigns.length,ready.filter(a=>a.slug!=='funeraria').length * directorMarkets.length + 2);
   const campaigns=db.getCampaigns().filter(c=>db.campaignInActiveRun(c.id));
-  assert.ok(campaigns.every(c=>c.intelligenceEnabled&&c.channels.includes('email')&&c.channels.includes('whatsapp')&&!c.maxContacts));
+  const standard = campaigns.filter(c=>!c.funeralShiftPilot);
+  assert.equal(campaigns.filter(c=>c.funeralShiftPilot).length,1);
+  assert.ok(standard.every(c=>c.intelligenceEnabled&&c.channels.includes('email')&&!c.maxContacts));
+  assert.ok(campaigns.every(c=>c.channels.includes('whatsapp') !== directorEmailOnlyMarket(db.getApplicationById(c.appId), c.country)));
   assert.ok(campaigns.every(c=>ready.some(a=>a.id===c.appId)));
-  assert.ok(campaigns.every(c=>c.status==='activa'),'El director activado debe marcar las campañas en ejecución, no dejarlas en lista.');
-  assert.ok(report.director?.campaigns.every(c=>c.strategyReady&&c.strategySource==='Catálogo verificado'));
+  assert.ok(standard.every(c=>c.status==='activa'),'El director activado debe marcar las campañas en ejecución, no dejarlas en lista.');
+  assert.ok(report.director?.campaigns.filter(c=>standard.some(item=>item.id===c.id)).every(c=>c.strategyReady&&c.strategySource==='Catálogo verificado'));
   assert.ok(!report.blockers.some(b=>b.includes('OpenJarvis')));
-  assert.ok(campaigns.every(c=>c.catalogStrategy&&!c.intelligencePlanId));
+  assert.ok(standard.every(c=>c.catalogStrategy&&!c.intelligencePlanId));
   db.startMonthlyDirector();assert.equal(db.getCampaigns().filter(c=>db.campaignInActiveRun(c.id)).length,campaigns.length);
   const {researchGoalProspects}=await import('../server/prospect-research.js');
   const {claimCommercialEmail,completeCommercialEmail}=await import('../server/commercial-email.js');

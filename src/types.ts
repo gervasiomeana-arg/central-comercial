@@ -399,6 +399,7 @@ export interface CommercialTask {
   relatedType?: 'contacto' | 'pago' | 'conversacion' | 'campaña' | 'conector';
   relatedId?: string;
   dueDate: string | null;
+  replyReceivedAt?: string;
   status: 'pendiente' | 'completada' | 'cancelada';
   createdAt: string;
 }

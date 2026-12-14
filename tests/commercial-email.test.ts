@@ -74,7 +74,26 @@ test('commercial email lifecycle persists attempts, stops repeats, routes verifi
     completeCommercialEmail({...answer,workerId:'test-worker',outcome:'unknown',response:'timeout'});assert.equal(claimCommercialEmail('test-worker',now),null,'unknown outcomes never resend');
     importCommercialReply({messageId:'<payment@test>',from:'info@club.test',references:[job.providerMessageId],text:'Ya pagué, adjunto comprobante.'});
     assert.ok(db.getTasks().some((t:any)=>t.relatedId===conv.id&&t.status==='pendiente'));assert.equal(db.getPayments().filter((p:any)=>p.status==='confirmado').length,0);assert.equal(db.getSalesGoalReport().achieved,0);
+    const promoted = conv.messages.find((m:any) => m.id === job.messageId);
+    const acceptedAt = promoted.acceptedAt;
+    promoted.acceptedAt = new Date(now.getTime() - 4 * 86_400_000).toISOString();
+    const separate = {messageId:'<club-new-thread@test>', from:'info@club.test', references:[],
+      subject:'Reply to Initial Volleyball Inquiry', text:'Gracias, ¿cómo funciona la demo?',
+      receivedAt:new Date(now.getTime() - 3 * 86_400_000).toISOString()};
+    assert.throws(() => importCommercialReply({...separate, subject:'Boletín de diciembre'}));
+    const ambiguous = {...conv, id:'ambiguous', messages:[{...promoted, providerMessageId:'<other-promotion@test>'}]};
+    db.getRaw().conversations.push(ambiguous);
+    assert.throws(() => importCommercialReply({...separate}));
+    db.getRaw().conversations.pop();
+    assert.equal(importCommercialReply({...separate}).decision, 'human');
+    assert.equal(importCommercialReply({...separate}).duplicate, true);
+    const reminder = db.getTasks().find((task:any) => task.replyReceivedAt === separate.receivedAt);
+    assert.equal(reminder?.status, 'pendiente');
+    assert.ok(reminder?.dueDate);
+    assert.equal(conv.messages.some((m:any) => m.replyToProviderId === separate.messageId), false);
+    promoted.acceptedAt = acceptedAt;
     importCommercialReply({messageId:'<stop@test>',from:'info@club.test',references:[job.providerMessageId],text:'BAJA'});assert.equal(db.getContactById('research-contact').permission,'revocado');assert.equal(claimCommercialEmail('test-worker',now),null);
+    assert.equal(reminder?.status, 'cancelada');
     assert.equal(recordCommercialBounce({ references: [job.providerMessageId], recipient: 'other@club.test', status: '5.1.1' }).matched, false);
     assert.equal(recordCommercialBounce({ references: [job.providerMessageId], recipient: job.recipient, status: '4.2.2' }).matched, false);
     const bounce = { references: [job.providerMessageId], recipient: job.recipient, status: '5.1.1' };
