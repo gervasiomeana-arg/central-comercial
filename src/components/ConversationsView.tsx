@@ -122,6 +122,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const replyText = activeId ? replyDrafts[activeId] || '' : '';
   const setReplyText = (value:string) => { if(activeId) setReplyDrafts(previous=>({...previous,[activeId]:value})); };
   const activeTasks = tasks.filter(t=>t.relatedType==='conversacion' && t.relatedId===activeId && t.status==='pendiente');
+  const pendingReply = activeTasks.filter(task => task.replyReceivedAt)
+    .sort((a, b) => a.replyReceivedAt!.localeCompare(b.replyReceivedAt!))[0];
+  const replyAge = pendingReply?.replyReceivedAt
+    ? Math.floor((Date.now() - Date.parse(pendingReply.replyReceivedAt)) / 86_400_000)
+    : 0;
   useEffect(()=>{setAiSuggestion(null);setFeedback('');setReplyError('');},[activeId]);
 
   // Handle requesting AI response suggestion
@@ -362,6 +367,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
 
               {activeConv.requiresHumanIntervention && activeConv.messages.some(m=>m.direction==='inbound') && <section className="cc-inbox-owner-card">
                 <div><p className="cc-eyebrow">NECESITA TU CRITERIO</p><h2>Una consulta para vos</h2></div>
+                {replyAge >= 3 && <p><strong>Recibiste una respuesta hace {replyAge} días. ¿Querés contestarle?</strong></p>}
                 <p>{activeTasks[0]?.description || activeConv.adminNote || 'Revisá el último mensaje y prepará una respuesta para este interesado.'}</p>
                 {onResolve && <button className="cc-text-button" disabled={isResolving} onClick={handleResolve}>{isResolving?'Guardando…':'Marcar consulta revisada'}</button>}
                 <small>Marcarla revisada no confirma pagos ni acredita entrega de mensajes.</small>

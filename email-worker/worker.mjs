@@ -198,6 +198,12 @@ async function read(){
     state.uid = upper;
     save();
   }
+  if (state.replyReviewValidity !== validity) {
+    const first = Math.max(1, state.uid - 149);
+    if (first <= state.uid) await readMessages(`${first}:${state.uid}`, threads, 'separate-replies');
+    state.replyReviewValidity = validity;
+    save();
+  }
   if (state.bounceReview?.validity === validity) {
     const uids = state.bounceReview.uids.slice(0, 12);
     try {
@@ -254,19 +260,25 @@ async function reviewArchivedBounces(threads) {
     console.error('Revisión de devoluciones fuera de Recibidos pendiente:', error.message);
   }
 }
-async function readMessages(range, threads, onlyBounces = false) {
+async function readMessages(range, threads, only = false) {
   const pending=[];
+  const recentSenders = new Set(threads.filter(thread => thread.recentPromotion).map(thread => thread.from).filter(Boolean));
   // Collect first. Never run another IMAP command inside the fetch iterator.
   for await(const message of imap.fetch(range,{uid:true,headers:['message-id','in-reply-to','references','auto-submitted','content-type'],envelope:true,size:true,internalDate:true},{uid:true})){
     const headers=message.headers?.toString('utf8')||'', from=message.envelope?.from?.[0]?.address?.toLowerCase();
-    const refs=headers.match(/<[^<>\r\n]+>/g)||[];
-    const automatic=/auto-submitted:\s*(?!no\b)/i.test(headers);
-    if (message.size > 1000000) continue;
     const unfolded = headers.replace(/\r?\n[ \t]+/g, ' ');
+    const refs = (unfolded.match(/^(?:references|in-reply-to):[^\r\n]*/gim) || []).join(' ').match(/<[^<>\r\n]+>/g) || [];
+    const autoSubmitted = /^auto-submitted:[ \t]*([^\r\n]+)/im.exec(unfolded)?.[1].trim();
+    const automatic = Boolean(autoSubmitted && !/^no(?:\s|;|$)/i.test(autoSubmitted));
+    if (message.size > 1000000) continue;
     const dsn = /^content-type:\s*multipart\/report[^\r\n]*report-type\s*=\s*"?delivery-status/im.test(unfolded) &&
       /^(mailer-daemon|postmaster)@/i.test(from || '');
-    if (dsn || (!onlyBounces && !automatic && threads.some(t => t.from === from && refs.includes(t.id)))) {
-      pending.push({ uid: message.uid, from, refs, headers, dsn, reportedAt:message.internalDate });
+    const subject = message.envelope?.subject?.trim() || '';
+    const directedReply = !only && threads.some(t => t.from === from && refs.includes(t.id));
+    const separateReply = only !== true && !refs.length && recentSenders.has(from) &&
+      /^(re\s*:|reply to\b|respuesta a\b|r[eé]ponse [aà]\b|resposta (a|para)\b)/i.test(subject);
+    if ((dsn && only !== 'separate-replies') || (!automatic && (directedReply || separateReply))) {
+      pending.push({ uid: message.uid, from, refs, headers, dsn, subject, reportedAt:message.internalDate });
     }
   }
   const bounces = [];
@@ -281,7 +293,7 @@ async function readMessages(range, threads, onlyBounces = false) {
       })));
     } else if (mail.messageId && mail.text?.trim()) {
       try {
-        await api('inbound', { from:entry.from, messageId:mail.messageId, references:entry.refs, text:mail.text.slice(0,30000), automatic:false });
+        await api('inbound', { from:entry.from, messageId:mail.messageId, references:entry.refs, text:mail.text.slice(0,30000), subject:entry.subject, receivedAt:entry.reportedAt, automatic:false });
       } catch (error) {
         if (error.status !== 400) throw error;
         console.error('Una respuesta requiere revisión manual. Se conserva en el buzón.');

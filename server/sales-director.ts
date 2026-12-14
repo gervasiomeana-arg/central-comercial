@@ -6,11 +6,11 @@ import {usableContactEmail} from '../src/email-policy.js';
 import {commercialInterest} from '../src/reply-intent.js';
 import {whatsappCampaignEligible} from '../src/whatsapp-policy.js';
 
-import { bilingualUsMarket, directorMarkets, internationalMarket, spanishAudienceRequired, campaignCountryAllowed, marketLanguage, marketSearchName, mexicoRegions, normalize, usMarketHubs } from './campaign-markets.js';
+import { bilingualUsMarket, directorMarkets, spanishAudienceRequired, campaignCountryAllowed, marketFor, marketLanguage, marketSearchName, mexicoRegions, normalize, usMarketHubs } from './campaign-markets.js';
 export { normalize } from './campaign-markets.js';
 
 // Give each application an opportunity before one with more drafts takes another turn.
-export function orderCommercialConversations(conversations: Conversation[], now: Date, history = conversations, channel?: 'email' | 'whatsapp', priority = (_conversation: Conversation) => 0) {
+export function orderCommercialConversations(conversations: Conversation[], now: Date, history = conversations, channel?: 'email' | 'whatsapp', priority = (_conversation: Conversation) => 0, appWeight = (_appId: string) => 1) {
   const day = accountingDay(now);
   const dayMidMs = Date.parse(`${day}T12:00:00Z`);
   const attempts = new Map<string, number>();
@@ -29,7 +29,8 @@ export function orderCommercialConversations(conversations: Conversation[], now:
     priorities.set(conversation.id, priority(conversation));
   }
   return [...conversations].sort((a, b) =>
-    (attempts.get(a.appId) || 0) - (attempts.get(b.appId) || 0) ||
+    (attempts.get(a.appId) || 0) / appWeight(a.appId) - (attempts.get(b.appId) || 0) / appWeight(b.appId) ||
+    appWeight(b.appId) - appWeight(a.appId) ||
     (priorities.get(b.id) || 0) - (priorities.get(a.id) || 0) ||
     a.createdAt.localeCompare(b.createdAt)
   );
@@ -135,8 +136,9 @@ export function researchQueriesFor(app: Application, country: string) {
       ];
     }
     const lang = clinicLanguage(country);
-    const segments = clinicSegments[lang];
-    return segments.map(segment => segment + ' ' + country);
+    const market = marketFor(country);
+    const name = lang === 'en' ? market?.englishName : lang === 'fr' ? market?.frenchName : country;
+    return clinicSegments[lang].map(segment => `${segment} ${name || country}`);
   }
   const language = marketLanguage(country), key = audienceKey(app);
   const market = marketSearchName(country);
@@ -237,7 +239,9 @@ const clinicLanguage = (country: string): keyof typeof clinicSegments => {
   const lang = marketLanguage(country);
   return lang === 'pt-BR' ? 'pt' : lang === 'fr' ? 'fr' : lang === 'es' && marketForClinicSpanish(country) ? 'es' : 'en';
 };
-const marketForClinicSpanish = (country: string) => spanishAudienceRequired(country) || ['argentina','mexico','espana','uruguay','paraguay','chile','colombia','peru','bolivia','ecuador','venezuela','costa rica','el salvador','guatemala','honduras','nicaragua','panama','cuba','republica dominicana'].includes(normalize(country));
+const marketForClinicSpanish = (country: string) => marketFor(country)?.language === 'es' || spanishAudienceRequired(country);
+export const campaignMarketLanguage = (app: Application, country: string) =>
+  app.slug === 'clinic-control-ai' ? clinicLanguage(country) : marketLanguage(country);
 const clinicSegments = {
  es: ['clinica privada contacto','centro medico privado contacto','consultorio dental contacto','centro rehabilitacion contacto'],
  en: ['private medical clinic contact','private medical centre contact','dental clinic contact','rehabilitation clinic contact'],
@@ -454,17 +458,18 @@ export function promotionalTemplate(app: Application, country: string) {
   return promotionalTemplateForLanguage(app, marketLanguage(country));
 }
 
-const clinicWorldMarkets = ['Alemania','Austria','Italia','Portugal','Francia','Reino Unido','Irlanda','Australia','Nueva Zelanda','Sudáfrica','Nigeria','Kenia','Ghana','Senegal','India','Pakistán','Bangladés','Singapur','Malasia','Filipinas','Japón','Corea del Sur','China','Indonesia','Tailandia','Vietnam','Emiratos Árabes Unidos','Arabia Saudita','Qatar','Israel','Turquía','Egipto','Marruecos','Túnez','Angola','Mozambique','Bélgica','Suiza','Países Bajos','Suecia','Noruega','Dinamarca','Finlandia','Polonia','Grecia','República Checa','Rumania','Hungría','Ucrania','Estados Unidos','Canadá','Brasil','España'];
 export function goalCampaigns(goal: MonthlySalesGoal, apps: Application[], existing: Campaign[], now = new Date()) {
   if (!goal.enabled || goal.targetClients <= 0 || accountingDay(now).slice(0, 7) !== goal.month) return [];
   const result: Campaign[] = [];
-  for (const app of apps.filter(a => a.status === 'lista' && a.campaignsAllowed)) for (const country of (app.slug === 'clinic-control-ai' ? [...new Set([...goal.countries, ...clinicWorldMarkets])] : goal.countries)) {
+  const existingIds = new Set(existing.map(campaign => campaign.id));
+  for (const app of apps.filter(a => a.status === 'lista' && a.campaignsAllowed)) for (const country of goal.countries) {
     if (!campaignCountryAllowed(app, country)) continue;
     const strategy = playbook(app); if (!strategy.segments.length) continue;
     const id = `goal-${goal.month}-${app.id}-${normalize(country).replace(/[^a-z0-9]+/g,'-')}`;
-    if (existing.some(c => c.id === id)) continue;
+    if (existingIds.has(id)) continue;
+    existingIds.add(id);
     const end = new Date(`${goal.month}-01T12:00:00Z`); end.setUTCMonth(end.getUTCMonth() + 1); end.setUTCDate(0);
-    result.push({ id, appId: app.id, name: `${app.name} · Objetivo ${goal.month}`, goalMonth: goal.month, objective: `Contribuir al objetivo conjunto de ${goal.targetClients} clientes nuevos con primer pago confirmado.`, country, language: app.slug === 'clinic-control-ai' ? clinicLanguage(country) : marketLanguage(country), segment: '', researchSegment: strategy.audience, researchQueryVersion: 2, researchQueries: researchQueriesFor(app,country), channels: ['email'], messageTemplate: promotionalTemplate(app, country), followUpTemplates: [], timezone: 'America/Argentina/Buenos_Aires', sendWindowStart: '00:00', sendWindowEnd: '23:59', dailyLimit: 0, startDate: accountingDay(now), endDate: end.toISOString().slice(0, 10), maxFollowUps: 0, followUpIntervalDays: 4, stopCriteria: ['respuesta_recibida', 'solicitud_baja', 'objetivo_alcanzado'], mode: 'automatico', status: 'lista', autoPrepare: true, autoSendEmail: goal.sendEmail, allowPublicEmail: true, stats: { contactsCount: 0, messagesPending: 0, messagesSent: 0, messagesFailed: 0, messagesUnknown: 0, responsesReceived: 0 }, createdAt: now.toISOString(), updatedAt: now.toISOString() });
+    result.push({ id, appId: app.id, name: `${app.name} · Objetivo ${goal.month}`, goalMonth: goal.month, objective: `Contribuir al objetivo conjunto de ${goal.targetClients} clientes nuevos con primer pago confirmado.`, country, language: campaignMarketLanguage(app, country), segment: '', researchSegment: strategy.audience, researchQueryVersion: 2, researchQueries: researchQueriesFor(app,country), channels: ['email'], messageTemplate: promotionalTemplate(app, country), followUpTemplates: [], timezone: 'America/Argentina/Buenos_Aires', sendWindowStart: '00:00', sendWindowEnd: '23:59', dailyLimit: 0, startDate: accountingDay(now), endDate: end.toISOString().slice(0, 10), maxFollowUps: 0, followUpIntervalDays: 4, stopCriteria: ['respuesta_recibida', 'solicitud_baja', 'objetivo_alcanzado'], mode: 'automatico', status: 'lista', autoPrepare: true, autoSendEmail: goal.sendEmail, allowPublicEmail: true, stats: { contactsCount: 0, messagesPending: 0, messagesSent: 0, messagesFailed: 0, messagesUnknown: 0, responsesReceived: 0 }, createdAt: now.toISOString(), updatedAt: now.toISOString() });
   }
   return result;
 }

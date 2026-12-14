@@ -4,12 +4,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import dns from 'node:dns/promises';
 import path from 'node:path';
-import { americanMarkets, directorMarkets, internationalMarket, mexicoRegions } from '../server/campaign-markets.js';
+import { americanMarkets, directorMarkets, commercialAppWeight, commercialMarketPriority, mexicoRegions } from '../server/campaign-markets.js';
 import { accountingDay } from '../src/ledger.js';
-import { createFuneralShiftPilot, defaultGoal, goalProgress, goalCampaigns, validateGoal } from '../server/sales-director.js';
+import { createFuneralShiftPilot, defaultGoal, goalProgress, goalCampaigns, orderCommercialConversations, validateGoal } from '../server/sales-director.js';
 import { commercialCatalog } from '../server/commercial-catalog.js';
 import { extractContact, fetchPublicText, searchLinks, publicAddress, publicUrl, contactLinks } from '../server/public-web.js';
-import type { Client, Contact, PaymentRecord } from '../src/types.js';
+import type { Client, Contact, Conversation, PaymentRecord } from '../src/types.js';
 const apps = commercialCatalog(), now = new Date('2026-11-12T15:00:00Z');
 
 test('November defaults to five clients; future months remain editable and inactive',()=>{
@@ -25,31 +25,49 @@ test('goal counts unique first paying clients; renewals, pending, duplicates and
 });
 test('director creates only ready apps, deduplicates, stops outside month and separates countries/languages',()=>{
   const goal={...defaultGoal('2026-11'),countries:['Argentina','Brasil','México']};const campaigns=goalCampaigns(goal,apps,[],now);
-  assert.equal(campaigns.filter(c=>c.appId!=='app-clinic-control-ai').length,10); assert.ok(campaigns.some(c=>c.appId==='app-clinic-control-ai' && c.country==='Alemania' && c.language==='de'));assert.ok(campaigns.every(c=>c.channels.join()==='email'));
+  assert.equal(campaigns.filter(c=>c.appId!=='app-clinic-control-ai').length,10); assert.ok(campaigns.some(c=>c.appId==='app-clinic-control-ai' && c.country==='Brasil' && c.language==='pt'));assert.ok(campaigns.every(c=>c.channels.join()==='email'));
   assert.ok(campaigns.filter(c=>c.country==='Brasil' && c.appId!=='app-clinic-control-ai').every(c=>c.language==='pt-BR'&&c.messageTemplate.includes('Olá')));
   assert.equal(goalCampaigns(goal,apps,campaigns,now).length,0);assert.equal(goalCampaigns(goal,apps,[],new Date('2026-12-01T15:00:00Z')).length,0);
 });
-test('el alcance cubre América y reserva Funeraria Control exclusivamente para México', async () => {
+test('prioriza el orden comercial y reserva oportunidades a las cinco aplicaciones', () => {
+  const order = ['open-voley', 'neuroplaneta', 'clinic-control-ai', 'funeraria', 'visibility-ai'];
+  const groups = [...order].reverse().map(slug => ({id:slug, appId:slug, createdAt:now.toISOString(), messages:[]} as unknown as Conversation));
+  const next = () => orderCommercialConversations(groups, now, groups, 'email', () => 0, commercialAppWeight)[0];
+  assert.equal(next().appId, 'open-voley');
+  const turns: string[] = [];
+  for (let i=0; i<15; i++) {
+    const candidate = next();
+    turns.push(candidate.appId);
+    candidate.messages.push({direction:'outbound', channel:'email', attemptedAt:now.toISOString()} as Conversation['messages'][number]);
+  }
+  assert.deepEqual(order.map(slug => turns.filter(turn => turn === slug).length), [5, 4, 3, 2, 1]);
+  assert.ok(commercialMarketPriority('visibility-ai', 'Uruguay') > commercialMarketPriority('visibility-ai', 'Estados Unidos'));
+  assert.ok(commercialMarketPriority('open-voley', 'Francia') > commercialMarketPriority('open-voley', 'Japón'));
+});
+test('el alcance es mundial y reserva Funeraria Control exclusivamente para México', async () => {
   const goal = { ...defaultGoal('2026-11'), countries: directorMarkets };
   validateGoal(goal);
   assert.equal(new Set(americanMarkets).size, 35);
   assert.equal(new Set(mexicoRegions).size, 32);
   const campaigns = goalCampaigns(goal, apps, [], now);
-  assert.equal(campaigns.filter(c=>c.appId!=='app-clinic-control-ai').length, 109 + 2 * directorMarkets.filter(internationalMarket).length);
+  assert.equal(campaigns.filter(c=>c.appId!=='app-clinic-control-ai').length, 3 * directorMarkets.length + 1);
   for (const app of apps.filter(a=>a.slug!=='clinic-control-ai')) {
     const countries = campaigns.filter(c => c.appId === app.id).map(c => c.country);
-    assert.deepEqual(countries, app.slug === 'funeraria' ? ['México'] : app.slug === 'visibility-ai' ? directorMarkets.filter(country => !internationalMarket(country)) : directorMarkets);
+    assert.deepEqual(countries, app.slug === 'funeraria' ? ['México'] : directorMarkets);
   }
   for (const [country, language] of [['Reino Unido', 'en'], ['Francia', 'fr'], ['Bélgica', 'fr']] as const) {
     const expanded = campaigns.filter(c => c.country === country && c.appId !== 'app-clinic-control-ai');
-    assert.equal(expanded.length, 2);
+    assert.equal(expanded.length, 3);
     for (const campaign of expanded) {
       assert.equal(campaign.language, language);
       assert.equal(campaign.allowPublicEmail, true);
-      assert.ok(campaign.messageTemplate.includes(`?lang=${language}`));
+      if (campaign.appId !== 'app-visibility-ai') assert.ok(campaign.messageTemplate.includes(`?lang=${language}`));
       assert.ok(campaign.researchQueries?.every(query => query.includes(language === 'en' ? 'United Kingdom' : country === 'Bélgica' ? 'Belgique' : 'France')));
     }
   }
+  assert.ok(campaigns.some(c => c.appId === 'app-clinic-control-ai' && c.country === 'Alemania' && c.language === 'de'));
+  assert.ok(campaigns.some(c => c.appId === 'app-clinic-control-ai' && c.country === 'India' && c.language === 'en'));
+  assert.ok(campaigns.some(c => c.appId === 'app-open-voley' && c.country === 'Japón' && c.language === 'en'));
   const neuro = apps.find(app => app.slug === 'neuroplaneta')!;
   assert.equal(extractContact('<html lang="nl"><h1>École privée</h1>info@fixture.be</html>', 'https://fixture.be', neuro, 'Bélgica', now), null);
   assert.equal(extractContact('<html lang="fr"><h1>École privée</h1>info@fixture.be</html>', 'https://fixture.be', neuro, 'Bélgica', now)?.language, 'fr');
@@ -159,7 +177,7 @@ test('el iniciador retoma la cola con una base que ya consumió las 24 consultas
   assert.notEqual(db.getResearchState().status, 'quota');
   db.processSalesDirector();
   const scheduled = db.getCampaigns().filter(item => db.campaignInActiveRun(item.id));
-  assert.equal(scheduled.filter(c=>c.appId!=='app-clinic-control-ai').length, 3 * directorMarkets.length + 2 - directorMarkets.filter(internationalMarket).length);
+  assert.equal(scheduled.filter(c=>c.appId!=='app-clinic-control-ai').length, 3 * directorMarkets.length + 2);
   assert.deepEqual(scheduled.filter(item => item.appId === 'app-funeraria').map(item => item.country), ['México', 'México']);
   assert.equal(db.getCampaignById(funeralOutsideMexico.id)?.status, 'pausada');
 
