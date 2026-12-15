@@ -40,12 +40,20 @@ export function LocalLiveWorkPanel() {
 
 export function LiveWorkPanel({runtime}: {runtime?: LocalRuntimeState | null}) {
   const [now, setNow] = useState(Date.now);
+  const [arrival, setArrival] = useState(() => ({ key: '', at: Date.now() }));
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 15000);
     return () => clearInterval(timer);
   }, []);
+  const arrivalKey = `${runtime?.online ? 1 : 0}:${runtime?.reportAt ?? ''}:${runtime?.receivedAt ?? ''}`;
+  useEffect(() => {
+    setArrival({ key: arrivalKey, at: Date.now() });
+  }, [arrivalKey]);
   const reportAt = runtime?.reportAt ?? runtime?.lastSeenAt;
-  const stale = !runtime?.online || !runtime.reportAt || runtime.reportUnavailable || now - runtime.reportAt >= 90000;
+  const effectiveNow = runtime?.receivedAt
+    ? runtime.receivedAt + (arrival.key === arrivalKey ? Math.max(0, now - arrival.at) : 0)
+    : now;
+  const stale = !runtime?.online || !runtime.reportAt || runtime.reportUnavailable || effectiveNow - runtime.reportAt >= 90000;
   const work = runtime?.activity?.work;
   const source = runtime === undefined ? 'Leyendo el estado de la PC' : stale ? 'Sin datos recientes de la PC' :
     !work ? 'Esta versión aún no informó actividad' : 'Reporte reciente de la PC';
@@ -61,7 +69,7 @@ export function LiveWorkPanel({runtime}: {runtime?: LocalRuntimeState | null}) {
     {work ? <div className="cc-live-grid">
       {work.tasks.map(task => {
         const { label, icon: Icon } = lanes[task.lane];
-        const stalled = task.phase === 'working' && task.startedAt && now - Date.parse(task.startedAt) >= 120000;
+        const stalled = task.phase === 'working' && task.startedAt && effectiveNow - Date.parse(task.startedAt) >= 120000;
         const phase = stale ? 'waiting' : stalled ? 'stalled' : task.phase;
         const since = task.startedAt && time.format(Date.parse(task.startedAt));
         return <article key={task.lane} data-phase={phase} className="cc-live-task">

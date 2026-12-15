@@ -14,58 +14,34 @@
   },
   "queue": [
     {
-      "url": "https://ar.linkedin.com/jobs/view/atenci%C3%B3n-al-cliente-en-espa%C3%B1ol-remoto-at-diluu-4321128431",
-      "target": "remoto_es",
-      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
-      "retryAt": 1797157760689
-    },
-    {
-      "url": "https://ar.linkedin.com/jobs/view/agente-de-atenci%C3%B3n-al-cliente-con-gallego-remoto-at-remoat-teams-4481307351",
-      "target": "remoto_es",
-      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
-      "retryAt": 1797157760689
-    },
-    {
-      "url": "https://ar.linkedin.com/jobs/view/agente-de-atenci%C3%B3n-al-cliente-con-catal%C3%A1n-valenciano-gallego-o-euskera-remoto-at-remoat-teams-4481305533",
-      "target": "remoto_es",
-      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
-      "retryAt": 1797157760689
-    },
-    {
-      "url": "https://ar.linkedin.com/jobs/view/representa-atenci%C3%B3n-al-cliente-remoto-at-epicluxevacations-4412249002",
-      "target": "remoto_es",
-      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
-      "retryAt": 1797157760689
-    },
-    {
       "url": "https://ar.linkedin.com/jobs/view/atenci%C3%B3n-al-cliente-data-entry-remoto-argentina-at-the-wise-skill-3995540528",
       "target": "remoto_es",
       "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
-      "retryAt": 1797157760689
+      "retryAt": 1797347501927
     },
     {
       "url": "https://ar.linkedin.com/jobs/view/asistente-virtual-biling%C3%BCe-espa%C3%B1ol-e-ingl%C3%A9s-%E2%80%93-ventas-y-atenci%C3%B3n-al-cliente-at-ccs-llc-4474405008",
       "target": "remoto_es",
       "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
-      "retryAt": 1797157760689
+      "retryAt": 1797347501927
     },
     {
       "url": "https://ar.linkedin.com/jobs/view/atenci%C3%B3n-al-cliente-100%25-remoto-at-firme-broker-de-seguros-4459201351",
       "target": "remoto_es",
       "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
-      "retryAt": 1797157760689
+      "retryAt": 1797347501927
     },
     {
       "url": "https://ar.linkedin.com/jobs/view/asistente-administrativo-remoto-at-koominx-4466517583",
       "target": "remoto_es",
       "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
-      "retryAt": 1797157760689
+      "retryAt": 1797347501927
     },
     {
       "url": "https://ar.linkedin.com/jobs/view/agente-de-atenci%C3%B3n-al-cliente-%E2%80%93-remoto-at-welcs-welcome-solutions-4253937136",
       "target": "remoto_es",
       "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
-      "retryAt": 1797157760689
+      "retryAt": 1797347501927
     }
   ],
   "seenUrls": [
@@ -471,11 +447,15 @@
     "remotojob.com/habilidad/atencion-al-cliente",
     "jobtoday.com/es/trabajos-teletrabajo-atencion-al-cliente",
     "infojobs.net/ofertas-trabajo/empleo-remoto-administrativo",
-    "ar.linkedin.com/jobs/view/operador-a-de-atenci%C3%B3n-al-cliente-espa%C3%B1ol-%E2%80%93-alem%C3%A1n-freelance-part-time-remoto-at-domus-global-4403239516"
+    "ar.linkedin.com/jobs/view/operador-a-de-atenci%C3%B3n-al-cliente-espa%C3%B1ol-%E2%80%93-alem%C3%A1n-freelance-part-time-remoto-at-domus-global-4403239516",
+    "ar.linkedin.com/jobs/view/atenci%C3%B3n-al-cliente-en-espa%C3%B1ol-remoto-at-diluu-4321128431",
+    "ar.linkedin.com/jobs/view/agente-de-atenci%C3%B3n-al-cliente-con-gallego-remoto-at-remoat-teams-4481307351",
+    "ar.linkedin.com/jobs/view/agente-de-atenci%C3%B3n-al-cliente-con-catal%C3%A1n-valenciano-gallego-o-euskera-remoto-at-remoat-teams-4481305533",
+    "ar.linkedin.com/jobs/view/representa-atenci%C3%B3n-al-cliente-remoto-at-epicluxevacations-4412249002"
   ],
   "pagesReviewed": 278,
-  "lastRunAt": "2026-12-13T10:00:55.177Z",
-  "lastOutcome": "URL descartada sin acceso (https://ar.linkedin.com/jobs/view/operador-a-de-atenci%C3%B3n-al-cliente-espa%C3%B1ol-%E2%80%93-alem%C3%A1n-freelance-part-time-remoto-at-domus-global-4403239516) para no obstruir la cola.",
+  "lastRunAt": "2026-12-15T14:42:22.185Z",
+  "lastOutcome": "Espera temporal solicitada por https://ar.linkedin.com/jobs/view/agente-de-atenci%C3%B3n-al-cliente-%E2%80%93-remoto-at-welcs-welcome-solutions-4253937136.",
   "applications": [
     {
       "id": "job-adaa23a9-53db-4aee-b1a6-e8d43b519210",

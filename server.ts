@@ -22,6 +22,7 @@ import {registerCommercialWhatsAppRoutes} from './server/commercial-whatsapp.js'
 import {configureIntelligence,applyStrategy} from './server/intelligence-cycle.js';
 import {whatsappStatus} from './server/commercial-whatsapp.js';
 import {campaignWhatsAppPaused,whatsappCampaignEligible,whatsappPhone} from './src/whatsapp-policy.js';
+import {campaignEmailDeliveryHolds} from './src/email-policy.js';
 import {localRequestAllowed} from './server/local-boundary.js';
 import { reviewEmailDraft, DraftReviewError } from './server/draft-review.js';
 import express from 'express';
@@ -101,43 +102,79 @@ app.get('/api/local-runtime/report',(req,res)=>{
   const jarvisState = jarvis.status();
   const schedulerState = db.getSchedulerState();
   const allCampaigns = db.getCampaigns();
-  const campaigns = allCampaigns.filter(c => db.campaignInActiveRun(c.id));
+  const apps = db.getApplications();
+  const appsById = new Map(apps.map(a => [a.id, a]));
+  const goal = db.getMonthlyGoal();
+  const goalCountries = new Set(goal.countries);
+  const campaigns = allCampaigns.filter(c => db.isCampaignInActiveRun(c, goal, appsById.get(c.appId), goalCountries));
   const activeCampaignIds = new Set(campaigns.map(c => c.id));
   const planningCampaigns = campaigns.filter(c => c.intelligenceEnabled && ['lista','activa','bloqueada_por_configuracion'].includes(c.status));
   const conversations = db.getConversations();
-  const pendingPromotions = conversations.reduce((total, conversation) => {
-    if (!conversation.campaignId || !activeCampaignIds.has(conversation.campaignId)) return total;
-    return total + conversation.messages.filter(message => message.direction === 'outbound' &&
-      !message.replyToProviderId && ['preparado', 'pendiente'].includes(message.status) &&
-      message.reviewStatus !== 'rejected' && !message.replacementMessageId).length;
-  }, 0);
   const now = new Date();
-  const recentCutoff = now.getTime() - 7 * 86400000;
-  const outbound = conversations.flatMap(c => c.messages).filter(m => m.direction === 'outbound');
-  const byId = new Map(outbound.map(m => [m.id, m]));
-  const bounced = outbound.filter(m => m.channel === 'email' && m.status === 'fallido' &&
-    m.emailFailureAt && Date.parse(m.emailFailureAt) >= recentCutoff && Date.parse(m.emailFailureAt) <= now.getTime() && !m.replyToProviderId);
-  const retries = bounced.flatMap(m => {
-    const retry = m.replacementMessageId && byId.get(m.replacementMessageId);
-    return retry ? [retry] : [];
-  });
-  const accepted = retries.filter(m => ['aceptado_proveedor', 'entrega_confirmada'].includes(m.status) && m.serviceConfirmationId);
-  const delivery = {
-    emailBounces: bounced.length,
-    pendingRetries: retries.filter(m => ['preparado', 'pendiente', 'envio_intentado'].includes(m.status) && m.reviewStatus !== 'rejected').length,
-    acceptedEmailRetries: accepted.filter(m => m.channel === 'email').length,
-    acceptedWhatsAppRetries: accepted.filter(m => m.channel === 'whatsapp').length,
-    failedRetries: retries.filter(m => ['fallido', 'resultado_desconocido'].includes(m.status)).length,
-  };
-  const apps = db.getApplications();
+  const nowMs = now.getTime();
+  const recentCutoff = nowMs - 7 * 86400000;
+  let pendingPromotions = 0;
+  const outboundById = new Map<string, typeof conversations[number]['messages'][number]>();
+  const bounced: Array<typeof conversations[number]['messages'][number]> = [];
+  const convsByApp = new Map<string, typeof conversations>();
+  for (const conversation of conversations) {
+    let list = convsByApp.get(conversation.appId);
+    if (!list) {
+      list = [];
+      convsByApp.set(conversation.appId, list);
+    }
+    list.push(conversation);
+    const activeConv = Boolean(conversation.campaignId && activeCampaignIds.has(conversation.campaignId));
+    for (const message of conversation.messages) {
+      if (message.direction !== 'outbound') continue;
+      outboundById.set(message.id, message);
+      if (activeConv && !message.replyToProviderId && ['preparado', 'pendiente'].includes(message.status) &&
+          message.reviewStatus !== 'rejected' && !message.replacementMessageId) {
+        pendingPromotions++;
+      }
+      if (message.channel === 'email' && message.status === 'fallido' &&
+          message.emailFailureAt && !message.replyToProviderId) {
+        const failureMs = Date.parse(message.emailFailureAt);
+        if (failureMs >= recentCutoff && failureMs <= nowMs) bounced.push(message);
+      }
+    }
+  }
+  let pendingRetries = 0;
+  let acceptedEmailRetries = 0;
+  let acceptedWhatsAppRetries = 0;
+  let failedRetries = 0;
+  for (const m of bounced) {
+    const retry = m.replacementMessageId ? outboundById.get(m.replacementMessageId) : undefined;
+    if (!retry) continue;
+    if (['preparado', 'pendiente', 'envio_intentado'].includes(retry.status) && retry.reviewStatus !== 'rejected') pendingRetries++;
+    else if (['aceptado_proveedor', 'entrega_confirmada'].includes(retry.status) && retry.serviceConfirmationId) {
+      if (retry.channel === 'email') acceptedEmailRetries++;
+      else if (retry.channel === 'whatsapp') acceptedWhatsAppRetries++;
+    } else if (['fallido', 'resultado_desconocido'].includes(retry.status)) failedRetries++;
+  }
+  const delivery = { emailBounces: bounced.length, pendingRetries, acceptedEmailRetries, acceptedWhatsAppRetries, failedRetries };
+  const allContactsById = new Map(db.getContacts().map(c => [c.id, c]));
+  const clientsById = new Map(db.getClients().map(c => [c.id, c]));
+  const emailDeliveryHolds = campaignEmailDeliveryHolds(conversations, nowMs);
+  const activeCampaignCounts = new Map<string, number>();
+  let totalActiveCampaigns = 0;
+  for (const c of allCampaigns) {
+    if (c.status === 'activa') {
+      totalActiveCampaigns++;
+      activeCampaignCounts.set(c.appId, (activeCampaignCounts.get(c.appId) || 0) + 1);
+    }
+  }
+  const sharedContext = { allContactsById, appsById, clientsById, emailDeliveryHolds, convsByApp };
+  const rawDb = db.getRaw();
   const overview = ['all', ...apps.map(app=>app.id)].map(appId => {
-    const metrics = db.getDashboardMetrics(appId);
-    const activeCampaigns = allCampaigns.filter(c => c.status === 'activa' && (appId === 'all' || c.appId === appId)).length;
+    const metrics = db.getDashboardMetrics(appId, 'all', sharedContext);
+    const activeCampaigns = appId === 'all' ? totalActiveCampaigns : (activeCampaignCounts.get(appId) || 0);
     const counts = Object.fromEntries(overviewCountKeys.map(key=>[key,key==='activeCampaigns'?activeCampaigns:metrics[key]])) as Pick<RuntimeOverview,typeof overviewCountKeys[number]>;
     return { ...counts, appId, contactsAccepted:metrics.contactsAccepted, contactsAttempted:metrics.contactsAttempted,
       emailPendingVerification:metrics.emailPendingVerification, emailPendingDeliveryHold:metrics.emailPendingDeliveryHold, audiencePendingVerification:metrics.audiencePendingVerification,
       emailAccepted:metrics.emailAccepted, whatsappAccepted:metrics.whatsappAccepted,
-      emailDeliveryDelayed:metrics.emailDeliveryDelayed, messagesBounced:metrics.messagesBounced, dailyMarketActivity:dailyMarketActivity(db.getRaw(),appId,now) };
+      emailDeliveryDelayed:metrics.emailDeliveryDelayed, messagesBounced:metrics.messagesBounced,
+      paidSubscriptionsCount:metrics.paidSubscriptionsCount, dailyMarketActivity:dailyMarketActivity(rawDb,appId,now) };
   });
   res.json({
     connections: { email: worker.online && worker.send && worker.read, whatsapp: whatsappStatus().ready, intelligence: jarvisState.ready },
@@ -330,6 +367,37 @@ adminRouter.get('/local-runtime', (req, res) => {
       events: [],
     } : undefined;
     return res.json({ ...status, activity: status.activity ? { ...activity, work: safeWork } : undefined, overviewRequiresAuth: true });
+  }
+  if (!cloudMonitorMode() && (!status.online || !status.activity?.work || !status.reportAt)) {
+    const now = new Date();
+    const schedulerState = db.getSchedulerState();
+    const worker = db.getCommercialEmailStatus();
+    const jarvisState = jarvis.status();
+    const existingActivity = status.activity;
+    return res.json({
+      ...status,
+      online: true,
+      reportUnavailable: false,
+      reportAt: status.reportAt ?? now.getTime(),
+      receivedAt: status.receivedAt ?? now.getTime(),
+      connections: status.connections ?? {
+        email: worker.online && worker.send && worker.read,
+        whatsapp: whatsappStatus().ready,
+        intelligence: jarvisState.ready,
+      },
+      activity: existingActivity ? {
+        ...existingActivity,
+        work: existingActivity.work ?? liveWork(now),
+      } : {
+        work: liveWork(now),
+        paused: schedulerState.automationsPaused,
+        lastCycleAt: schedulerState.lastRunAt || null,
+        pendingPromotions: 0,
+        completedPlans: jarvisState.plans.filter(plan => plan.state === 'completed').length,
+        campaignsUsingOpenJarvis: 0,
+        statistics: dailyStatistics(db.getApplications(), db.getContacts(), db.getConversations(), 90, now),
+      },
+    });
   }
   res.json(status);
 });

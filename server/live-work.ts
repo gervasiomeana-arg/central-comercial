@@ -39,8 +39,10 @@ export function liveWork(now: Date): WorkActivity {
   const apps = new Map(raw.applications.map(app => [app.id, app]));
   const contacts = new Map(raw.contacts.map(contact => [contact.id, contact]));
   const campaigns = new Map(raw.campaigns.map(campaign => [campaign.id, campaign]));
+  const goalCountries = new Set(goal.countries);
   const activeCampaigns = new Set(raw.campaigns.filter(campaign =>
-    !['pausada', 'finalizada'].includes(campaign.status) && db.campaignInActiveRun(campaign.id)).map(campaign => campaign.id));
+    !['pausada', 'finalizada'].includes(campaign.status) &&
+    db.isCampaignInActiveRun(campaign, goal, apps.get(campaign.appId), goalCountries)).map(campaign => campaign.id));
   const deliveryHolds = campaignEmailDeliveryHolds(raw.conversations, now.getTime());
   const probe = getPublicConsultation();
   const research = db.getResearchState();
@@ -57,6 +59,7 @@ export function liveWork(now: Date): WorkActivity {
   const emailWaitReasons = { verifyEmail: 0, audience: 0, hold: 0, manual: 0, paused: 0, other: 0 };
   const pendingVerification = new Set<string>();
   const inFlight: Partial<Record<'email' | 'whatsapp', WorkEvent>> = {};
+  const failedOutboundEmails: typeof raw.conversations[number]['messages'] = [];
 
   for (const thread of raw.conversations) {
     const app = apps.get(thread.appId);
@@ -123,6 +126,7 @@ export function liveWork(now: Date): WorkActivity {
         event(lane, attemptedAt, (message.status === 'fallido' ? 'Intento con fallo · ' : 'Intento sin confirmación · ') + label);
       } else event(lane, attemptedAt, 'Intento iniciado · ' + label);
       if (lane === 'email') {
+        if (!message.replyToProviderId && message.status === 'fallido') failedOutboundEmails.push(message);
         event('inbox', message.emailFailureAt, 'Rebote definitivo registrado · ' + label);
         event('inbox', message.emailDelayAt, 'Aviso de demora registrado · ' + label);
       }
@@ -219,7 +223,7 @@ export function liveWork(now: Date): WorkActivity {
       : 'Hay sitios listos para revisar' : undefined,
   ].filter(Boolean).join(' · ') : undefined;
 
-  const hold = emailPromotionHold(raw.conversations.flatMap(thread => thread.messages), now.getTime());
+  const hold = emailPromotionHold(failedOutboundEmails, now.getTime());
   if (inFlight.email) set('email', 'working', 'Intento iniciado · ' + inFlight.email.detail, inFlight.email.at);
   else if (!goal.sendEmail) set('email', 'paused', 'Promociones por correo desactivadas.');
   else if (!mail.send) set('email', 'blocked', 'El ejecutor de correo no confirma conexión de envío.');

@@ -65,9 +65,10 @@ const knownNames: Record<string, string> = { CI: 'Costa de Marfil', CZ: 'Repúbl
 const spanishCodes = new Set('GQ PR'.split(' '));
 const portugueseCodes = new Set('AO CV GW MO MZ PT ST TL'.split(' '));
 const frenchCodes = new Set('BF BJ CD CF CG CI DJ GA GF GN GP LU MC MF ML MQ NC NE PF PM RE SN TD TG WF YT'.split(' '));
+const dutchCodes = new Set('AW CW NL SX'.split(' '));
 const additionalEntries: typeof entries = worldwideCodes.filter(iso => !establishedCodes.has(iso)).map(iso => [
   knownNames[iso] || spanishNames.of(iso)!, iso,
-  spanishCodes.has(iso) ? 'es' : portugueseCodes.has(iso) ? 'pt-BR' : frenchCodes.has(iso) ? 'fr' : 'en',
+  spanishCodes.has(iso) ? 'es' : portugueseCodes.has(iso) ? 'pt-BR' : frenchCodes.has(iso) ? 'fr' : dutchCodes.has(iso) ? 'nl' : 'en',
 ]);
 const marketEntries = [...establishedEntries, ...additionalEntries];
 export const directorMarkets = [...new Set([...priorityDirectorMarkets, ...marketEntries.map(([name]) => name)])];

@@ -19,7 +19,7 @@ const state=fs.existsSync(stateFile)?JSON.parse(fs.readFileSync(stateFile,'utf8'
 initializeJournal(state);
 const save=()=>{const temporary=stateFile + '.tmp';const fd=fs.openSync(temporary,'w',0o600);try{fs.writeFileSync(fd,JSON.stringify(state));fs.fsyncSync(fd);}finally{fs.closeSync(fd);}fs.renameSync(temporary,stateFile);};save();
 const localWorker = ['localhost', '127.0.0.1'].includes(base.hostname);
-const api=async(action,data={},timeoutMs=15000,scope='commercial-email')=>{const response=await fetch(new URL(`/api/${scope}/worker/${action}`,base),{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:`Bearer ${env.CHANNEL_TEST_WORKER_KEY}`},body:JSON.stringify({workerId:state.workerId,...data}),signal:AbortSignal.timeout(timeoutMs)});if(!response.ok){const error=new Error(`Central Comercial rechazó ${action}: ${response.status}`);error.status=response.status;throw error;}return response.json();};
+const api=async(action,data={},timeoutMs=25000,scope='commercial-email')=>{const response=await fetch(new URL(`/api/${scope}/worker/${action}`,base),{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:`Bearer ${env.CHANNEL_TEST_WORKER_KEY}`},body:JSON.stringify({workerId:state.workerId,...data}),signal:AbortSignal.timeout(timeoutMs)});if(!response.ok){const error=new Error(`Central Comercial rechazó ${action}: ${response.status}`);error.status=response.status;throw error;}return response.json();};
 const testApi = (action, data = {}) => api(action, {channel:'email', ...data}, 3000, 'channel-tests');
 const smtp=nodemailer.createTransport({host:env.SMTP_HOST||'smtp.gmail.com',port:Number(env.SMTP_PORT||465),secure:env.SMTP_SECURE!=='false',requireTLS:true,auth:{user:env.SMTP_USER||env.EMAIL_ADDRESS,pass:env.SMTP_PASSWORD},connectionTimeout:15000,socketTimeout:30000,logger:false,debug:false,disableFileAccess:true,disableUrlAccess:true});
 let smtpResumeAt = 0;
@@ -343,7 +343,7 @@ async function sendCycle(){
  finally{sending=false;}
 }
 async function scanInbox() {
- const report = phase => api('inbox-review', {phase}, 1500).catch(() => undefined);
+ const report = phase => api('inbox-review', {phase}, 5000).catch(() => undefined);
  await report('started');
  try {
   const threads = await read();

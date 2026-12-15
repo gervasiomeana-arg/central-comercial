@@ -3,7 +3,7 @@ import { commercialInterest } from '../src/reply-intent.js';
 import {repairDiscoveryPlan} from './discovery-plan.js';
 import {nonInterestOnlyContacts,campaignEmailAddress,normalizeContactEmail,campaignEmailDeliveryHolds,type CampaignEmailDeliveryHolds,exampleContactEmail,isAutomaticNotice,isReferralAcknowledgement,usableContactEmail} from '../src/email-policy.js';
 import {campaignWhatsAppPaused, whatsappCampaignEligible} from '../src/whatsapp-policy.js';
-import { createFuneralShiftPilot, funeralShiftQueries,  campaignStrategyReady, configureDecemberGoal, rollForwardMonthlyGoals, previousPromotionalTemplates, promotionalTemplate, promotionalTemplateForLanguage, defaultGoal, goalProgress, goalCampaigns, unlimitedDirectorOutreach, validateGoal, playbook, operationalSummary, researchQueriesFor, normalize } from './sales-director.js';
+import { campaignMarketLanguage, createFuneralShiftPilot, funeralShiftQueries,  campaignStrategyReady, configureDecemberGoal, rollForwardMonthlyGoals, previousPromotionalTemplates, promotionalTemplate, promotionalTemplateForLanguage, defaultGoal, goalProgress, goalCampaigns, unlimitedDirectorOutreach, validateGoal, playbook, operationalSummary, researchQueriesFor, normalize } from './sales-director.js';
 import { accountingDay, generateCharges, validateLedgerSubscription, clientLedger, cents, validDay } from '../src/ledger.js';
 import { commercialCatalog, mergeCommercialCatalog } from './commercial-catalog.js';
 import { DATA_DIR } from './data-directory.js';
@@ -221,14 +221,15 @@ function syncPromotionalTemplates(
       list.push(thread);
     }
   }
-  const templateCache = new Map<string, { target: string; prior: string[]; candidateTemplates: string[]; esTemplate: string }>();
+  const templateCache = new Map<string, { target: string; priorSet: Set<string>; candidateTemplates: string[]; esTemplate: string }>();
   for (const campaign of campaigns) {
     if (!campaign.goalMonth || !campaign.id.startsWith('goal-') ||
         campaign.chatManaged || campaign.promoVideoId || campaign.funeralShiftPilot ||
         ['pausada', 'finalizada'].includes(campaign.status)) continue;
     const app = appsById.get(campaign.appId);
     if (!app || !campaignCountryAllowed(app, campaign.country)) continue;
-    const cacheKey = `${app.id}:${campaign.country}`;
+    const marketLang = campaignMarketLanguage(app, campaign.country);
+    const cacheKey = `${app.id}:${marketLang}`;
     let cached = templateCache.get(cacheKey);
     if (!cached) {
       const target = promotionalTemplate(app, campaign.country);
@@ -240,11 +241,11 @@ function syncPromotionalTemplates(
         promotionalTemplateForLanguage(app, 'en'),
         target,
       ])];
-      cached = { target, prior, candidateTemplates, esTemplate };
+      cached = { target, priorSet: new Set(prior), candidateTemplates, esTemplate };
       templateCache.set(cacheKey, cached);
     }
-    const { target, prior, candidateTemplates, esTemplate } = cached;
-    if (campaign.messageTemplate !== target && !prior.includes(campaign.messageTemplate)) continue;
+    const { target, priorSet, candidateTemplates, esTemplate } = cached;
+    if (campaign.messageTemplate !== target && !priorSet.has(campaign.messageTemplate)) continue;
     if (campaign.messageTemplate !== target) {
       campaign.messageTemplate = target;
       campaign.updatedAt = nowIso;
@@ -673,9 +674,10 @@ class DatabaseManager {
     this.performRotatingBackup();
 
     data.updatedAt = new Date().toISOString();
-    const tempFile = `${DB_FILE}.tmp`;
+    const suffix = `${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+    const tempFile = `${DB_FILE}.${suffix}`;
     const fd = fs.openSync(tempFile, 'w');
-    fs.writeFileSync(fd, JSON.stringify(data, null, 2), 'utf-8');
+    fs.writeFileSync(fd, JSON.stringify(data), 'utf-8');
     fs.fsyncSync(fd);
     fs.closeSync(fd);
     fs.renameSync(tempFile, DB_FILE);
@@ -684,38 +686,56 @@ class DatabaseManager {
     try {
       const threads = data.conversations;
       const contacts = new Map(data.contacts.map(contact => [contact.id, contact]));
-      const messages = new Map(threads.flatMap(thread => thread.messages.map(message => [message.id, message] as const)));
-      const bouncedRecipients = new Set(threads.flatMap(thread => thread.messages.filter(message =>
-        message.channel === 'email' && message.direction === 'outbound' && message.status === 'fallido'
-      ).map(message => `${thread.contactId}:${normalizeContactEmail(message.approvedRecipient || '')}`)));
-      const records = threads.flatMap(thread => thread.messages.filter(message =>
-        message.direction === 'outbound' && message.channel === 'email' &&
-        (message.emailFailureAt || message.status === 'fallido')
-      ).map(message => ({
-        id: message.id, contactId: thread.contactId, appId: thread.appId,
-        campaignId: thread.campaignId, originalRecipient: message.approvedRecipient,
-        failureAt: message.emailFailureAt || message.attemptedAt,
-        error: message.serviceError, replacementMessageId: message.replacementMessageId,
-        replacement: message.replacementMessageId ? messages.get(message.replacementMessageId) : undefined,
-        recoveryCheckedAt: contacts.get(thread.contactId)?.emailRecoveryCheckedAt,
-        recoveryStatus: Boolean(message.approvedRecipient) &&
-          normalizeContactEmail(contacts.get(thread.contactId)?.email || '') !== normalizeContactEmail(message.approvedRecipient || '') &&
-          contacts.get(thread.contactId)?.emailPublications?.some(entry => entry.email === contacts.get(thread.contactId)?.email)
-          ? 'direccion_recuperada' : 'pendiente',
-      })));
+      const messages = new Map<string, Conversation['messages'][number]>();
+      const bouncedRecipients = new Set<string>();
+      const bounceMessages: Array<{ thread: Conversation; message: Conversation['messages'][number] }> = [];
+      const sentCandidates: Array<{ thread: Conversation; message: Conversation['messages'][number] }> = [];
+      for (const thread of threads) {
+        for (const message of thread.messages) {
+          messages.set(message.id, message);
+          if (message.channel !== 'email' || message.direction !== 'outbound') continue;
+          if (message.status === 'fallido') {
+            bouncedRecipients.add(`${thread.contactId}:${normalizeContactEmail(message.approvedRecipient || '')}`);
+            bounceMessages.push({ thread, message });
+          } else {
+            if (message.emailFailureAt) bounceMessages.push({ thread, message });
+            if (message.status === 'aceptado_proveedor' || message.status === 'entrega_confirmada' || message.status === 'enviado') {
+              sentCandidates.push({ thread, message });
+            }
+          }
+        }
+      }
+      const records = bounceMessages.map(({ thread, message }) => {
+        const contact = contacts.get(thread.contactId);
+        const contactEmail = normalizeContactEmail(contact?.email || '');
+        return {
+          id: message.id, contactId: thread.contactId, appId: thread.appId,
+          campaignId: thread.campaignId, originalRecipient: message.approvedRecipient,
+          failureAt: message.emailFailureAt || message.attemptedAt,
+          error: message.serviceError, replacementMessageId: message.replacementMessageId,
+          replacement: message.replacementMessageId ? messages.get(message.replacementMessageId) : undefined,
+          recoveryCheckedAt: contact?.emailRecoveryCheckedAt,
+          recoveryStatus: Boolean(message.approvedRecipient) &&
+            contactEmail !== normalizeContactEmail(message.approvedRecipient || '') &&
+            contact?.emailPublications?.some(entry => entry.email === contact.email)
+            ? 'direccion_recuperada' : 'pendiente',
+        };
+      });
       const bounceFile = path.join(DATA_DIR, 'central_comercial_bounces.json');
-      fs.writeFileSync(bounceFile + '.tmp', JSON.stringify({ updatedAt: data.updatedAt, records }, null, 2), 'utf-8');
-      fs.renameSync(bounceFile + '.tmp', bounceFile);
-      const sent = threads.flatMap(thread => thread.messages.filter(message =>
-        message.channel === 'email' && message.direction === 'outbound' &&
-        ['aceptado_proveedor','entrega_confirmada','enviado'].includes(message.status) &&
-        !bouncedRecipients.has(`${thread.contactId}:${normalizeContactEmail(message.approvedRecipient || '')}`)
-      ).map(message => ({id:message.id,contactId:thread.contactId,appId:thread.appId,
-        recipient:message.approvedRecipient,acceptedAt:message.acceptedAt || message.sentAt,
-        status:message.status})));
+      const bounceTmp = `${bounceFile}.${suffix}`;
+      fs.writeFileSync(bounceTmp, JSON.stringify({ updatedAt: data.updatedAt, records }), 'utf-8');
+      fs.renameSync(bounceTmp, bounceFile);
+      const sent = sentCandidates
+        .filter(({ thread, message }) => !bouncedRecipients.has(`${thread.contactId}:${normalizeContactEmail(message.approvedRecipient || '')}`))
+        .map(({ thread, message }) => ({
+          id: message.id, contactId: thread.contactId, appId: thread.appId,
+          recipient: message.approvedRecipient, acceptedAt: message.acceptedAt || message.sentAt,
+          status: message.status,
+        }));
       const sentFile = path.join(DATA_DIR, 'central_comercial_sent.json');
-      fs.writeFileSync(sentFile + '.tmp', JSON.stringify({updatedAt:data.updatedAt,records:sent},null,2),'utf-8');
-      fs.renameSync(sentFile + '.tmp', sentFile);
+      const sentTmp = `${sentFile}.${suffix}`;
+      fs.writeFileSync(sentTmp, JSON.stringify({ updatedAt: data.updatedAt, records: sent }), 'utf-8');
+      fs.renameSync(sentTmp, sentFile);
     } catch (error) {
       console.error('No se pudo actualizar el registro independiente de rebotes:', error);
     }
@@ -843,11 +863,11 @@ class DatabaseManager {
 
     if (index >= 0) {
       this.data.applications[index] = app;
-      this.addLog('info', 'sistema', `Ficha de aplicación actualizada: ${app.name}`);
+      this.addLog('info', 'sistema', `Ficha de aplicación actualizada: ${app.name}`, undefined, false);
     } else {
       app.createdAt = new Date().toISOString();
       this.data.applications.push(app);
-      this.addLog('info', 'sistema', `Nueva aplicación agregada: ${app.name}`);
+      this.addLog('info', 'sistema', `Nueva aplicación agregada: ${app.name}`, undefined, false);
     }
     this.save();
     return app;
@@ -928,12 +948,12 @@ class DatabaseManager {
     return { matchedByEmail, matchedByPhone, matchedByDomain };
   }
 
-  public saveContact(contact: Contact): Contact {
+  public saveContact(contact: Contact, persist = true): Contact {
     const index = this.data.contacts.findIndex(c => c.id === contact.id);
     contact.updatedAt = new Date().toISOString();
     if (index >= 0) {
       this.data.contacts[index] = contact;
-      this.addLog('info', 'contactos', `Contacto actualizado: ${contact.orgName}`);
+      this.addLog('info', 'contactos', `Contacto actualizado: ${contact.orgName}`, undefined, false);
     } else {
       contact.createdAt = new Date().toISOString();
       if (!contact.history) contact.history = [];
@@ -945,9 +965,9 @@ class DatabaseManager {
         author: 'Administrador'
       });
       this.data.contacts.unshift(contact);
-      this.addLog('info', 'contactos', `Nuevo contacto registrado: ${contact.orgName}`);
+      this.addLog('info', 'contactos', `Nuevo contacto registrado: ${contact.orgName}`, undefined, false);
     }
-    this.save();
+    if (persist) this.save();
     return contact;
   }
 
@@ -989,8 +1009,8 @@ class DatabaseManager {
     }
 
     this.data.contacts = this.data.contacts.filter(c => c.id !== source.id);
+    this.addLog('info', 'contactos', `Fusión de contactos completada: ${source.orgName} integrado en ${target.orgName}`, undefined, false);
     this.save();
-    this.addLog('info', 'contactos', `Fusión de contactos completada: ${source.orgName} integrado en ${target.orgName}`);
     return target;
   }
 
@@ -999,8 +1019,8 @@ class DatabaseManager {
     this.data.contacts = this.data.contacts.filter(c => c.id !== id);
     const removed = this.data.contacts.length < before;
     if (removed) {
+      this.addLog('info', 'contactos', `Contacto eliminado ID: ${id}`, undefined, false);
       this.save();
-      this.addLog('info', 'contactos', `Contacto eliminado ID: ${id}`);
     }
     return removed;
   }
@@ -1025,7 +1045,7 @@ class DatabaseManager {
     const goal: MonthlySalesGoal = { directorEnabled: previous.directorEnabled, directorChannels: previous.directorChannels, month: input.month, targetClients: input.targetClients, enabled: input.enabled, discoverContacts: input.discoverContacts, sendEmail: input.sendEmail, answerEmail: input.answerEmail, countries: [...new Set(input.countries.map(c => c.trim()))], dailyEmailLimit: 0, dailyResearchLimit: !cloudMonitorMode() ? 0 : input.dailyResearchLimit, updatedAt: new Date().toISOString() };
     const index = this.data.monthlySalesGoals.findIndex(g => g.month === goal.month);
     if (index < 0) this.data.monthlySalesGoals.push(goal); else this.data.monthlySalesGoals[index] = goal;
-    this.addLog('info', 'campañas', `Objetivo ${goal.month}: ${goal.targetClients} clientes nuevos con primer pago confirmado.`, { enabled: goal.enabled });
+    this.addLog('info', 'campañas', `Objetivo ${goal.month}: ${goal.targetClients} clientes nuevos con primer pago confirmado.`, { enabled: goal.enabled }, false);
     for (const campaign of this.data.campaigns.filter(c => c.goalMonth === goal.month)) {
       campaign.autoSendEmail = goal.sendEmail;
       const app = this.getApplicationById(campaign.appId);
@@ -1033,7 +1053,7 @@ class DatabaseManager {
       if (!campaign.channels.includes('whatsapp')) campaign.dailyLimit = 0;
     }
     if((goal.dailyResearchLimit>previous.dailyResearchLimit || (goal.dailyResearchLimit===0 && previous.dailyResearchLimit>0))&&!this.data.researchState.blocked){for(const c of this.data.campaigns.filter(c=>c.goalMonth===goal.month))delete c.researchNextAttemptAt;}
-    this.processSalesDirector(); this.save(); return this.getSalesGoalReport(goal.month);
+    this.processSalesDirector(false); this.save(); return this.getSalesGoalReport(goal.month);
   }
   public startMonthlyDirector(preferredChannel?: 'email' | 'whatsapp') {
     const current = this.getMonthlyGoal();
@@ -1047,14 +1067,14 @@ class DatabaseManager {
     if (i < 0) this.data.monthlySalesGoals.push(goal); else this.data.monthlySalesGoals[i] = goal;
     delete this.data.autonomousRun;
     this.data.scheduler.automationsPaused = false;
-    this.addLog('info', 'campañas', `Director mensual activado: ${goal.targetClients} clientes; campañas y públicos seleccionados por Central dentro de ${goal.countries.join(', ')}. Campañas del director actualizadas.`);
-    this.processSalesDirector(); this.save();
+    this.addLog('info', 'campañas', `Director mensual activado: ${goal.targetClients} clientes; campañas y públicos seleccionados por Central dentro de ${goal.countries.join(', ')}. Campañas del director actualizadas.`, undefined, false);
+    this.processSalesDirector(false); this.save();
   }
-  public processSalesDirector() {
+  public processSalesDirector(persist = true) {
     const rolledGoal = rollForwardMonthlyGoals(this.data.monthlySalesGoals);
     const report = this.getSalesGoalProgress();
     if (!report.goal.enabled || report.goal.targetClients <= 0 || report.remaining === 0 || this.data.scheduler.automationsPaused) {
-      if (rolledGoal) this.save();
+      if (rolledGoal && persist) this.save();
       return;
     }
     const created = goalCampaigns(report.goal, this.data.applications, this.data.campaigns);
@@ -1094,9 +1114,10 @@ class DatabaseManager {
       }
       list.push(thread);
     }
+    const goalCountries = new Set(report.goal.countries);
     if (report.goal.directorEnabled) {
       for (const campaign of this.data.campaigns) {
-        if (!campaign.funeralShiftPilot || !this.campaignInActiveRun(campaign.id) ||
+        if (!campaign.funeralShiftPilot || !this.isCampaignInActiveRun(campaign, report.goal, appsById.get(campaign.appId), goalCountries) ||
             ['pausada', 'finalizada'].includes(campaign.status)) continue;
         const autoSendEmail = report.goal.sendEmail;
         const autoSendWhatsApp = !campaignWhatsAppPaused;
@@ -1121,8 +1142,8 @@ class DatabaseManager {
       }
       const directorChannels: Campaign['channels'] = campaignWhatsAppPaused ? ['email'] : [...new Set([...(report.goal.directorChannels || ['email'] as const), 'whatsapp' as const])];
       for (const c of this.data.campaigns) {
-        if (c.chatManaged || c.funeralShiftPilot || !this.campaignInActiveRun(c.id)) continue;
         const app = appsById.get(c.appId);
+        if (c.chatManaged || c.funeralShiftPilot || !this.isCampaignInActiveRun(c, report.goal, app, goalCountries)) continue;
         if (c.status === 'pausada') {
           if (!app || c.mode !== 'automatico' || c.blockingReason !== 'Campaña fuera del alcance geográfico autorizado.' ||
               !campaignCountryAllowed(app, c.country)) continue;
@@ -1215,7 +1236,7 @@ class DatabaseManager {
     }
     if (pilot) this.addLog('info', 'campañas', 'Campaña de refuerzo de Funeraria Control para México creada.', { campaignId: pilot.id }, false);
     if (created.length) this.addLog('info', 'campañas', `${created.length} campañas creadas por Central para el objetivo ${report.goal.month}.`, undefined, false);
-    if (changed || rolledGoal) this.save();
+    if ((changed || rolledGoal) && persist) this.save();
   }
   public getResearchState() { return this.data.researchState; }
   public commercialEmailHeartbeat(id: string, send: boolean, read: boolean, sender: string) {
@@ -1231,16 +1252,22 @@ class DatabaseManager {
     return { online, send: online && Boolean(worker?.send), read: online && Boolean(worker?.read), sender: online ? worker?.sender : undefined };
   }
 
+  public isCampaignInActiveRun(campaign: Campaign | undefined, goal: MonthlySalesGoal, app: Application | undefined, goalCountries?: Set<string>): boolean {
+    if (!campaign) return false;
+    if (!campaignCountryAllowed(app ?? campaign.appId, campaign.country)) return false;
+    const hasCountry = goalCountries ? goalCountries.has(campaign.country) : goal.countries.includes(campaign.country);
+    if (campaign.chatManaged) return Boolean(goal.enabled && campaign.goalMonth === goal.month &&
+      hasCountry && app?.status === 'lista' && app.campaignsAllowed);
+    if (goal.directorEnabled) {
+      return Boolean(campaign.id.startsWith(`goal-${goal.month}-`) && campaign.goalMonth === goal.month && hasCountry && app?.status === 'lista' && app.campaignsAllowed);
+    }
+    return !this.data.autonomousRun || this.data.autonomousRun.campaignId === campaign.id;
+  }
+
   public campaignInActiveRun(id: string) {
     const goal = this.getMonthlyGoal();
     const campaign = this.getCampaignById(id), app = campaign && this.getApplicationById(campaign.appId);
-    if (campaign && !campaignCountryAllowed(app ?? campaign.appId, campaign.country)) return false;
-    if (campaign?.chatManaged) return Boolean(goal.enabled && campaign.goalMonth === goal.month &&
-      goal.countries.includes(campaign.country) && app?.status === 'lista' && app.campaignsAllowed);
-    if (goal.directorEnabled) {
-      return Boolean(campaign && campaign.id.startsWith(`goal-${goal.month}-`) && campaign.goalMonth === goal.month && goal.countries.includes(campaign.country) && app?.status === 'lista' && app.campaignsAllowed);
-    }
-    return !this.data.autonomousRun || this.data.autonomousRun.campaignId === id;
+    return this.isCampaignInActiveRun(campaign, goal, app);
   }
   public getAutonomousRun() { return this.data.autonomousRun; }
   public startAutonomousRun(input: StartAutonomousInput) {
@@ -1416,7 +1443,7 @@ class DatabaseManager {
         }
       }
       this.data.campaigns[index] = campaign;
-      this.addLog('info', 'campañas', `Campaña actualizada: ${campaign.name} (Estado: ${campaign.status})`);
+      this.addLog('info', 'campañas', `Campaña actualizada: ${campaign.name} (Estado: ${campaign.status})`, undefined, false);
     } else {
       campaign.createdAt = new Date().toISOString();
       if (!campaign.stats) {
@@ -1430,7 +1457,7 @@ class DatabaseManager {
         };
       }
       this.data.campaigns.unshift(campaign);
-      this.addLog('info', 'campañas', `Nueva campaña creada: ${campaign.name}`);
+      this.addLog('info', 'campañas', `Nueva campaña creada: ${campaign.name}`, undefined, false);
     }
     this.save();
     return { campaign };
@@ -1512,7 +1539,8 @@ class DatabaseManager {
 
   public addMessageToConversation(
     conversationId: string,
-    message: Omit<Conversation['messages'][0], 'id' | 'createdAt'>
+    message: Omit<Conversation['messages'][0], 'id' | 'createdAt'>,
+    persist = true
   ): Conversation['messages'][0] {
     const conv = this.getConversationById(conversationId);
     if (!conv) throw new Error('Conversación no encontrada');
@@ -1542,19 +1570,29 @@ class DatabaseManager {
         // 1. Automatically halt further scheduled follow-ups once a reply is received
         contact.nextFollowUpDate = null;
 
-        // 2. Check for opt-out / baja
+        // 2. Check for opt-out / baja across supported languages
         const lower = newMsg.content.toLowerCase();
+        const normalized = normalize(newMsg.content);
         if (
-          lower.includes('baja') ||
+          /\b(baja|sair|unsubscribe|stop|abmelden|abbestellen|afmelden|disiscriv\w*|desabonner)\b|no (me interesa|enviar|contact)|nao (tenho interesse|enviar)|do not (contact|email)|opt[\s-]?out|remove me|kein interesse|geen interesse|annullare iscrizione|ne plus (recevoir|contacter)/.test(normalized) ||
           lower.includes('desuscrib') ||
-          lower.includes('no me interesa') ||
-          lower.includes('no enviar') ||
           lower.includes('remover') ||
           lower.includes('cancelar')
         ) {
           conv.classification = 'solicita_baja';
           contact.status = 'baja_solicitada';
-          this.addLog('info', 'conversaciones', `Baja solicitada por ${contact.orgName}. Seguimientos cancelados automáticamente.`);
+          contact.permission = 'revocado';
+          for (const thread of this.data.conversations) {
+            if (thread.contactId !== contact.id) continue;
+            for (const draft of thread.messages) {
+              if (draft.direction === 'outbound' && !draft.replyToProviderId && !draft.attemptedAt &&
+                  !draft.sentAt && !draft.serviceConfirmationId && draft.reviewStatus !== 'rejected' &&
+                  ['pendiente', 'preparado'].includes(draft.status)) {
+                draft.reviewStatus = 'rejected';
+              }
+            }
+          }
+          this.addLog('info', 'conversaciones', `Baja solicitada por ${contact.orgName}. Seguimientos cancelados automáticamente.`, undefined, false);
         }
         // 3. Check for out-of-scope negotiations, unauthorized discounts, or complaints
         else if (
@@ -1580,9 +1618,9 @@ class DatabaseManager {
             dueDate: null,
             status: 'pendiente',
             createdAt: new Date().toISOString()
-          });
+          }, false);
 
-          this.addLog('warning', 'conversaciones', `Intervención requerida asignada al administrador para ${contact.orgName}.`);
+          this.addLog('warning', 'conversaciones', `Intervención requerida asignada al administrador para ${contact.orgName}.`, undefined, false);
         }
         // 4. Positive interest
         else if (!isReferralAcknowledgement(newMsg.content) && commercialInterest(newMsg.content) === 'positive') {
@@ -1603,7 +1641,7 @@ class DatabaseManager {
       }
     }
 
-    this.save();
+    if (persist) this.save();
     return newMsg;
   }
 
@@ -1612,7 +1650,7 @@ class DatabaseManager {
     return this.data.clients;
   }
 
-  public convertContactToClient(contactId: string): Client {
+  public convertContactToClient(contactId: string, persist = true): Client {
     const contact = this.getContactById(contactId);
     if (!contact) throw new Error('Contacto no encontrado');
 
@@ -1643,8 +1681,8 @@ class DatabaseManager {
       author: 'Administrador'
     });
 
-    this.save();
-    this.addLog('info', 'contactos', `Contacto ${contact.orgName} convertido exitosamente a cliente.`);
+    this.addLog('info', 'contactos', `Contacto ${contact.orgName} convertido exitosamente a cliente.`, undefined, false);
+    if (persist) this.save();
     return newClient;
   }
 
@@ -1666,23 +1704,23 @@ class DatabaseManager {
       validateLedgerSubscription(sub);
       if (this.getApplicationById(sub.appId)?.status !== 'lista') throw new Error('La aplicación debe estar lista antes de registrar vencimientos automáticos.');
     } else if (previous?.ledgerStartDate) sub.ledgerStartDate = previous.ledgerStartDate;
-    if (previous?.ledgerEnabled) this.processLedger();
+    if (previous?.ledgerEnabled) this.processLedger(false);
     const index = this.data.subscriptions.findIndex(s => s.id === sub.id);
     if (index >= 0) {
       this.data.subscriptions[index] = sub;
-      this.addLog('info', 'pagos', `Suscripción actualizada para cliente ID ${sub.clientId}`);
+      this.addLog('info', 'pagos', `Suscripción actualizada para cliente ID ${sub.clientId}`, undefined, false);
     } else {
       this.data.subscriptions.unshift(sub);
-      this.addLog('info', 'pagos', `Nueva suscripción registrada: ${sub.planName} (${sub.currency} ${sub.agreedAmount})`);
+      this.addLog('info', 'pagos', `Nueva suscripción registrada: ${sub.planName} (${sub.currency} ${sub.agreedAmount})`, undefined, false);
     }
+    if (sub.ledgerEnabled) this.processLedger(false);
     this.save();
-    if (sub.ledgerEnabled) this.processLedger();
     return sub;
   }
 
   public getAccountCharges(): AccountCharge[] { return this.data.accountCharges; }
 
-  public processLedger() {
+  public processLedger(persist = true) {
     const result = generateCharges(this.data.subscriptions.filter(s => this.getApplicationById(s.appId)?.status === 'lista' && this.data.clients.some(c => c.id === s.clientId)), this.data.accountCharges);
     this.data.accountCharges = result.charges;
     let changed = result.created > 0;
@@ -1696,8 +1734,8 @@ class DatabaseManager {
         } else if (task?.status === 'pendiente' && ['pagado', 'anulado'].includes(row.state)) { task.status = 'completada'; changed = true; }
       }
     }
-    if (result.created) this.addLog('info', 'pagos', `${result.created} vencimientos registrados en cuenta corriente. Sin cargos bancarios.`);
-    if (changed) this.save();
+    if (result.created) this.addLog('info', 'pagos', `${result.created} vencimientos registrados en cuenta corriente. Sin cargos bancarios.`, undefined, false);
+    if (changed && persist) this.save();
     return { created: result.created, issues: result.issues };
   }
 
@@ -1707,8 +1745,8 @@ class DatabaseManager {
     if (typeof reason !== 'string' || reason.trim().length < 3 || reason.length > 500) throw new Error('Indicá el motivo de anulación (3 a 500 caracteres).');
     if (charge.status === 'anulado') return charge;
     charge.status = 'anulado'; charge.voidReason = reason.trim(); charge.voidedAt = new Date().toISOString(); charge.voidedBy = actor;
-    this.addLog('warning', 'pagos', 'Vencimiento anulado sin borrar su registro.', { chargeId: id, reason: charge.voidReason, actor });
-    this.processLedger(); this.save(); return charge;
+    this.addLog('warning', 'pagos', 'Vencimiento anulado sin borrar su registro.', { chargeId: id, reason: charge.voidReason, actor }, false);
+    this.processLedger(false); this.save(); return charge;
   }
 
   public assignPaymentToSubscription(paymentId: string, subscriptionId: string, actor: string) {
@@ -1719,8 +1757,8 @@ class DatabaseManager {
     if (cents(payment.amount) <= 0) throw new Error('El pago debe tener un importe válido mayor que cero.');
     const previousSubscriptionId = payment.subscriptionId;
     payment.subscriptionId = sub.id; payment.ledgerAssignedAt = new Date().toISOString();
-    this.addLog('info', 'pagos', 'Pago confirmado asignado a cuenta corriente.', { paymentId, subscriptionId, previousSubscriptionId, actor });
-    this.processLedger(); this.save(); return payment;
+    this.addLog('info', 'pagos', 'Pago confirmado asignado a cuenta corriente.', { paymentId, subscriptionId, previousSubscriptionId, actor }, false);
+    this.processLedger(false); this.save(); return payment;
   }
 
   public getPayments(): PaymentRecord[] {
@@ -1739,7 +1777,7 @@ class DatabaseManager {
     const index = this.data.payments.findIndex(p => p.id === payment.id);
     if (index >= 0) {
       this.data.payments[index] = payment;
-      this.addLog('info', 'pagos', `Pago ID ${payment.id} modificado. Estado: ${payment.status}`);
+      this.addLog('info', 'pagos', `Pago ID ${payment.id} modificado. Estado: ${payment.status}`, undefined, false);
     } else {
       if (payment.subscriptionId) {
         const sub = this.data.subscriptions.find(s => s.id === payment.subscriptionId);
@@ -1753,7 +1791,7 @@ class DatabaseManager {
       payment.reviewedAt = undefined;
 
       this.data.payments.unshift(payment);
-      this.addLog('info', 'pagos', `Nuevo cobro registrado: ${payment.currency} ${payment.amount} (Estado: Pendiente de confirmación manual)`);
+      this.addLog('info', 'pagos', `Nuevo cobro registrado: ${payment.currency} ${payment.amount} (Estado: Pendiente de confirmación manual)`, undefined, false);
     }
     this.save();
     return payment;
@@ -1787,8 +1825,8 @@ class DatabaseManager {
     if (!connector) throw new Error('Conector no encontrado');
 
     Object.assign(connector, updates);
+    this.addLog('warning', 'conectores', `Conector ${connector.name} modificado. Estado: ${connector.status}`, undefined, false);
     this.save();
-    this.addLog('warning', 'conectores', `Conector ${connector.name} modificado. Estado: ${connector.status}`);
     return connector;
   }
 
@@ -1799,26 +1837,36 @@ class DatabaseManager {
 
   public setAutomationsPaused(paused: boolean): SchedulerState {
     this.data.scheduler.automationsPaused = paused;
-    this.save();
     this.addLog(
       paused ? 'warning' : 'info',
       'campañas',
-      paused ? 'AUTOMATIZACIONES PAUSADAS GLOBALMENTE POR EL ADMINISTRADOR.' : 'Automatizaciones reanudadas globalmente.'
+      paused ? 'AUTOMATIZACIONES PAUSADAS GLOBALMENTE POR EL ADMINISTRADOR.' : 'Automatizaciones reanudadas globalmente.',
+      undefined,
+      false
     );
+    this.save();
     return this.data.scheduler;
   }
 
   // --- Dashboard Metrics ---
-  public getDashboardMetrics(appFilter = 'all', period = 'all'): any {
+  public getDashboardMetrics(
+    appFilter = 'all',
+    period = 'all',
+    precomputed?: {
+      allContactsById?: Map<string, Contact>;
+      appsById?: Map<string, Application>;
+      clientsById?: Map<string, Client>;
+      emailDeliveryHolds?: CampaignEmailDeliveryHolds;
+      convsByApp?: Map<string, Conversation[]>;
+    }
+  ): any {
     let contacts = this.data.contacts;
-    let campaigns = this.data.campaigns;
     let payments = this.data.payments;
     let subscriptions = this.data.subscriptions;
     let tasks = this.data.tasks;
 
     if (appFilter !== 'all') {
       contacts = contacts.filter(c => c.interestedAppIds.includes(appFilter));
-      campaigns = campaigns.filter(c => c.appId === appFilter);
       payments = payments.filter(p => p.appId === appFilter);
       subscriptions = subscriptions.filter(s => s.appId === appFilter);
     }
@@ -1852,13 +1900,13 @@ class DatabaseManager {
     const contactedIds = new Set<string>();
     const attemptedIds = new Set<string>();
     const includedContactIds = new Set(contacts.map(contact => contact.id));
-    const allContactsById = new Map(this.data.contacts.map(contact => [contact.id, contact]));
-    const appsById = new Map(this.data.applications.map(app => [app.id, app]));
-    const clientsById = new Map(this.data.clients.map(client => [client.id, client]));
+    const allContactsById = precomputed?.allContactsById || new Map(this.data.contacts.map(contact => [contact.id, contact]));
+    const appsById = precomputed?.appsById || new Map(this.data.applications.map(app => [app.id, app]));
+    const clientsById = precomputed?.clientsById || new Map(this.data.clients.map(client => [client.id, client]));
     let messagesPending = 0;
     let emailPendingVerification = 0;
     let emailPendingDeliveryHold = 0;
-    const emailDeliveryHolds = campaignEmailDeliveryHolds(this.data.conversations);
+    const emailDeliveryHolds = precomputed?.emailDeliveryHolds || campaignEmailDeliveryHolds(this.data.conversations);
     let audiencePendingVerification = 0;
     let emailDeliveryDelayed = 0;
     let messagesSent = 0;
@@ -1870,10 +1918,13 @@ class DatabaseManager {
     let responsesReceived = 0;
     const respondedInPeriod = new Set<string>();
     const positiveInboundContactIds = new Set<string>();
-    const nonInterestOnly = nonInterestOnlyContacts(this.data.conversations.filter(c => appFilter === 'all' || c.appId === appFilter));
+    const nonInterestOnly = new Set<string>();
+    const otherInbound = new Set<string>();
+    const convList = appFilter === 'all'
+      ? this.data.conversations
+      : (precomputed?.convsByApp?.get(appFilter) || this.data.conversations.filter(c => c.appId === appFilter));
 
-    for (const conv of this.data.conversations) {
-      if (appFilter !== 'all' && conv.appId !== appFilter) continue;
+    for (const conv of convList) {
       for (const m of conv.messages) {
         if (m.direction === 'outbound') {
           const activityAt = m.status === 'fallido' ? m.emailFailureAt || m.attemptedAt
@@ -1913,17 +1964,21 @@ class DatabaseManager {
             if (m.channel === 'email' && /^Rebote permanente confirmado:/.test(m.serviceError || '')) messagesBounced++;
           }
           else if (m.status === 'resultado_desconocido') messagesUnknown++;
-        } else if (m.direction === 'inbound' && inPeriod(m.createdAt)) {
-          if (!isAutomaticNotice(m.content)) {
-            responsesReceived++;
-            respondedInPeriod.add(conv.contactId);
-          }
-          if (commercialInterest(m.content) === 'positive') {
-            positiveInboundContactIds.add(conv.contactId);
+        } else if (m.direction === 'inbound') {
+          (isAutomaticNotice(m.content) || isReferralAcknowledgement(m.content) ? nonInterestOnly : otherInbound).add(conv.contactId);
+          if (inPeriod(m.createdAt)) {
+            if (!isAutomaticNotice(m.content)) {
+              responsesReceived++;
+              respondedInPeriod.add(conv.contactId);
+            }
+            if (commercialInterest(m.content) === 'positive') {
+              positiveInboundContactIds.add(conv.contactId);
+            }
           }
         }
       }
     }
+    for (const contactId of otherInbound) nonInterestOnly.delete(contactId);
 
     const connectorsNeedingAttention = this.data.connectors.filter(c => c.status !== 'conectado').length;
 
@@ -1953,6 +2008,14 @@ class DatabaseManager {
         ...subscriptions.filter(s => s.status === 'en_prueba').map(s => clientsById.get(s.clientId)?.contactId || s.clientId),
       ]).size,
       activeSubscriptionsCount: subscriptions.filter(s => s.status === 'activa').length,
+      paidSubscriptionsCount: (() => {
+        const paidSubKeys = new Set(
+          payments
+            .filter(p => p.status === 'confirmado' && Boolean(p.reviewedAt) && Number.isFinite(p.amount) && p.amount > 0)
+            .map(p => p.subscriptionId || `${p.clientId}:${p.appId}`)
+        );
+        return subscriptions.filter(s => s.status === 'activa' && (paidSubKeys.has(s.id) || paidSubKeys.has(`${s.clientId}:${s.appId}`))).length;
+      })(),
       expiredSubscriptionsCount: subscriptions.filter(s => s.status === 'vencida').length,
       paymentsByCurrency: currencyArray,
       pendingPaymentsCount: payments.filter(p => p.status === 'pendiente_confirmacion_manual').length,

@@ -52,9 +52,9 @@ export function DashboardView(props: DashboardViewProps) {
   const pending = tasks.filter(t => t.status === 'pendiente');
   const kpis = [
     { label: 'Contactos', value: metrics.contactsTotal, detail: props.selectedPeriod === 'all' ? contactCoverage(metrics) : 'Total en la base comercial', icon: Users },
-    { label: 'Mensajes aceptados', value: metrics.messagesSent, detail: messageDetail(metrics), icon: Send },
+    { label: 'Correos aceptados', value: metrics.emailAccepted ?? metrics.messagesSent, detail: messageDetail(metrics), icon: Send },
     { label: 'Respuestas sin avisos automáticos', value: metrics.responsesReceived, detail: metrics.interestedCount + ' con interés explícito en la respuesta', icon: MessageSquare },
-    { label: 'Suscripciones activas', value: metrics.activeSubscriptionsCount, detail: metrics.trialClientsCount + ' pruebas registradas en Comercial', icon: CreditCard }
+    { label: 'Suscripciones pagadas', value: metrics.paidSubscriptionsCount ?? metrics.activeSubscriptionsCount, detail: `${metrics.activeSubscriptionsCount} suscripciones activas · ${metrics.trialClientsCount} pruebas en Comercial`, icon: CreditCard }
   ];
   const channels = [
     { label: 'Búsqueda de contactos', ready: pipelineStatus?.autonomousContactSearch.status === 'conectado', action: pipelineStatus?.autonomousContactSearch.status === 'error' ? 'Requiere revisión' : 'Primera búsqueda pendiente' },
@@ -142,9 +142,9 @@ export function PcMonitorOverview({ appId, onStatistics, onConnections }: {
   }).format(summaryTime);
   const kpis = summary ? [
     { label: 'Contactos', value: summary.contactsTotal, detail: contactCoverage(summary), Icon: Users },
-    { label: 'Mensajes aceptados', value: summary.messagesSent, detail: messageDetail(summary), Icon: Send },
+    { label: 'Correos aceptados', value: summary.emailAccepted ?? summary.messagesSent, detail: messageDetail(summary), Icon: Send },
     { label: 'Respuestas sin avisos automáticos', value: summary.responsesReceived, detail: summary.interestedCount + ' con interés explícito en la respuesta', Icon: MessageSquare },
-    { label: 'Suscripciones activas', value: summary.activeSubscriptionsCount, detail: summary.trialClientsCount + ' pruebas registradas en Comercial', Icon: CreditCard },
+    { label: 'Suscripciones pagadas', value: summary.paidSubscriptionsCount ?? summary.activeSubscriptionsCount, detail: `${summary.activeSubscriptionsCount} suscripciones activas · ${summary.trialClientsCount} pruebas en Comercial`, Icon: CreditCard },
   ] : [];
 
   return <div className="cc-dashboard">

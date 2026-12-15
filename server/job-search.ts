@@ -9,6 +9,8 @@ import { fetchPublicText, isNonPageUrl, PublicRateLimit, publicUrl, searchResult
 import { normalize } from './campaign-markets.js';
 import { normalizeContactEmail, usableContactEmail } from '../src/email-policy.js';
 import { db } from './db.js';
+import { hasJobCv, jobCvPath } from './job-cv.js';
+export { hasJobCv, jobCvPath };
 
 export type JobTarget = 'tucuman_salud' | 'tucuman_administracion' | 'remoto_es';
 
@@ -121,16 +123,7 @@ const officialHealthSources: Array<{ target: JobTarget; url: string }> = [
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const privateDir = () => path.join(DATA_DIR, 'empleo-privado');
-export const jobCvPath = () => path.join(privateDir(), 'CV.pdf');
 const stateFilePath = () => path.join(privateDir(), 'job_search_state.json');
-
-export function hasJobCv(): boolean {
-  try {
-    return fs.statSync(jobCvPath()).size > 0;
-  } catch {
-    return false;
-  }
-}
 
 function defaultState(): JobSearchState {
   return {

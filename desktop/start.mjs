@@ -418,7 +418,7 @@ async function heartbeat() {
     if (!stopping) {
       try {
         const response = await fetch(new URL('/api/local-runtime/report',config.url), {
-          headers:{Authorization:`Bearer ${config.key}`}, redirect:'error', signal:AbortSignal.timeout(10000),
+          headers:{Authorization:`Bearer ${config.key}`}, redirect:'error', signal:AbortSignal.timeout(20000),
         });
         if (response.ok) report = await response.json();
       } catch {}
@@ -434,7 +434,7 @@ async function heartbeat() {
     atomicJSON(path.join(runtimeDir,'estado.json'),{updatedAt:new Date().toISOString(),diagnosticMode,connections,reportUnavailable,components,issues:[...issues],backupAt,release:report?.release});
     const response = await fetch(new URL('/api/local-runtime/heartbeat', config.url), { method: 'POST', redirect: 'error',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.key}` },
-      body: JSON.stringify(payload), signal: AbortSignal.timeout(12000) });
+      body: JSON.stringify(payload), signal: AbortSignal.timeout(20000) });
     if (!response.ok) log('central', `Estado de la computadora pendiente de registrar (HTTP ${response.status}).`);
     if(publicationUrl.protocol==='https:') {
       try {

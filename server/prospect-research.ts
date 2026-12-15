@@ -234,10 +234,15 @@ async function saveRecoveredAddress(id: string, original: string, rejected: stri
 async function recheckCampaignContacts(fetcher: typeof fetchPublicText, verifyEmail: boolean) {
   const now = Date.now();
   const activeRunCache = new Map<string, boolean>();
+  const allApplications = db.getApplications();
+  const appsById = new Map(allApplications.map(a => [a.id, a]));
+  const goalReport = db.getSalesGoalProgress();
+  const goalCountries = new Set(goalReport.goal.countries);
   const activeCampaigns = db.getCampaigns().filter(c => {
+    const app = appsById.get(c.appId);
     let inRun = activeRunCache.get(c.id);
     if (inRun === undefined) {
-      inRun = db.campaignInActiveRun(c.id);
+      inRun = db.isCampaignInActiveRun(c, goalReport.goal, app, goalCountries);
       activeRunCache.set(c.id, inRun);
     }
     return inRun && ['lista', 'activa', 'bloqueada_por_configuracion'].includes(c.status);
@@ -281,7 +286,7 @@ async function recheckCampaignContacts(fetcher: typeof fetchPublicText, verifyEm
   const needDailyWhatsApp = Boolean(waSlug &&
     waUsedToday < whatsappDailyLimit &&
     countEligibleWhatsAppPromotions(waDate, waActivity) < whatsappDailyLimit - waUsedToday);
-  const apps = new Map(db.getApplications().filter(a => a.campaignsAllowed && a.status === 'lista').map(a => [a.id, a]));
+  const apps = new Map(allApplications.filter(a => a.campaignsAllowed && a.status === 'lista').map(a => [a.id, a]));
   const contacts = db.getContacts();
   const contactsById = new Map(contacts.map(c => [c.id, c]));
   const work = contacts.flatMap(contact => {
@@ -313,6 +318,8 @@ async function recheckCampaignContacts(fetcher: typeof fetchPublicText, verifyEm
   }).sort((a, b) => Number(b.queued && b.emailPending) - Number(a.queued && a.emailPending) ||
     Number(b.queued) - Number(a.queued) ||
     Number(b.whatsappPending) - Number(a.whatsappPending) ||
+    commercialAppWeight(b.app.slug) - commercialAppWeight(a.app.slug) ||
+    commercialMarketPriority(b.app.slug, b.contact.country) - commercialMarketPriority(a.app.slug, a.contact.country) ||
     Number(bilingualUsMarket(b.contact.country)) - Number(bilingualUsMarket(a.contact.country)) ||
     (a.checkedAt || '').localeCompare(b.checkedAt || '') || a.contact.createdAt.localeCompare(b.contact.createdAt));
   const reviewed = new Set<string>();
@@ -622,19 +629,11 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
     }
 
     const appsById = new Map(db.getApplications().map(a => [a.id, a]));
-    const activeRunCache = new Map<string, boolean>();
-    const isActiveRun = (id: string) => {
-      let val = activeRunCache.get(id);
-      if (val === undefined) {
-        val = db.campaignInActiveRun(id);
-        activeRunCache.set(id, val);
-      }
-      return val;
-    };
     const goalCountriesNorm = new Set(goal.countries.map(country => normalize(country)));
+    const goalCountriesSet = new Set(goal.countries);
     const campaigns = db.getCampaigns().filter(c => {
       const app = appsById.get(c.appId);
-      return isActiveRun(c.id) && c.goalMonth === goal.month && app?.status === 'lista' && app.campaignsAllowed &&
+      return db.isCampaignInActiveRun(c, goal, app, goalCountriesSet) && c.goalMonth === goal.month && app?.status === 'lista' && app.campaignsAllowed &&
         campaignCountryAllowed(app, c.country) && ['lista','activa','bloqueada_por_configuracion'].includes(c.status) &&
         goalCountriesNorm.has(normalize(c.country));
     });
@@ -662,9 +661,14 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
     const availableSourceIndexes = new Map<string, number>();
     const availableMapCampaigns = new Set<string>();
     const availableSearchCampaigns = new Set<string>();
+    const mapCooldownValid = now >= nextMapRequestAt || nextMapRequestAt - now > 3_600_000;
+    const searchReady = cooldownReady(nextWebSearchAt, now);
+    const bingGlobalReady = searchReady && cooldownReady(nextEngineSearchAt[bingSearchKey] || 0, now);
+    const duckGlobalReady = searchReady && cooldownReady(nextEngineSearchAt[duckSearchKey] || 0, now);
+    const strategyReadyCache = new Map<string, boolean>();
     const eligible=campaigns.filter(c=>{
       if(c.researchDay!==day){c.researchDay=day;c.researchCount=0;c.researchQueriesToday=0;}
-      if (Array.isArray(c.researchQueue)) {
+      if (Array.isArray(c.researchQueue) && c.researchQueue.length) {
         c.researchQueue = c.researchQueue.filter(item => {
           try { return !isNonPageUrl(publicUrl(item.url)); } catch { return false; }
         });
@@ -672,18 +676,21 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
       const app = appsById.get(c.appId);
       const market = JSON.stringify([c.appId, normalize(c.country)]);
       const sources = app && officialSourcesFor(app.slug, c.country);
-      const ownsSources = Boolean(app && campaignStrategyReady(c, app) && !directoryCampaigns.has(market));
+      let ready = strategyReadyCache.get(c.id);
+      if (ready === undefined) {
+        ready = Boolean(app && campaignStrategyReady(c, app));
+        strategyReadyCache.set(c.id, ready);
+      }
+      const ownsSources = Boolean(app && ready && !directoryCampaigns.has(market));
       if (app && ownsSources) {
         directoryCampaigns.add(market);
-        const mapCooldownValid = now >= nextMapRequestAt || nextMapRequestAt - now > 3_600_000;
-        if (mapDiscoveryAvailable(app.slug, c.country) && mapCooldownValid &&
+        if (mapCooldownValid && mapDiscoveryAvailable(app.slug, c.country) &&
             (c.researchSourceRetryByUrl?.[mapDirectory] || 0) <= now) availableMapCampaigns.add(c.id);
-        const queries = c.researchQueries?.length ? c.researchQueries : researchQueriesFor(app, c.country);
-        const searchReady = cooldownReady(nextWebSearchAt, now);
-        const bingReady = cooldownReady(nextEngineSearchAt[bingSearchKey] || 0, now) && (c.researchSourceRetryByUrl?.[bingSearchKey] || 0) <= now;
-        const duckReady = cooldownReady(nextEngineSearchAt[duckSearchKey] || 0, now) && (c.researchSourceRetryByUrl?.[duckSearchKey] || 0) <= now;
-        if (queries.length && searchReady && (bingReady || duckReady)) {
-          availableSearchCampaigns.add(c.id);
+        const bingReady = bingGlobalReady && (c.researchSourceRetryByUrl?.[bingSearchKey] || 0) <= now;
+        const duckReady = duckGlobalReady && (c.researchSourceRetryByUrl?.[duckSearchKey] || 0) <= now;
+        if (bingReady || duckReady) {
+          const queries = c.researchQueries?.length ? c.researchQueries : researchQueriesFor(app, c.country);
+          if (queries.length) availableSearchCampaigns.add(c.id);
         }
       }
       if (sources?.length && ownsSources) {
@@ -711,11 +718,16 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
       const aAppAt = Date.parse(lastAppResearch.get(a.appId) || '') || 0;
       const bAppAt = Date.parse(lastAppResearch.get(b.appId) || '') || 0;
       const appPreferenceMs = 60_000;
-      // Prefer priority apps within a bounded interval so older work eventually takes precedence.
+      const marketPreferenceMs = 600_000;
+      const aCampAt = Date.parse(a.lastResearchAt || '') || 0;
+      const bCampAt = Date.parse(b.lastResearchAt || '') || 0;
+      // Prefer priority apps and priority markets within a bounded interval so older work eventually takes precedence.
       return (aAppAt - commercialAppWeight(aSlug) * appPreferenceMs) - (bAppAt - commercialAppWeight(bSlug) * appPreferenceMs) ||
         bWa - aWa ||
-        (a.lastResearchAt || '').localeCompare(b.lastResearchAt || '') ||
-        commercialMarketPriority(bSlug, b.country) - commercialMarketPriority(aSlug, a.country);
+        (aCampAt - commercialMarketPriority(aSlug, a.country) * marketPreferenceMs) -
+          (bCampAt - commercialMarketPriority(bSlug, b.country) * marketPreferenceMs) ||
+        commercialMarketPriority(bSlug, b.country) - commercialMarketPriority(aSlug, a.country) ||
+        (a.lastResearchAt || '').localeCompare(b.lastResearchAt || '');
     });
     // Finish known leads promptly and keep a turn for fresh discovery.
     const queuedCampaign = eligible.find(c => readyForReview.has(c.id));
@@ -750,9 +762,10 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
       try{seenCanonical.add(candidateKey({url:value.includes('://')?value:'https://'+value}));}catch{/* Ignore invalid historical entries. */}
     }
     campaign.researchSeenUrls=[...seenCanonical];
+    let dirty = false;
     const fetchPage=async(url:string, kind: 'search' | 'page')=>{
       if(remaining()<=0)throw new ResearchQuota('Cupo de páginas alcanzado.');
-      state.requests++;campaign.researchCount=(campaign.researchCount||0)+1;campaign.lastResearchAt=new Date().toISOString();state.status='running';db.save();
+      state.requests++;campaign.researchCount=(campaign.researchCount||0)+1;campaign.lastResearchAt=new Date().toISOString();state.status='running';dirty=true;
       publicConsultation = {campaignId:campaign.id, startedAt:campaign.lastResearchAt, kind};
       try { return await fetcher(url); }
       finally { publicConsultation = undefined; }
@@ -816,7 +829,8 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
           }
           state.status = remaining() <= 0 ? 'quota' : 'waiting';
           campaign.researchLastOutcome = outcome;
-          db.save();
+          dirty = true;
+          if (dirty) { db.save(); dirty = false; }
           return { created: 0, reused: 0, checked: outcome.checked };
         }
         const mapCursor = campaign.researchMapCursor || { element: 0, after: 0 };
@@ -824,7 +838,7 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
         nextMapRequestAt = now + 3_000;
         try {
           const page = await fetchPage(mapDiscoveryUrl(app.slug, country, mapCursor), 'search');
-          if (db.getSchedulerState().automationsPaused) return;
+          if (db.getSchedulerState().automationsPaused) { if (dirty) { db.save(); dirty = false; } return; }
           if (new URL(page.url).origin !== new URL(mapDirectory).origin) throw new Error('El directorio cambió de origen.');
           const { urls, next } = readMapDiscovery(page.text, mapCursor);
           for (const url of urls) enqueue({ url });
@@ -842,7 +856,8 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
         }
         state.status = remaining() <= 0 ? 'quota' : 'waiting';
         campaign.researchLastOutcome = outcome;
-        db.save();
+        dirty = true;
+        if (dirty) { db.save(); dirty = false; }
         return { created: 0, reused: 0, checked: outcome.checked };
       }
       const source = sources[cursor];
@@ -852,7 +867,7 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
       if (source.linkLabel) {
         try {
           const page = await fetchPage(source.url, 'search');
-          if (db.getSchedulerState().automationsPaused) return;
+          if (db.getSchedulerState().automationsPaused) { if (dirty) { db.save(); dirty = false; } return; }
           if (host(page.url) === host(source.url)) {
             for (const url of officialDirectoryLinks(page.text, page.url, source.linkLabel)) enqueue({ url });
           }
@@ -869,7 +884,8 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
         }
         state.status = remaining() <= 0 ? 'quota' : 'waiting';
         campaign.researchLastOutcome = outcome;
-        db.save();
+        dirty = true;
+        if (dirty) { db.save(); dirty = false; }
         return { created: 0, reused: 0, checked: 0 };
       }
       enqueue({ url: source.url });
@@ -884,7 +900,7 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
         const rejectedAddresses = new Set(db.getContacts().map(c => c.undeliverableEmail).filter((email): email is string => Boolean(email)));
         const reviewed=reviewContactPage(page.text,page.url,app,country,new Date(),candidate.context,rejectedAddresses);
         db.addLog('info','contactos',`Página pública revisada para ${app.name}: ${reviewed.reason}`,{campaignId:campaign.id,url:page.url}, false);
-        if(db.getSchedulerState().automationsPaused){ db.save(); return; }
+        if(db.getSchedulerState().automationsPaused){ if (dirty) { db.save(); dirty = false; } return; }
         queue.splice(index,1);seenCanonical.add(candidateKey(candidate));campaign.researchSeenUrls=[...seenCanonical].slice(-5000);
         reason(outcome,reviewed.reason);
         if(reviewed.contact){
@@ -943,13 +959,14 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
             }
             // Never promote a revoked contact or change its source/permission implicitly.
             if (canUpdate && !existing.interestedAppIds.includes(app.id)) existing.interestedAppIds.push(app.id);
-            if (canUpdate) db.saveContact(existing);
+            if (canUpdate) db.saveContact(existing, false);
             outcome.reused++;
           }else{
-            db.saveContact(contact);
+            db.saveContact(contact, false);
             outcome.created++;
             state.prospectsCreated = (state.prospectsCreated || 0) + 1;
           }
+          dirty = true;
         }
         if (!reviewed.contact?.email || !reviewed.contact.phone || reviewed.contact.emailPublications?.length === 1) {
           const context=reviewed.evidence;
@@ -968,8 +985,9 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
         }
         state.status=outcome.created||outcome.reused?'ready':'waiting';
         state.detail=`${outcome.checked} página revisada; ${outcome.created} contactos nuevos. Pendientes: ${queue.length}.`;
+        dirty = true;
       }catch(error:any){
-        if(error instanceof ResearchQuota){state.status='quota';state.detail='Cupo alcanzado. La página pendiente no se descarta.';}
+        if(error instanceof ResearchQuota){state.status='quota';state.detail='Cupo alcanzado. La página pendiente no se descarta.'; dirty = true;}
         else{
           outcome.checked++;reason(outcome,`Página descartada por acceso: ${String(error.message).slice(0,180)}`);queue.splice(index,1);
           if (error instanceof PublicRateLimit) {
@@ -979,13 +997,15 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
             campaign.researchSeenUrls=[...seenCanonical].slice(-5000);
           }
           state.status='waiting';state.detail='Página inaccesible descartada; se continúa con la cola.';
+          dirty = true;
         }
       }
     }
-    if(index<0){state.status='waiting';state.detail='Las fuentes configuradas no aportaron páginas nuevas en este ciclo.';}
-    if(remaining()<=0){state.status='quota';state.detail='Cupo diario alcanzado. La cola se conserva para mañana.';}
+    if(index<0){state.status='waiting';state.detail='Las fuentes configuradas no aportaron páginas nuevas en este ciclo.'; dirty = true;}
+    if(remaining()<=0){state.status='quota';state.detail='Cupo diario alcanzado. La cola se conserva para mañana.'; dirty = true;}
     campaign.researchLastOutcome=outcome;
-    db.addLog('info','contactos',`Investigación ${app.name}: ${outcome.created} contactos nuevos, ${outcome.checked} páginas revisadas.`,{campaignId:campaign.id,...outcome,pendingPages:queue.length,requestsToday:state.requests});
+    db.addLog('info','contactos',`Investigación ${app.name}: ${outcome.created} contactos nuevos, ${outcome.checked} páginas revisadas.`,{campaignId:campaign.id,...outcome,pendingPages:queue.length,requestsToday:state.requests}, false);
+    if (dirty) db.save();
     return { created: outcome.created, reused: outcome.reused, checked: outcome.checked };
   }finally{running=false;}
 }

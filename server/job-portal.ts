@@ -6,7 +6,8 @@ import { DATA_DIR } from './data-directory.js';
 import { cloudMonitorMode, diagnosticMode } from './execution-role.js';
 import { publicUrl, publicAddress } from './public-web.js';
 import dns from 'node:dns/promises';
-import { hasJobCv, jobCvPath, type JobApplication, type JobSearchState } from './job-search.js';
+import { hasJobCv, jobCvPath } from './job-cv.js';
+import type { JobApplication, JobSearchState } from './job-search.js';
 
 export type PortalState = 'portal_en_proceso' | 'portal_enviado' | 'portal_bloqueado' | 'portal_resultado_desconocido';
 export type ApplicantProfile = { name: string; email: string; phone: string; linkedin?: string; city?: string; country?: string };

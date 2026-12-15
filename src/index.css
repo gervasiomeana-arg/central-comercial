@@ -283,6 +283,8 @@ body { background:radial-gradient(circle at 82% -10%,#e4f4f2 0,transparent 36%),
 .cc-eyebrow { color:#168078; }
 .cc-button-primary { background:#167c77; color:#fff; box-shadow:0 8px 18px #167c772b; border-radius:10px; }
 .cc-button-primary:hover { background:#115f60; box-shadow:0 11px 22px #115f6038; }
+.cc-button-secondary { background:#fff; color:#173d50; border:1px solid #c9dae3; border-radius:10px; }
+.cc-button-secondary:hover { background:#eef6f8; border-color:#9fc1cf; color:#113042; }
 .cc-period-control { background:#eaf2f4; border-color:#d2e1e6; }
 .cc-period-control button { color:#617b89; }
 .cc-period-control button.is-active { color:#135f62; background:#fff; }
@@ -334,6 +336,8 @@ body { background:var(--cc-paper); }
 .cc-dashboard > .cc-page-hero { background:linear-gradient(115deg,#172443,#28395e); border:0; padding:22px 26px; margin-bottom:18px; }
 .cc-dashboard > .cc-page-hero h1 { color:#fff; font-size:36px; font-weight:700; letter-spacing:-1.2px; }
 .cc-dashboard > .cc-page-hero .cc-eyebrow,.cc-dashboard > .cc-page-hero .cc-hero-description { color:#d1e0f4; }
+.cc-dashboard > .cc-page-hero .cc-button-secondary { background:rgba(255,255,255,.14); color:#fff; border:1px solid rgba(255,255,255,.32); }
+.cc-dashboard > .cc-page-hero .cc-button-secondary:hover { background:rgba(255,255,255,.24); border-color:rgba(255,255,255,.5); color:#fff; }
 .cc-hero-description { margin-top:8px; }
 .cc-summary-toolbar { margin-bottom:12px; }
 .cc-kpi-grid { gap:12px; margin-bottom:16px; }

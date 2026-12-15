@@ -241,12 +241,12 @@ export function importWhatsAppReply(input:any){
  if(ids.length!==1)throw new Error('El chat no corresponde a una única conversación comercial registrada.');
  if(db.getConversations().some(c=>c.messages.some(m=>m.providerMessageId===input.providerId)))return {success:true,duplicate:true};
  const conv=db.getConversationById(ids[0])!,contact=db.getContactById(conv.contactId)!,app=db.getApplicationById(conv.appId)!;
- const text=currentReplyText(input.text);db.addMessageToConversation(conv.id,{conversationId:conv.id,direction:'inbound',channel:'whatsapp',content:text,providerMessageId:input.providerId,status:'respuesta_recibida'});
- if (isAutomaticNotice(text)) return { success:true, decision:'automatic_notice' };
+ const text=currentReplyText(input.text);db.addMessageToConversation(conv.id,{conversationId:conv.id,direction:'inbound',channel:'whatsapp',content:text,providerMessageId:input.providerId,status:'respuesta_recibida'},false);
+ if (isAutomaticNotice(text)) { db.save(); return { success:true, decision:'automatic_notice' }; }
  const decision=replyDecision(text,app,contact.country);
  if(decision.kind==='unsubscribe'){for(const c of db.getContacts().filter(c=>whatsappPhone(c.phone)===whatsappPhone(contact.phone))){c.permission='revocado';c.status='baja_solicitada';if(c.whatsappConsent)c.whatsappConsent.granted=false;}conv.requiresHumanIntervention=false;}
  else if(decision.kind==='answer'&&db.getMonthlyGoal().answerEmail&&!db.getTasks().some(t=>t.relatedId===conv.id&&t.status==='pendiente')){conv.requiresHumanIntervention=false;conv.messages.push({id:randomUUID(),conversationId:conv.id,direction:'outbound',channel:'whatsapp',content:decision.text,replyToProviderId:input.providerId,status:'preparado',reviewStatus:'approved',approvedRecipient:whatsappPhone(contact.phone),createdAt:new Date().toISOString()});}
- else{conv.requiresHumanIntervention=true;if(decision.kind==='purchase')db.convertContactToClient(contact.id);db.saveTask({id:'wa-reply-'+hash(input.providerId).slice(0,24),title:`Responder a ${contact.orgName} · WhatsApp`,description:('reason'in decision?decision.reason:undefined)||'Revisar consulta y responder desde la app.',priority:'alta',category:'intervencion_ia',relatedType:'conversacion',relatedId:conv.id,dueDate:null,status:'pendiente',createdAt:new Date().toISOString()});}
+ else{conv.requiresHumanIntervention=true;if(decision.kind==='purchase')db.convertContactToClient(contact.id,false);db.saveTask({id:'wa-reply-'+hash(input.providerId).slice(0,24),title:`Responder a ${contact.orgName} · WhatsApp`,description:('reason'in decision?decision.reason:undefined)||'Revisar consulta y responder desde la app.',priority:'alta',category:'intervencion_ia',relatedType:'conversacion',relatedId:conv.id,dueDate:null,status:'pendiente',createdAt:new Date().toISOString()},false);}
  db.save();return {success:true,decision:decision.kind};
 }
 export function registerCommercialWhatsAppRoutes(app:Express){app.post('/api/commercial-whatsapp/worker/:action',(req,res)=>{

@@ -466,6 +466,7 @@ export interface DashboardMetrics {
   interestedCount: number;
   trialClientsCount: number;
   activeSubscriptionsCount: number;
+  paidSubscriptionsCount?: number;
   expiredSubscriptionsCount: number;
   paymentsByCurrency: CurrencyTotal[];
   pendingPaymentsCount: number;

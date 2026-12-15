@@ -16,12 +16,15 @@ import { verifiedPriceSummary } from './commercial-catalog.js';
 import { claimJobApplicationEmail, completeJobApplicationEmail, hasEligibleJobApplicationEmail } from './job-search.js';
 import type { Application, Contact, Conversation, Message } from '../src/types.js';
 
-const whatsappInvitations = {
+const whatsappInvitations: Record<string, string> = {
   es: 'Si aceptás recibir información y promociones de Central Comercial sobre sus aplicaciones por WhatsApp, respondé solo con WHATSAPP OK seguido de tu número en formato internacional con +.',
   en: 'If you agree to receive information and promotions from Central Comercial about its apps via WhatsApp, reply only with WHATSAPP OK followed by your international number starting with +.',
   'pt-BR': 'Se você aceita receber informações e promoções da Central Comercial sobre seus aplicativos pelo WhatsApp, responda apenas WHATSAPP OK seguido do seu número internacional com +.',
+  pt: 'Se você aceita receber informações e promoções da Central Comercial sobre seus aplicativos pelo WhatsApp, responda apenas WHATSAPP OK seguido do seu número internacional com +.',
   fr: 'Si vous acceptez de recevoir par WhatsApp des informations et des offres de Central Comercial sur ses applications, répondez uniquement WHATSAPP OK suivi de votre numéro international commençant par +.',
   nl: 'Als u via WhatsApp informatie en aanbiedingen van Central Comercial over zijn apps wilt ontvangen, antwoord dan alleen met WHATSAPP OK gevolgd door uw internationale nummer met +.',
+  de: 'Wenn Sie Informationen und Angebote von Central Comercial zu unseren Apps per WhatsApp erhalten möchten, antworten Sie bitte nur mit WHATSAPP OK gefolgt von Ihrer internationalen Nummer mit +.',
+  it: 'Se accetti di ricevere informazioni e promozioni da Central Comercial sulle sue app tramite WhatsApp, rispondi solo con WHATSAPP OK seguito dal tuo numero internazionale con +.',
 };
 
 const replyTaskId = (providerId: string) => `reply-${hash(providerId).slice(0,24)}`;
@@ -33,7 +36,7 @@ export function currentReplyText(text: string) {
 }
 export function replyDecision(text: string, app: Application, country: string) {
   const input = normalize(text);
-  if (/\b(baja|sair|unsubscribe|stop)\b|no (me interesa|enviar|contact)|nao (tenho interesse|enviar)/.test(input)) return { kind: 'unsubscribe' as const };
+  if (/\b(baja|sair|unsubscribe|stop|abmelden|abbestellen|afmelden|disiscriv\w*|desabonner)\b|no (me interesa|enviar|contact)|nao (tenho interesse|enviar)|do not (contact|email)|opt[\s-]?out|remove me|kein interesse|geen interesse|annullare iscrizione|ne plus (recevoir|contacter)/.test(input)) return { kind: 'unsubscribe' as const };
   if (/pague|pago realizado|transferi|comprobante|ya abone|pagamento efetuado/.test(input)) return { kind: 'human' as const, reason: 'Revisar el pago informado y registrar el importe únicamente contra comprobación real.' };
   if (/quiero (contratar|suscribirme|comprar)|confirmo.*(contrat|suscri)|quero (contratar|assinar)/.test(input)) return { kind: 'purchase' as const, reason: 'Confirmar el plan y las condiciones; registrar la cuenta corriente y revisar el primer pago.' };
   if (normalize(country) === 'brasil' || /descuento|reclamo|cancel|contrato|garant|reembol|diagnostic|tratamiento/.test(input)) return { kind: 'human' as const, reason: 'Consulta que requiere condiciones o respuesta personal del propietario.' };
@@ -64,15 +67,27 @@ export function claimCommercialEmail(id: string, now = new Date(), supportsPromo
   msg.providerMessageId = `<cc-${randomUUID()}@${status.sender!.split('@')[1]}>`;
   if (campaign && !replying) campaign.status = 'activa';
   if (msg.attemptedAt > conv.lastMessageAt) conv.lastMessageAt = msg.attemptedAt;
-  const contactLang = (bilingualUsMarket(contact.country) && (contact.language === 'es' || contact.language === 'en') ? contact.language : marketLanguage(contact.country)) as keyof typeof whatsappInvitations;
+  const preferredLang = (bilingualUsMarket(contact.country) && (contact.language === 'es' || contact.language === 'en'))
+    ? contact.language
+    : (contact.language && contact.language in whatsappInvitations ? contact.language : marketLanguage(contact.country));
+  const contactLang = preferredLang in whatsappInvitations ? preferredLang : 'es';
   if (!campaignWhatsAppPaused && !replying && campaign?.autoSendWhatsApp && campaign.channels.includes('whatsapp') && !whatsappCampaignEligible(contact, now)) {
     msg.whatsappInvitation = whatsappInvitations[contactLang];
   }
   const language = (campaign && bilingualUsMarket(campaign.country) && (contact.language === 'es' || contact.language === 'en'))
     ? contact.language
     : (campaign?.language || contact.language || marketLanguage(contact.country));
-  const presentation = language === 'en' ? 'Introduction' : language === 'fr' ? 'Présentation' : 'Presentación';
-  const forOrganisation = language === 'en' ? 'for' : language === 'fr' ? 'pour' : 'para';
+  const subjectTerms: Record<string, [string, string]> = {
+    es: ['Presentación', 'para'],
+    en: ['Introduction', 'for'],
+    fr: ['Présentation', 'pour'],
+    pt: ['Apresentação', 'para'],
+    'pt-BR': ['Apresentação', 'para'],
+    nl: ['Introductie', 'voor'],
+    de: ['Vorstellung', 'für'],
+    it: ['Presentazione', 'per'],
+  };
+  const [presentation, forOrganisation] = subjectTerms[language] || subjectTerms.en;
   msg.emailSubject ||= replying ? `Re: ${app.name} · ${presentation}` : `${app.name} · ${presentation} ${forOrganisation} ${contact.orgName}`;
   db.save();
   return { conversationId: conv.id, messageId: msg.id, lease, recipient, subject: msg.emailSubject.replace(/[\r\n]/g,' '), content: msg.whatsappInvitation ? msg.content + '\n\n' + msg.whatsappInvitation : msg.content, video: video && {id: video.id, filename: video.filename}, providerMessageId: msg.providerMessageId, inReplyTo: msg.replyToProviderId };
@@ -392,9 +407,9 @@ export function importCommercialReply(input: any) {
     m.whatsappInvitation && ['aceptado_proveedor','entrega_confirmada'].includes(m.status) &&
     input.references.includes(m.providerMessageId));
   const optedIn = Boolean(optIn && invitation && registerWhatsAppRequest(contact, conv, invitation, optIn[1], input.messageId));
-  db.addMessageToConversation(conv.id, { conversationId:conv.id, direction:'inbound', channel:'email', content:input.text, providerMessageId:input.messageId, status:'enviado' });
-  if (automatic) return {success:true, decision:'acknowledgement'};
-  if (optedIn) return {success:true, decision:'whatsapp_opt_in'};
+  db.addMessageToConversation(conv.id, { conversationId:conv.id, direction:'inbound', channel:'email', content:input.text, providerMessageId:input.messageId, status:'enviado' }, false);
+  if (automatic) { db.save(); return {success:true, decision:'acknowledgement'}; }
+  if (optedIn) { db.save(); return {success:true, decision:'whatsapp_opt_in'}; }
   const decision = replyDecision(input.text, app, contact.country);
   if (decision.kind === 'unsubscribe') {
     const unsubscribed = db.getContacts().filter(c => c.email.trim().toLowerCase() === contact.email.trim().toLowerCase());

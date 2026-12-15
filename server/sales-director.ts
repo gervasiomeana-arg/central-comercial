@@ -174,13 +174,21 @@ export function researchQueriesFor(app: Application, country: string) {
   const segments=name.includes('voley')?['treinador de vôlei contato profissional','técnico de voleibol contato profissional','clube vôlei contato','escola voleibol contato','federação voleibol contato']:name.includes('visibility')?['pequena empresa comércio local site contato','pequena empresa Instagram Facebook contato','empresa familiar site oficial contato','agência digital independente contato']:name.includes('funer')?['empresa funerária contato','serviços funerários contato','sala velatória contato']:name.includes('neuro')?['instituição educação infantil contato','fundação privada autismo crianças contato','associação de pais crianças autismo contato','associação de famílias TDAH contato']:[];
   return segments.map(segment=>`${segment} ${country}`);
 }
+const canonicalQueryCache = new Map<string, Set<string>>();
+
 // Catalog execution is explicit and distinct from a completed AI proposal.
 export function campaignStrategyReady(c: Campaign, app: Application | undefined) {
   if (!c.intelligenceEnabled || c.intelligencePlanId) return true;
   if (c.funeralShiftPilot && c.researchQueries?.length && c.researchQueries.every(q => funeralShiftQueries.includes(q))) return true;
   const base = c.catalogStrategy;
   if (!app || app.status !== 'lista' || !app.campaignsAllowed || !base || base.version !== 1 || base.appId !== app.id || base.country !== c.country) return false;
-  const canonical = new Set(researchQueriesFor(app, c.country));
+  const key = `${app.id}|${app.slug}|${app.name}|${app.updatedAt || ''}|${c.country}`;
+  let canonical = canonicalQueryCache.get(key);
+  if (!canonical) {
+    if (canonicalQueryCache.size > 2000) canonicalQueryCache.clear();
+    canonical = new Set(researchQueriesFor(app, c.country));
+    canonicalQueryCache.set(key, canonical);
+  }
   return Boolean(c.researchQueries?.length && c.researchQueries.every(q => canonical.has(q)));
 }
 export function goalProgress(goal: MonthlySalesGoal, applications: Application[], payments: PaymentRecord[], clients: Client[], now = new Date()) {
@@ -333,22 +341,29 @@ export function previousSpanishPromotionalTemplate(app: Application) {
     : 'Si quieren evaluar el servicio, respondan a este mensaje y coordinamos una demostración.';
   return old.replace(question, invitation);
 }
-export function promotionalTemplateForLanguage(app: Application, language: ReturnType<typeof marketLanguage>) {
+export function promotionalTemplateForLanguage(app: Application, language: ReturnType<typeof marketLanguage> | 'pt' | 'de' | 'it') {
   if (language === 'es') return spanishPromotionalTemplate(app);
   if (app.slug === 'clinic-control-ai') {
-    const clinicLang: keyof typeof clinicSegments = language === 'pt-BR' ? 'pt' : language === 'fr' ? 'fr' : 'en';
+    const clinicLang: keyof typeof clinicSegments =
+      language === 'pt' || language === 'pt-BR' ? 'pt'
+      : (language === 'fr' || language === 'de' || language === 'it') ? language
+      : 'en';
     return 'Clinic Control AI — {organizacion}\n\n' + clinicMessages[clinicLang] + '\n\n' + app.website;
   }
 
+  const resolvedLang: ReturnType<typeof marketLanguage> =
+    language === 'pt' ? 'pt-BR'
+    : (language === 'de' || language === 'it') ? 'en'
+    : language;
   const canOfferTrial = app.trialAvailable && app.trialVerified;
   const key = audienceKey(app);
   const landingUrl = app.registerUrl || app.website;
-  if ((key === 'voley' || key === 'neuro') && (language === 'en' || language === 'fr')) {
+  if ((key === 'voley' || key === 'neuro') && (resolvedLang === 'en' || resolvedLang === 'fr')) {
     let link: URL;
     try { link = new URL(landingUrl); } catch { link = new URL(key === 'voley' ? 'https://openvoley.com/' : 'https://neuroplaneta.ai.studio/'); }
     if (key === 'voley' && ['openvoley.com', 'www.openvoley.com'].includes(link.hostname)) link.hostname = 'open-voley-2026.ai.studio';
-    link.searchParams.set('lang', language);
-    if (language === 'en') {
+    link.searchParams.set('lang', resolvedLang);
+    if (resolvedLang === 'en') {
       const description = key === 'voley'
         ? 'Open Voley helps volleyball coaches record plays and rotations, review match statistics and prepare for training.'
         : 'NeuroPlaneta offers games and activities for attention, routines and visual communication, with adult support. It does not diagnose or treat any condition.';
@@ -386,8 +401,8 @@ Pour ne plus recevoir de messages, répondez STOP.`;
     'pt-BR': ['Gostaria de receber mais informações para sua organização?',
       canOfferTrial ? `Experimente o aplicativo em ${trialUrl}.` : 'Responda a esta mensagem para solicitar uma demonstração.'],
   };
-  const [oldInvitation, newInvitation] = invitations[language];
-  return legacyPromotionalTemplateForLanguage(app, language).replace(oldInvitation, newInvitation);
+  const [oldInvitation, newInvitation] = invitations[resolvedLang];
+  return legacyPromotionalTemplateForLanguage(app, resolvedLang).replace(oldInvitation, newInvitation);
 }
 
 // All previously generated wordings across languages; used to safely upgrade unedited campaign templates and unsent drafts.

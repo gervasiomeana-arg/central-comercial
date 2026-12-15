@@ -50,7 +50,7 @@ function waitForSession() {
  },sessionAuthenticated ? 120000 : 2*authTimeoutMs+60000);
 }
 async function api(action,body={},area='channel-tests'){
- const response=await fetch(new URL(`/api/${area}/worker/${action}`,origin),{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({workerId,...body}),signal:AbortSignal.timeout(20000),redirect:'error'})
+ const response=await fetch(new URL(`/api/${area}/worker/${action}`,origin),{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({workerId,...body}),signal:AbortSignal.timeout(25000),redirect:'error'})
    .catch(error => { throw new Error(`No se pudo consultar ${area}/${action}: ${error.message}`); });
  if(!response.ok){const error=new Error(`Central Comercial respondió HTTP ${response.status} en ${area}/${action}`);error.httpStatus=response.status;throw error;}
  return response.json();

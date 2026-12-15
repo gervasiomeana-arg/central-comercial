@@ -88,5 +88,6 @@ export type RuntimeOverview = Record<typeof overviewCountKeys[number],number> & 
   audiencePendingVerification?: number;
   emailDeliveryDelayed?: number;
   messagesBounced?: number;
+  paidSubscriptionsCount?: number;
   dailyMarketActivity: string;
 };

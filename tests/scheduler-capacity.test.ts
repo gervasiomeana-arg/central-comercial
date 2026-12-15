@@ -8,10 +8,12 @@ import { defaultGoal, goalCampaigns, playbook } from '../server/sales-director.j
 
 test('scheduler prepares more than twelve eligible emails without the monthly director', async t => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'central-sched-cap-'));
-  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  let waitIdle: (() => Promise<void>) | null = null;
   process.env.CENTRAL_LOCAL_MODE = 'true';
   process.env.CENTRAL_DATA_DIR = directory;
-  t.after(() => {
+  t.after(async () => {
+    if (waitIdle) await waitIdle();
+    await fs.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     delete process.env.CENTRAL_LOCAL_MODE;
     delete process.env.CENTRAL_DATA_DIR;
   });
@@ -122,6 +124,10 @@ test('scheduler prepares more than twelve eligible emails without the monthly di
   t.mock.timers.enable({ apis: ['Date'], now });
   const { db } = await import('../server/db.js');
   const { scheduler } = await import('../server/scheduler.js');
+  waitIdle = async () => {
+    db.setAutomationsPaused(true);
+    await scheduler.waitForIdle();
+  };
 
   await scheduler.tick();
 
