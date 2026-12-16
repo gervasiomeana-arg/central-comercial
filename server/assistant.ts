@@ -48,21 +48,51 @@ export function dailyMarketActivity(data: DatabaseSchema, appId: string, now: Da
     }
   }
   const activity = [...rows.values()].filter(x => x.requests || x.contacts || x.promotions);
-  const details = activity.sort((a,b)=>a.country.localeCompare(b.country,'es')).map(x => {
+  const priorityActivity = activity
+    .filter(x => x.contacts > 0 || x.promotions > 0)
+    .sort((a, b) => (b.promotions + b.contacts) - (a.promotions + a.contacts) || a.country.localeCompare(b.country, 'es'));
+  const searchOnlyActivity = activity
+    .filter(x => x.contacts === 0 && x.promotions === 0)
+    .sort((a, b) => b.requests - a.requests || a.country.localeCompare(b.country, 'es'));
+  const formatLine = (x: { country: string; requests: number; contacts: number; promotions: number }) => {
     const metrics = [
       x.requests ? `Consultas de búsqueda: ${x.requests}` : '',
       x.contacts ? `Contactos nuevos: ${x.contacts}` : '',
       x.promotions ? `Promociones aceptadas por el proveedor: ${x.promotions}` : '',
     ].filter(Boolean);
     return `• ${x.country} — ${metrics.join(' · ')}`;
-  });
-  const activeOnly = [...rows.values()].filter(x=>x.active && !x.requests && !x.contacts && !x.promotions)
-    .map(x=>x.country).sort((a,b)=>a.localeCompare(b,'es'));
-  return [
-    `Actividad de hoy (${day.split('-').reverse().join('/')}, hora argentina) · ${data.applications.find(a=>a.id===appId)?.name || 'Todas las aplicaciones'}`,
+  };
+  const visibleSearchOnly = searchOnlyActivity.slice(0, 20);
+  const extraSearchOnly = searchOnlyActivity.slice(20);
+  const details = [
+    ...priorityActivity.map(formatLine),
+    ...visibleSearchOnly.map(formatLine),
+    ...(extraSearchOnly.length
+      ? [`• Otros ${extraSearchOnly.length} mercados — Consultas de búsqueda acumuladas: ${extraSearchOnly.reduce((sum, x) => sum + x.requests, 0)}`]
+      : []),
+  ];
+  const activeOnly = [...rows.values()].filter(x => x.active && !x.requests && !x.contacts && !x.promotions)
+    .map(x => x.country).sort((a, b) => a.localeCompare(b, 'es'));
+  const activeSummary = activeOnly.length > 15
+    ? `Campañas activas sin actividad registrada hoy en ${activeOnly.length} mercados (${activeOnly.slice(0, 10).join(', ')}, y ${activeOnly.length - 10} más).`
+    : activeOnly.length
+      ? `Campañas activas sin actividad registrada hoy: ${activeOnly.join(', ')}.`
+      : '';
+  const lines = [
+    `Actividad de hoy (${day.split('-').reverse().join('/')}, hora argentina) · ${data.applications.find(a => a.id === appId)?.name || 'Todas las aplicaciones'}`,
     ...(details.length ? details : ['Hasta ahora no figuran consultas de búsqueda, contactos nuevos ni promociones aceptadas para hoy.']),
-    ...(activeOnly.length ? [`Campañas activas sin actividad registrada hoy: ${activeOnly.join(', ')}.`] : []),
-  ].join('\n');
+    ...(activeSummary ? [activeSummary] : []),
+  ];
+  let out = '';
+  for (const line of lines) {
+    const next = out ? `${out}\n${line}` : line;
+    if (next.length > 9800) {
+      out += '\n• Actividad resumida por límite de tamaño del reporte.';
+      break;
+    }
+    out = next;
+  }
+  return out;
 }
 
 export function buildAssistantReport(data: DatabaseSchema, goal: { month: string; targetClients: number; remaining: number }, appId = 'all', now = new Date()): AssistantReport {

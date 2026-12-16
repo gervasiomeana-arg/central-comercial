@@ -435,11 +435,17 @@ async function heartbeat() {
     const response = await fetch(new URL('/api/local-runtime/heartbeat', config.url), { method: 'POST', redirect: 'error',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.key}` },
       body: JSON.stringify(payload), signal: AbortSignal.timeout(20000) });
-    if (!response.ok) log('central', `Estado de la computadora pendiente de registrar (HTTP ${response.status}).`);
+    if (!response.ok) {
+      const detail = await response.json().then(d => d?.error).catch(() => undefined);
+      log('central', `Estado de la computadora pendiente de registrar (HTTP ${response.status}${detail ? `: ${detail}` : ''}).`);
+    }
     if(publicationUrl.protocol==='https:') {
       try {
         const remote=await fetch(new URL('/api/local-runtime/heartbeat',publicationUrl),{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:`Bearer ${config.key}`},body:JSON.stringify(payload),signal:AbortSignal.timeout(5000)});
-        if(!remote.ok)log('central',`Supervisión web pendiente (HTTP ${remote.status}). La operación y los datos siguen en esta PC.`);
+        if(!remote.ok) {
+          const detail = await remote.json().then(d => d?.error).catch(() => undefined);
+          log('central',`Supervisión web pendiente (HTTP ${remote.status}${detail ? `: ${detail}` : ''}). La operación y los datos siguen en esta PC.`);
+        }
         else void shareRequestedRecords((await remote.json()).recordsRequest);
       }catch{log('central','Supervisión web sin conexión. La operación y los datos siguen en esta PC.');}
     }

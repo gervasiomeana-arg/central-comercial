@@ -54,7 +54,7 @@ export function validateActivity(value: RuntimeActivity): RuntimeActivity {
     const scopes = new Set<string>();
     overview = value.overview.map(item => {
       if (!item || (item.appId !== 'all' && !ids.has(item.appId)) || scopes.has(item.appId) ||
-          typeof item.dailyMarketActivity !== 'string' || item.dailyMarketActivity.length > 12000 ||
+          typeof item.dailyMarketActivity !== 'string' || item.dailyMarketActivity.length > 24000 ||
           !overviewCountKeys.every(key => isCount(item[key]))) throw new Error('Resumen de la PC inválido.');
       scopes.add(item.appId);
       const counts = Object.fromEntries(overviewCountKeys.map(key => [key,item[key]])) as Pick<RuntimeOverview,typeof overviewCountKeys[number]>;

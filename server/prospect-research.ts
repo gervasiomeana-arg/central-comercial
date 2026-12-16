@@ -718,10 +718,12 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
       const aAppAt = Date.parse(lastAppResearch.get(a.appId) || '') || 0;
       const bAppAt = Date.parse(lastAppResearch.get(b.appId) || '') || 0;
       const appPreferenceMs = 60_000;
-      const marketPreferenceMs = 600_000;
-      const aCampAt = Date.parse(a.lastResearchAt || '') || 0;
-      const bCampAt = Date.parse(b.lastResearchAt || '') || 0;
-      // Prefer priority apps and priority markets within a bounded interval so older work eventually takes precedence.
+      const marketPreferenceMs = 20 * 60_000;
+      const rawACampAt = Date.parse(a.lastResearchAt || '') || 0;
+      const rawBCampAt = Date.parse(b.lastResearchAt || '') || 0;
+      const aCampAt = rawACampAt === 0 ? (now - 15 * 60_000) : Math.max(rawACampAt, now - 60 * 60_000);
+      const bCampAt = rawBCampAt === 0 ? (now - 15 * 60_000) : Math.max(rawBCampAt, now - 60 * 60_000);
+      // Prefer priority apps and priority markets within a bounded interval so unsearched low-tier markets never starve primary markets.
       return (aAppAt - commercialAppWeight(aSlug) * appPreferenceMs) - (bAppAt - commercialAppWeight(bSlug) * appPreferenceMs) ||
         bWa - aWa ||
         (aCampAt - commercialMarketPriority(aSlug, a.country) * marketPreferenceMs) -
@@ -800,11 +802,13 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
             try {
               nextWebSearchAt = Date.now() + 2_500;
               const page = await fetchPage(searchRequest(query, country, engine.html, campaignMarketLanguage(app, country)), 'search');
-              retryByUrl[engine.key] = Date.now() + 15_000;
               outcome.checked++;
               const beforeQueue = queue.length;
               for (const url of relevantSearchLinks(page.text, app, country, engine.html)) enqueue({ url });
-              added += queue.length - beforeQueue;
+              const found = queue.length - beforeQueue;
+              added += found;
+              const emptyCooldown = commercialMarketPriority(app.slug, country) > 0 ? 60_000 : 15 * 60_000;
+              retryByUrl[engine.key] = Date.now() + (found > 0 ? 30_000 : emptyCooldown);
               if (added > 0) break;
             } catch (error) {
               if (error instanceof ResearchQuota) {

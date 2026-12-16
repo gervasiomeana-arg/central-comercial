@@ -14,34 +14,216 @@
   },
   "queue": [
     {
-      "url": "https://ar.linkedin.com/jobs/view/atenci%C3%B3n-al-cliente-data-entry-remoto-argentina-at-the-wise-skill-3995540528",
-      "target": "remoto_es",
-      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
-      "retryAt": 1797347501927
-    },
-    {
-      "url": "https://ar.linkedin.com/jobs/view/asistente-virtual-biling%C3%BCe-espa%C3%B1ol-e-ingl%C3%A9s-%E2%80%93-ventas-y-atenci%C3%B3n-al-cliente-at-ccs-llc-4474405008",
-      "target": "remoto_es",
-      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
-      "retryAt": 1797347501927
-    },
-    {
-      "url": "https://ar.linkedin.com/jobs/view/atenci%C3%B3n-al-cliente-100%25-remoto-at-firme-broker-de-seguros-4459201351",
-      "target": "remoto_es",
-      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
-      "retryAt": 1797347501927
-    },
-    {
       "url": "https://ar.linkedin.com/jobs/view/asistente-administrativo-remoto-at-koominx-4466517583",
       "target": "remoto_es",
       "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
-      "retryAt": 1797347501927
+      "retryAt": 1797390356624
     },
     {
       "url": "https://ar.linkedin.com/jobs/view/agente-de-atenci%C3%B3n-al-cliente-%E2%80%93-remoto-at-welcs-welcome-solutions-4253937136",
       "target": "remoto_es",
       "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
-      "retryAt": 1797347501927
+      "retryAt": 1797390356624
+    },
+    {
+      "url": "https://ar.linkedin.com/jobs/view/ventas-por-chat-closer-4499987698?refId=h%2Fa9Lq2mipZoYwPxAPQ%2B%2Fw%3D%3D&trackingId=2PYIc6%2FwGtyQum7TuPaPBw%3D%3D&trk=public_jobs_similar-jobs",
+      "target": "remoto_es",
+      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
+      "retryAt": 1797390356624
+    },
+    {
+      "url": "https://ar.linkedin.com/jobs/view/sales-development-representative-sdr-f-m-x-at-suitepad-4499162827?refId=3FH29ZsbyTdS3otPF03hnQ%3D%3D&trackingId=zXmZl8faoQawRu6ygNSZtw%3D%3D",
+      "target": "remoto_es",
+      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina"
+    },
+    {
+      "url": "https://ar.linkedin.com/jobs/view/client-advisor-latam-at-shalion-4496997888?refId=3FH29ZsbyTdS3otPF03hnQ%3D%3D&trackingId=EdqIR1uOMjc1BUdMV6VSGg%3D%3D",
+      "target": "remoto_es",
+      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina"
+    },
+    {
+      "url": "https://ar.linkedin.com/jobs/view/affiliate-account-manager-spanish-speaking-at-libertex-group-4492388484?refId=3FH29ZsbyTdS3otPF03hnQ%3D%3D&trackingId=Nn8XwZ0Y%2Fncjx46WebpL0Q%3D%3D",
+      "target": "remoto_es",
+      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina"
+    },
+    {
+      "url": "https://ar.linkedin.com/jobs/view/ventas-por-chat-closer-4499987698?refId=3FH29ZsbyTdS3otPF03hnQ%3D%3D&trackingId=0QipF4yIuX%2BPLSGnW2WvsA%3D%3D&trk=public_jobs_similar-jobs",
+      "target": "remoto_es",
+      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina"
+    },
+    {
+      "url": "https://ar.linkedin.com/jobs/view/bilingual-immigration-sales-closer-spanish-at-the-greencard-prep-4493206462?refId=h%2Fa9Lq2mipZoYwPxAPQ%2B%2Fw%3D%3D&trackingId=rQQ3Xn89hNL6kMerV%2BY1JQ%3D%3D",
+      "target": "remoto_es",
+      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
+      "retryAt": 1797390401845
+    },
+    {
+      "url": "https://ar.linkedin.com/jobs/view/representante-de-ventas-at-fanz-4493436805?refId=h%2Fa9Lq2mipZoYwPxAPQ%2B%2Fw%3D%3D&trackingId=XVkEm6hiDR6xN46lg16wTQ%3D%3D",
+      "target": "remoto_es",
+      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
+      "retryAt": 1797390401845
+    },
+    {
+      "url": "https://ar.linkedin.com/jobs/view/customer-support-representative-100%25-remoto-pago-en-usd-at-teem-4500344274?refId=h%2Fa9Lq2mipZoYwPxAPQ%2B%2Fw%3D%3D&trackingId=N9DBf4IicDidfr73FG1W3A%3D%3D",
+      "target": "remoto_es",
+      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
+      "retryAt": 1797390401845
+    },
+    {
+      "url": "https://ar.linkedin.com/jobs/view/sales-development-representative-latin-america-spanish-speaking-at-suiteop-4492906946?refId=h%2Fa9Lq2mipZoYwPxAPQ%2B%2Fw%3D%3D&trackingId=Uz9dTHc1hU%2B7n%2FaUNUNWzA%3D%3D",
+      "target": "remoto_es",
+      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
+      "retryAt": 1797390401845
+    },
+    {
+      "url": "https://ar.linkedin.com/jobs/view/customer-service-representative-spanish-english-at-binance-4494903288?refId=h%2Fa9Lq2mipZoYwPxAPQ%2B%2Fw%3D%3D&trackingId=qSZykXU4nCdSf%2BX5Zh7l2Q%3D%3D",
+      "target": "remoto_es",
+      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
+      "retryAt": 1797390401845
+    },
+    {
+      "url": "https://ar.linkedin.com/jobs/view/bilingual-customer-service-representative-spanish-speaking-at-huzzle-com-4451555611?refId=h%2Fa9Lq2mipZoYwPxAPQ%2B%2Fw%3D%3D&trackingId=Id99hZHkyxAMDHHpM5aAsA%3D%3D",
+      "target": "remoto_es",
+      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
+      "retryAt": 1797390401845
+    },
+    {
+      "url": "https://ar.linkedin.com/jobs/view/customer-service-representative-spanish-english-at-huzzle-com-4451565331?refId=h%2Fa9Lq2mipZoYwPxAPQ%2B%2Fw%3D%3D&trackingId=CBgW6cYdpsaeGXPOG4TEfg%3D%3D",
+      "target": "remoto_es",
+      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
+      "retryAt": 1797390401845
+    },
+    {
+      "url": "https://ar.linkedin.com/jobs/view/sales-representative-argentina-remote-at-bonboarding-4447314742?refId=h%2Fa9Lq2mipZoYwPxAPQ%2B%2Fw%3D%3D&trackingId=GGMbwt8rhWeWf84%2F0CyTAQ%3D%3D",
+      "target": "remoto_es",
+      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
+      "retryAt": 1797390401845
+    },
+    {
+      "url": "https://ar.linkedin.com/jobs/view/customer-service-sales-agent-at-ags-youth-soccer-club-4493377310?refId=h%2Fa9Lq2mipZoYwPxAPQ%2B%2Fw%3D%3D&trackingId=C1PAtTb1NULuP%2F78%2FY3n1A%3D%3D",
+      "target": "remoto_es",
+      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
+      "retryAt": 1797390401845
+    },
+    {
+      "url": "https://ar.linkedin.com/jobs/view/sales-representative-spanish-speaker-at-eteacher-group-4499852352?refId=vc9agjyLvrwT6uj1W7sSYA%3D%3D&trackingId=VJ84b%2BAAvppN3qg8DFyqMA%3D%3D",
+      "target": "remoto_es",
+      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
+      "retryAt": 1797390401845
+    },
+    {
+      "url": "https://ar.linkedin.com/jobs/view/sales-development-representative-latin-america-spanish-speaking-at-suiteop-4492906946?refId=vc9agjyLvrwT6uj1W7sSYA%3D%3D&trackingId=A6jlnmX4zNkMrHBzQIXI4w%3D%3D",
+      "target": "remoto_es",
+      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
+      "retryAt": 1797390401845
+    },
+    {
+      "url": "https://ar.linkedin.com/jobs/view/bilingual-immigration-sales-closer-spanish-at-the-greencard-prep-4493206462?refId=vc9agjyLvrwT6uj1W7sSYA%3D%3D&trackingId=Ts1XekLlUAM9%2FRSiOVkuJA%3D%3D",
+      "target": "remoto_es",
+      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
+      "retryAt": 1797390401845
+    },
+    {
+      "url": "https://ar.linkedin.com/jobs/view/sales-development-representative-spanish-portuguese-speaker-at-canonical-4433363838?refId=vc9agjyLvrwT6uj1W7sSYA%3D%3D&trackingId=svRzAUaXqE%2FZYTVE%2FfiZCQ%3D%3D",
+      "target": "remoto_es",
+      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
+      "retryAt": 1797390401845
+    },
+    {
+      "url": "https://ar.linkedin.com/jobs/view/sales-development-representative-sdr-f-m-x-at-suitepad-4499162827?refId=vc9agjyLvrwT6uj1W7sSYA%3D%3D&trackingId=jYpV7vGw2MVHQxi%2BVQ72NA%3D%3D",
+      "target": "remoto_es",
+      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
+      "retryAt": 1797390401845
+    },
+    {
+      "url": "https://ar.linkedin.com/jobs/view/sales-executive-latam-w-m-at-positive-4497579496?refId=vc9agjyLvrwT6uj1W7sSYA%3D%3D&trackingId=KaxeZdHk8AxEvaGgXYxSsg%3D%3D",
+      "target": "remoto_es",
+      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
+      "retryAt": 1797390401845
+    },
+    {
+      "url": "https://ar.linkedin.com/jobs/view/latam-enterprise-account-executive-spanish-speaker-at-canonical-4489122382?refId=vc9agjyLvrwT6uj1W7sSYA%3D%3D&trackingId=2h7O5X%2Fw3JYd%2FDV8bnbIDg%3D%3D",
+      "target": "remoto_es",
+      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
+      "retryAt": 1797390401845
+    },
+    {
+      "url": "https://ar.linkedin.com/jobs/view/sales-representative-argentina-remote-at-bonboarding-4447314742?refId=vc9agjyLvrwT6uj1W7sSYA%3D%3D&trackingId=Q%2F4wrY4HghnRAEw3orHfEg%3D%3D",
+      "target": "remoto_es",
+      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
+      "retryAt": 1797390401845
+    },
+    {
+      "url": "https://ar.linkedin.com/jobs/view/sales-development-representative-arg-at-empleossd-4501366127?refId=vc9agjyLvrwT6uj1W7sSYA%3D%3D&trackingId=cMCYO63e4NMdHE6EL6X%2FHg%3D%3D",
+      "target": "remoto_es",
+      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
+      "retryAt": 1797390401845
+    },
+    {
+      "url": "https://ar.linkedin.com/jobs/view/new-business-partnerships-manager-spanish-speaker-at-reap-4491552537?refId=vc9agjyLvrwT6uj1W7sSYA%3D%3D&trackingId=%2Bku9ziEPvi9iC1o7rkXtig%3D%3D",
+      "target": "remoto_es",
+      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
+      "retryAt": 1797390401845
+    },
+    {
+      "url": "https://ar.linkedin.com/jobs/view/sales-representative-closer-at-gbs-group-4340602298?refId=vc9agjyLvrwT6uj1W7sSYA%3D%3D&trackingId=FYGgqBVJ5fdfVlHW3ZlMFQ%3D%3D",
+      "target": "remoto_es",
+      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
+      "retryAt": 1797390401845
+    },
+    {
+      "url": "https://ar.linkedin.com/jobs/view/ventas-por-chat-closer-4499987698?refId=vc9agjyLvrwT6uj1W7sSYA%3D%3D&trackingId=vi1ARS1L9Pz6xdTO%2FsBrHA%3D%3D&trk=public_jobs_similar-jobs",
+      "target": "remoto_es",
+      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
+      "retryAt": 1797390401845
+    },
+    {
+      "url": "https://ar.linkedin.com/jobs/view/sales-development-representative-latin-america-spanish-speaking-at-suiteop-4492906946?refId=3FH29ZsbyTdS3otPF03hnQ%3D%3D&trackingId=RPcz6gHBM2d2S838dkMBxw%3D%3D",
+      "target": "remoto_es",
+      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
+      "retryAt": 1797390401845
+    },
+    {
+      "url": "https://ar.linkedin.com/jobs/view/remote-sales-representative-spanish-market-at-easypeasyfluent-4501977176?refId=3FH29ZsbyTdS3otPF03hnQ%3D%3D&trackingId=edlsO2jYpo%2FWXiUODftQhQ%3D%3D",
+      "target": "remoto_es",
+      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
+      "retryAt": 1797390401845
+    },
+    {
+      "url": "https://ar.linkedin.com/jobs/view/bilingual-immigration-sales-closer-spanish-at-the-greencard-prep-4493206462?refId=3FH29ZsbyTdS3otPF03hnQ%3D%3D&trackingId=9eubs%2BqmLBpWGezyIYOvMg%3D%3D",
+      "target": "remoto_es",
+      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
+      "retryAt": 1797390401845
+    },
+    {
+      "url": "https://ar.linkedin.com/jobs/view/new-business-partnerships-manager-spanish-speaker-at-reap-4491552537?refId=3FH29ZsbyTdS3otPF03hnQ%3D%3D&trackingId=nhhYIn5Se8iLqHmFMuKYQw%3D%3D",
+      "target": "remoto_es",
+      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
+      "retryAt": 1797390401845
+    },
+    {
+      "url": "https://ar.linkedin.com/jobs/view/latam-enterprise-account-executive-spanish-speaker-at-canonical-4433368730?refId=3FH29ZsbyTdS3otPF03hnQ%3D%3D&trackingId=tPYJPAsscILAv2w5QONG0w%3D%3D",
+      "target": "remoto_es",
+      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
+      "retryAt": 1797390401845
+    },
+    {
+      "url": "https://ar.linkedin.com/jobs/view/latam-enterprise-account-executive-spanish-speaker-at-canonical-4489122382?refId=3FH29ZsbyTdS3otPF03hnQ%3D%3D&trackingId=YLlJ9wiHOEaCUYvE%2Fuiuig%3D%3D",
+      "target": "remoto_es",
+      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
+      "retryAt": 1797390401845
+    },
+    {
+      "url": "https://ar.linkedin.com/jobs/view/sales-executive-latam-w-m-at-positive-4497579496?refId=3FH29ZsbyTdS3otPF03hnQ%3D%3D&trackingId=xDJwyiCbJND4Oacmg%2BoEFQ%3D%3D",
+      "target": "remoto_es",
+      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
+      "retryAt": 1797390401845
+    },
+    {
+      "url": "https://ar.linkedin.com/jobs/view/spanish-interpreter-at-kreato-global-bpo-and-language-solutions-4435997267?refId=3FH29ZsbyTdS3otPF03hnQ%3D%3D&trackingId=grQ0o5mnkotdd6fCGNuoRg%3D%3D",
+      "target": "remoto_es",
+      "query": "site:ar.linkedin.com/jobs/view remoto administrativo atención al cliente español Argentina",
+      "retryAt": 1797390401845
     }
   ],
   "seenUrls": [
@@ -451,11 +633,16 @@
     "ar.linkedin.com/jobs/view/atenci%C3%B3n-al-cliente-en-espa%C3%B1ol-remoto-at-diluu-4321128431",
     "ar.linkedin.com/jobs/view/agente-de-atenci%C3%B3n-al-cliente-con-gallego-remoto-at-remoat-teams-4481307351",
     "ar.linkedin.com/jobs/view/agente-de-atenci%C3%B3n-al-cliente-con-catal%C3%A1n-valenciano-gallego-o-euskera-remoto-at-remoat-teams-4481305533",
-    "ar.linkedin.com/jobs/view/representa-atenci%C3%B3n-al-cliente-remoto-at-epicluxevacations-4412249002"
+    "ar.linkedin.com/jobs/view/representa-atenci%C3%B3n-al-cliente-remoto-at-epicluxevacations-4412249002",
+    "ar.linkedin.com/jobs/view/atenci%C3%B3n-al-cliente-data-entry-remoto-argentina-at-the-wise-skill-3995540528",
+    "ar.linkedin.com/jobs/view/asistente-virtual-biling%C3%BCe-espa%C3%B1ol-e-ingl%C3%A9s-%E2%80%93-ventas-y-atenci%C3%B3n-al-cliente-at-ccs-llc-4474405008",
+    "ar.linkedin.com/jobs/view/atenci%C3%B3n-al-cliente-100%25-remoto-at-firme-broker-de-seguros-4459201351",
+    "ar.linkedin.com/jobs/view/remote-sales-representative-spanish-market-at-easypeasyfluent-4501977176?refId=h%2Fa9Lq2mipZoYwPxAPQ%2B%2Fw%3D%3D&trackingId=CZoxB3aTK6%2B0VclV0k%2Br6w%3D%3D",
+    "ar.linkedin.com/jobs/view/sales-representative-spanish-speaker-at-eteacher-group-4499852352?refId=h%2Fa9Lq2mipZoYwPxAPQ%2B%2Fw%3D%3D&trackingId=QizzqnzBTt85l3wIczwQ5g%3D%3D"
   ],
-  "pagesReviewed": 278,
-  "lastRunAt": "2026-12-15T14:42:22.185Z",
-  "lastOutcome": "Espera temporal solicitada por https://ar.linkedin.com/jobs/view/agente-de-atenci%C3%B3n-al-cliente-%E2%80%93-remoto-at-welcs-welcome-solutions-4253937136.",
+  "pagesReviewed": 281,
+  "lastRunAt": "2026-12-16T02:41:25.169Z",
+  "lastOutcome": "Espera temporal solicitada por https://ar.linkedin.com/jobs/view/spanish-interpreter-at-kreato-global-bpo-and-language-solutions-4435997267?refId=3FH29ZsbyTdS3otPF03hnQ%3D%3D&trackingId=grQ0o5mnkotdd6fCGNuoRg%3D%3D.",
   "applications": [
     {
       "id": "job-adaa23a9-53db-4aee-b1a6-e8d43b519210",
@@ -698,6 +885,48 @@
       "status": "pendiente_portal",
       "createdAt": "2026-12-13T09:58:51.491Z",
       "updatedAt": "2026-12-13T09:58:51.491Z"
+    },
+    {
+      "id": "job-f31e80d4-07d3-482b-ae55-f92a4e9622c2",
+      "target": "remoto_es",
+      "organization": "Asistente Virtual Bilingüe (Español e Inglés) – Ventas y Atención al Cliente",
+      "role": "Administración remota, atención al cliente, gestión de datos y recursos humanos",
+      "portalUrl": "https://www.linkedin.com/uas/login?fromSignIn=true&session_redirect=https%3A%2F%2Far.linkedin.com%2Fjobs%2Fview%2Fasistente-virtual-biling%25C3%25BCe-espa%25C3%25B1ol-e-ingl%25C3%25A9s-%25E2%2580%2593-ventas-y-atenci%25C3%25B3n-al-cliente-4474405008&trk=public_jobs_ellipsis-menu-semaphore-sign-in-redirect&guestReportContentType=JOB&_f=guest-reporting",
+      "sourceUrl": "https://ar.linkedin.com/jobs/view/asistente-virtual-biling%C3%BCe-espa%C3%B1ol-e-ingl%C3%A9s-%E2%80%93-ventas-y-atenci%C3%B3n-al-cliente-at-ccs-llc-4474405008",
+      "website": "https://ar.linkedin.com",
+      "subject": "Postulación laboral · Administración remota, atención al cliente, gestión de datos y recursos humanos · Asistente Virtual Bilingüe (Español e Inglés) – Ventas y Atención al Cliente",
+      "coverLetter": "Estimado equipo de Asistente Virtual Bilingüe (Español e Inglés) – Ventas y Atención al Cliente:\n\nMe comunico para acercar mi postulación a posiciones remotas en español (desde Argentina) vinculadas a administración, gestión de datos, atención al cliente, recursos humanos y soporte operativo, con especial interés en organizaciones del sector salud.\n\nAporto experiencia en gestión ordenada de datos, seguimiento administrativo y comunicación clara con usuarios y equipos de trabajo.\n\nAdjunto mi CV en PDF y quedo a disposición para conversar cuando lo consideren oportuno.\n\nMuchas gracias y saludos cordiales.",
+      "status": "pendiente_portal",
+      "createdAt": "2026-12-16T02:35:36.593Z",
+      "updatedAt": "2026-12-16T02:35:36.593Z"
+    },
+    {
+      "id": "job-c8466011-4d6e-43b3-86f0-d3e4672cafa3",
+      "target": "remoto_es",
+      "organization": "Remote Sales Representative - Spanish market",
+      "role": "Administración remota, atención al cliente, gestión de datos y recursos humanos",
+      "portalUrl": "https://www.linkedin.com/uas/login?fromSignIn=true&session_redirect=https%3A%2F%2Far.linkedin.com%2Fjobs%2Fview%2Fremote-sales-representative-spanish-market-at-easypeasyfluent-4501977176&trk=public_jobs_ellipsis-menu-semaphore-sign-in-redirect&guestReportContentType=JOB&_f=guest-reporting",
+      "sourceUrl": "https://ar.linkedin.com/jobs/view/remote-sales-representative-spanish-market-at-easypeasyfluent-4501977176?refId=h%2Fa9Lq2mipZoYwPxAPQ%2B%2Fw%3D%3D&trackingId=CZoxB3aTK6%2B0VclV0k%2Br6w%3D%3D",
+      "website": "https://ar.linkedin.com",
+      "subject": "Postulación laboral · Administración remota, atención al cliente, gestión de datos y recursos humanos · Remote Sales Representative - Spanish market",
+      "coverLetter": "Estimado equipo de Remote Sales Representative - Spanish market:\n\nMe comunico para acercar mi postulación a posiciones remotas en español (desde Argentina) vinculadas a administración, gestión de datos, atención al cliente, recursos humanos y soporte operativo, con especial interés en organizaciones del sector salud.\n\nAporto experiencia en gestión ordenada de datos, seguimiento administrativo y comunicación clara con usuarios y equipos de trabajo.\n\nAdjunto mi CV en PDF y quedo a disposición para conversar cuando lo consideren oportuno.\n\nMuchas gracias y saludos cordiales.",
+      "status": "pendiente_portal",
+      "createdAt": "2026-12-16T02:36:24.941Z",
+      "updatedAt": "2026-12-16T02:36:24.941Z"
+    },
+    {
+      "id": "job-c990cf4f-9990-4fae-a283-1220988c7cf2",
+      "target": "remoto_es",
+      "organization": "Sales Representative- Spanish Speaker",
+      "role": "Administración remota, atención al cliente, gestión de datos y recursos humanos",
+      "portalUrl": "https://www.linkedin.com/uas/login?fromSignIn=true&session_redirect=https%3A%2F%2Far.linkedin.com%2Fjobs%2Fview%2Fsales-representative-spanish-speaker-at-eteacher-group-4499852352&trk=public_jobs_ellipsis-menu-semaphore-sign-in-redirect&guestReportContentType=JOB&_f=guest-reporting",
+      "sourceUrl": "https://ar.linkedin.com/jobs/view/sales-representative-spanish-speaker-at-eteacher-group-4499852352?refId=h%2Fa9Lq2mipZoYwPxAPQ%2B%2Fw%3D%3D&trackingId=QizzqnzBTt85l3wIczwQ5g%3D%3D",
+      "website": "https://ar.linkedin.com",
+      "subject": "Postulación laboral · Administración remota, atención al cliente, gestión de datos y recursos humanos · Sales Representative- Spanish Speaker",
+      "coverLetter": "Estimado equipo de Sales Representative- Spanish Speaker:\n\nMe comunico para acercar mi postulación a posiciones remotas en español (desde Argentina) vinculadas a administración, gestión de datos, atención al cliente, recursos humanos y soporte operativo, con especial interés en organizaciones del sector salud.\n\nAporto experiencia en gestión ordenada de datos, seguimiento administrativo y comunicación clara con usuarios y equipos de trabajo.\n\nAdjunto mi CV en PDF y quedo a disposición para conversar cuando lo consideren oportuno.\n\nMuchas gracias y saludos cordiales.",
+      "status": "pendiente_portal",
+      "createdAt": "2026-12-16T02:36:31.929Z",
+      "updatedAt": "2026-12-16T02:36:31.929Z"
     }
   ]
 }

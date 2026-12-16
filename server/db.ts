@@ -1463,10 +1463,12 @@ class DatabaseManager {
     return { campaign };
   }
 
-  public prepareCampaignDrafts(id: string, {persist = true, capacity, preferWhatsApp = true, deliveryHolds, precomputed}: {persist?: boolean; capacity?: PromotionCapacity; preferWhatsApp?: boolean; deliveryHolds?: CampaignEmailDeliveryHolds; precomputed?: PrepareCampaignCache} = {}) {
+  public prepareCampaignDrafts(id: string, {persist = true, capacity, preferWhatsApp = true, deliveryHolds, precomputed, onChanged}: {persist?: boolean; capacity?: PromotionCapacity; preferWhatsApp?: boolean; deliveryHolds?: CampaignEmailDeliveryHolds; precomputed?: PrepareCampaignCache; onChanged?: () => void} = {}) {
     const campaign = this.getCampaignById(id);
     if (!campaign) throw new Error('Campaña no encontrada');
     const app = this.getApplicationById(campaign.appId);
+    const prevStatus = campaign.status;
+    const prevBlockedReason = campaign.blockingReason;
     if (campaign.status !== 'pausada' && campaign.status !== 'finalizada') applyCampaignChannelPause(campaign);
     const otherPilotIds = new Set(this.data.campaigns.filter(c => c.funeralShiftPilot && c.appId === campaign.appId && c.id !== id).map(c => c.id));
     const allocated = otherPilotIds.size
@@ -1496,7 +1498,6 @@ class DatabaseManager {
       if (existing) existing.unshift(...result.drafts);
       else if (precomputed?.conversationsByCampaign) precomputed.conversationsByCampaign.set(id, [...result.drafts]);
     }
-    campaign.lastPreparation = { at: new Date().toISOString(), created: result.drafts.length, skipped: result.skipped, blockedReason: result.blockedReason };
     const conversations = precomputed?.conversationsByCampaign
       ? (precomputed.conversationsByCampaign.get(id) || [])
       : this.data.conversations.filter(c => c.campaignId === id);
@@ -1510,11 +1511,30 @@ class DatabaseManager {
         }
       }
     }
-    campaign.stats.contactsCount = uniqueContacts.size;
-    campaign.stats.messagesPending = messagesPending;
+    const prevPrep = campaign.lastPreparation;
+    const prepChanged = Boolean(
+      prevStatus !== campaign.status ||
+      prevBlockedReason !== campaign.blockingReason ||
+      result.drafts.length > 0 ||
+      result.closed.length > 0 ||
+      result.replacements.length > 0 ||
+      result.moves.length > 0 ||
+      !prevPrep ||
+      prevPrep.created !== result.drafts.length ||
+      prevPrep.skipped !== result.skipped ||
+      prevPrep.blockedReason !== result.blockedReason ||
+      campaign.stats.contactsCount !== uniqueContacts.size ||
+      campaign.stats.messagesPending !== messagesPending
+    );
+    if (prepChanged) {
+      campaign.lastPreparation = { at: new Date().toISOString(), created: result.drafts.length, skipped: result.skipped, blockedReason: result.blockedReason };
+      campaign.stats.contactsCount = uniqueContacts.size;
+      campaign.stats.messagesPending = messagesPending;
+      onChanged?.();
+    }
     if (result.drafts.length) this.addLog('info', 'campañas', `${result.drafts.length} borradores de promoción preparados para ${campaign.name}. Sin envíos.`, { campaignId: id }, false);
-    if (persist) this.save();
-    return campaign.lastPreparation;
+    if (persist && prepChanged) this.save();
+    return campaign.lastPreparation!;
   }
 
   // --- Conversations & Messages ---
@@ -1948,7 +1968,10 @@ class DatabaseManager {
           else if (m.channel === 'email' && m.status === 'aceptado_proveedor' &&
               m.emailDelayAt && Date.parse(m.emailDelayAt) > Date.now() - 48 * 3600000) {
             emailDeliveryDelayed++;
-            if (includedContactIds.has(conv.contactId)) contactedIds.add(conv.contactId);
+            if (includedContactIds.has(conv.contactId)) {
+              contactedIds.add(conv.contactId);
+              attemptedIds.add(conv.contactId);
+            }
           }
           else if (['enviado','aceptado_proveedor','entrega_confirmada'].includes(m.status) && m.serviceConfirmationId) {
             messagesSent++;

@@ -75,6 +75,7 @@ class CommercialScheduler {
     const contacts = db.getContacts();
     const campaigns = db.getCampaigns();
     const appsById = new Map(db.getApplications().map(a => [a.id, a]));
+    let dirty = false;
     for (const camp of campaigns) {
       if (camp.status === 'activa') {
         // Re-validate connector status
@@ -82,6 +83,7 @@ class CommercialScheduler {
         if (app?.status === 'en_desarrollo' || !app?.campaignsAllowed) {
           camp.status = 'bloqueada_por_configuracion';
           camp.blockingReason = `Aplicación ${app?.name || ''} en desarrollo. Envíos bloqueados.`;
+          dirty = true;
           db.addLog('warning', 'campañas', `Campaña "${camp.name}" bloqueada automáticamente: aplicación en desarrollo.`, undefined, false);
         }
       }
@@ -210,14 +212,19 @@ class CommercialScheduler {
             capacity,
             preferWhatsApp,
             precomputed,
+            onChanged: () => { dirty = true; },
           });
         }
         catch (error) { db.addLog('error', 'campañas', `No se pudo preparar la campaña ${campaign.name}`, { error: String(error) }, false); }
       }
     }
 
-    state.activeJobsCount = campaigns.filter(c => c.status === 'activa').length;
-    db.save();
+    const nextActiveJobsCount = campaigns.filter(c => c.status === 'activa').length;
+    if (state.activeJobsCount !== nextActiveJobsCount) {
+      state.activeJobsCount = nextActiveJobsCount;
+      dirty = true;
+    }
+    if (dirty) db.save();
   }
 
   private async runLocalResearchCycle() {
@@ -272,13 +279,11 @@ class CommercialScheduler {
 
       if (!phase || phase === 'revisar') db.processLedger();
       if (!phase || phase === 'buscar') db.processSalesDirector();
-      const appsById = new Map(db.getApplications().map(a => [a.id, a]));
-      for(const campaign of db.getCampaigns()){
-        const app=appsById.get(campaign.appId);
-        if(app && /voley/i.test(app.slug+' '+app.name)){
-          if(/14\s+d[ií]as/i.test(campaign.objective))campaign.objective=campaign.objective.replace(/14\s+d[ií]as/gi,'7 días');
-          if(/14\s+d[ií]as/i.test(campaign.messageTemplate))campaign.messageTemplate=campaign.messageTemplate.replace(/14\s+d[ií]as/gi,'7 días');
-        }
+      const voleyAppIds = new Set(db.getApplications().filter(a => /voley/i.test(a.slug + ' ' + a.name)).map(a => a.id));
+      for (const campaign of db.getCampaigns()) {
+        if (!voleyAppIds.has(campaign.appId)) continue;
+        if (/14\s+d[ií]as/i.test(campaign.objective)) campaign.objective = campaign.objective.replace(/14\s+d[ií]as/gi, '7 días');
+        if (/14\s+d[ií]as/i.test(campaign.messageTemplate)) campaign.messageTemplate = campaign.messageTemplate.replace(/14\s+d[ií]as/gi, '7 días');
       }
       // Check tasks due
       const now = new Date();

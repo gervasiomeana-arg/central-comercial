@@ -148,6 +148,7 @@ function selectCommercialEmail(status: ReturnType<typeof db.getCommercialEmailSt
   }
   const activeRunCache = new Map<string, boolean>();
   const strategyReadyCache = new Map<string, boolean>();
+  const goalCountries = new Set(goal.countries);
   const dayByTimezone = new Map<string, string | null>();
   const ordered = goal.directorEnabled
     ? orderCommercialConversations(candidates, now, allConversations, 'email', c => {
@@ -199,7 +200,7 @@ function selectCommercialEmail(status: ReturnType<typeof db.getCommercialEmailSt
         if (!ready) continue;
         let inActiveRun = activeRunCache.get(campaign.id);
         if (inActiveRun === undefined) {
-          inActiveRun = db.campaignInActiveRun(campaign.id);
+          inActiveRun = db.isCampaignInActiveRun(campaign, goal, app, goalCountries);
           activeRunCache.set(campaign.id, inActiveRun);
         }
         if (!inActiveRun) continue;
