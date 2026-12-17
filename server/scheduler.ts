@@ -89,6 +89,9 @@ class CommercialScheduler {
   }
 
   public stop() {
+    if (this.preparationContinuation) clearTimeout(this.preparationContinuation);
+    this.preparationContinuation = null;
+    this.preparationCursor = 0;
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;
@@ -100,6 +103,8 @@ class CommercialScheduler {
   }
 
   private localResearchRunning = false;
+  private preparationCursor = 0;
+  private preparationContinuation: ReturnType<typeof setTimeout> | null = null;
 
   private prepareEligibleCampaigns(phase?: CommercialBatch) {
     const state = db.getSchedulerState();
@@ -125,11 +130,16 @@ class CommercialScheduler {
     const marketsWithContacts = new Set<string>();
     const contactsById = new Map<string, Contact>();
     const contactsByApp = new Map<string, Contact[]>();
+    const contactsByMarket = new Map<string, Contact[]>();
     for (const contact of contacts) {
       contactsById.set(contact.id, contact);
       const normCountry = normalize(contact.country).trim();
       for (const appId of (contact.interestedAppIds || [])) {
-        marketsWithContacts.add(JSON.stringify([appId, normCountry]));
+        const marketKey = JSON.stringify([appId, normCountry]);
+        marketsWithContacts.add(marketKey);
+        const marketContacts = contactsByMarket.get(marketKey) || [];
+        marketContacts.push(contact);
+        contactsByMarket.set(marketKey, marketContacts);
         let list = contactsByApp.get(appId);
         if (!list) {
           list = [];
@@ -203,11 +213,21 @@ class CommercialScheduler {
       respondedByApp,
       contactsById,
       contactsByApp,
+      contactsByMarket,
       otherOutboundCampaignsByApp,
     };
     const goalCountries = new Set(goal.goal.countries);
     const whatsappBufferByApp = new Map<string, PromotionCapacity>();
-    for (const campaign of phase === 'revisar' ? [] : campaigns) {
+    // Limit only the uninterrupted CPU work, not the number of campaigns or messages.
+    // Each continuation rebuilds indexes so concurrent changes cannot reuse stale data.
+    const sliced = !phase && Boolean(this.timer);
+    const work = phase === 'revisar' ? [] : campaigns;
+    const deadline = Date.now() + 250;
+    const start = sliced ? Math.min(this.preparationCursor, work.length) : 0;
+    let index = start;
+    for (; index < work.length; index++) {
+      if (sliced && index > start && Date.now() >= deadline) break;
+      const campaign = work[index];
       if (!db.isCampaignInActiveRun(campaign, goal.goal, appsById.get(campaign.appId), goalCountries)) continue;
       if(goal.goal.directorEnabled && campaign.goalMonth && !campaignsWithPendingDrafts.has(campaign.id) &&
           !marketsWithContacts.has(JSON.stringify([campaign.appId,normalize(campaign.country).trim()])))continue;
@@ -251,6 +271,16 @@ class CommercialScheduler {
       }
     }
 
+    if (sliced) {
+      this.preparationCursor = index < work.length ? index : 0;
+      if (this.preparationCursor && !this.preparationContinuation) {
+        this.preparationContinuation = setTimeout(() => {
+          this.preparationContinuation = null;
+          if (this.timer && !this.isProcessing && !db.getSchedulerState().automationsPaused && !diagnosticMode() && !cloudMonitorMode())
+            this.prepareEligibleCampaigns();
+        }, 25);
+      }
+    }
     const nextActiveJobsCount = campaigns.filter(c => c.status === 'activa').length;
     if (state.activeJobsCount !== nextActiveJobsCount) {
       state.activeJobsCount = nextActiveJobsCount;
@@ -298,6 +328,9 @@ class CommercialScheduler {
     if (cloudResearchRelayEnabled()) {
       if (phase || db.researchRelayPaused() || this.localResearchRunning) return false;
       try {
+        const state=db.getSchedulerState();
+        state.lastRunAt=new Date().toISOString();
+        state.nextRunAt=new Date(Date.now()+10000).toISOString();
         db.prepareResearchRelayCampaigns();
         await this.runLocalResearchCycle(true);
       } catch (error) {

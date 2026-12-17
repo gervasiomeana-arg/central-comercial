@@ -399,7 +399,7 @@ async function shareRequestedRecords(requestId) {
 // Independent transfer: the heartbeat, the local researcher and the email
 // worker keep operating even when the publication cannot be reached.
 const researchCursorFile=path.join(runtimeDir,'research-relay-cursor.json');
-let researchSyncing=false, researchPending=false;
+let researchSyncing=false, researchPending='';
 let researchCursor='';
 try {
   const saved=JSON.parse(fs.readFileSync(researchCursorFile,'utf8'));
@@ -412,16 +412,23 @@ async function syncCloudResearch() {
     // A bounded number of network pages per pass, not a daily email quota.
     for(let n=0;n<5&&!stopping;n++){
       const result=await pullResearchPage({publication:publicationUrl,local:config.url,key:config.key,after:researchCursor});
-      if(!result.available)return;
+      if(!result.available){
+        const reason=result.reason||'configuracion';
+        if(researchPending!==reason)log('central','AI Studio: transferencia pendiente ('+reason+'). Se reintentará; los registros siguen intactos.');
+        researchPending=reason;
+        return;
+      }
+      if(researchPending)log('central','AI Studio: conexión de investigación recuperada.');
+      researchPending='';
       atomicJSON(researchCursorFile,{after:result.after,updatedAt:new Date().toISOString()});
       researchCursor=result.after;
       if(result.added)log('central','AI Studio: '+result.added+' contactos nuevos incorporados sin reemplazar registros.');
       if(result.done)break;
     }
-    researchPending=false;
+    researchPending='';
   } catch {
-    if(!researchPending)log('central','Investigación compartida pendiente. Los datos de ambas instancias se conservan y se reintentará.');
-    researchPending=true;
+    if(researchPending!=='error')log('central','Investigación compartida pendiente. Los datos de ambas instancias se conservan y se reintentará.');
+    researchPending='error';
   } finally {researchSyncing=false;}
 }
 void syncCloudResearch();

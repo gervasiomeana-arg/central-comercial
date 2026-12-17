@@ -12,7 +12,7 @@ export async function pullResearchPage({publication,local,key,after='',fetcher=f
   const url=new URL('/api/local-runtime/research-export',publication);
   url.searchParams.set('after',after);
   const remote=await fetcher(url,options);
-  if ([401,404,409].includes(remote.status)) return {available:false};
+  if ([401,404,409].includes(remote.status)) return {available:false,reason:remote.status===401?'no_autorizado':remote.status===404?'version_anterior':'desactivado'};
   if(!remote.ok)throw new Error('Publicación no disponible.');
   const batch=await remote.json();
   if(batch.version!==1||!Array.isArray(batch.contacts)||batch.contacts.length>100||!validCursor(batch.nextCursor)||
@@ -22,7 +22,7 @@ export async function pullResearchPage({publication,local,key,after='',fetcher=f
   if (batch.contacts.length) {
     const received=await fetcher(new URL('/api/local-runtime/research-import',local),{
       ...options,method:'POST',headers:{...authorization,'Content-Type':'application/json'},
-      body:JSON.stringify({version:1,contacts:batch.contacts}),signal:AbortSignal.timeout(20000)
+      body:JSON.stringify({version:1,contacts:batch.contacts}),signal:AbortSignal.timeout(45000)
     });
     if(!received.ok)throw new Error('La computadora no confirmó el lote.');
     const ack=await received.json();

@@ -18,5 +18,5 @@ test('no credentials go to an untrusted hostname, and disabled publication is ha
  let called=false;const fetcher=async()=>{called=true;return new Response(null,{status:401});};
  assert.deepEqual(await pullResearchPage({...config,publication:'https://untrusted.test',fetcher}),{available:false});
  assert.equal(called,false);
- assert.deepEqual(await pullResearchPage({...config,fetcher}),{available:false});
+ assert.deepEqual(await pullResearchPage({...config,fetcher}),{available:false,reason:'no_autorizado'});
 });

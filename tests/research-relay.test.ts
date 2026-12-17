@@ -75,3 +75,29 @@ test('cloud research relay cannot enable sending, even with conflicting flags or
     if(saved[k]===undefined)delete process.env[k];else process.env[k]=saved[k];
  }
 });
+
+test('an ordinary linked publication defaults to research-only; other deployment roles remain explicit',()=>{
+ const keys=['CENTRAL_LOCAL_MODE','CENTRAL_DIAGNOSTIC_MODE','CENTRAL_CLOUD_RESEARCH_RELAY','CENTRAL_CLOUD_OPERATIONS','CENTRAL_CLOUD_SENDS','CENTRAL_CLOUD_MONITOR','CENTRAL_CLOUD_OPENJARVIS','CENTRAL_CLOUD_BATCHES','CENTRAL_OPERATIONS_URL','CHANNEL_TEST_WORKER_KEY'] as const;
+ const saved={...process.env};
+ try {
+  for(const key of keys) delete process.env[key];
+  process.env.CHANNEL_TEST_WORKER_KEY='fixture-private-key-'.repeat(3);
+  assert.equal(cloudResearchRelayEnabled(),true);
+  assert.equal(outboundEnabled(),false);
+  process.env.CENTRAL_CLOUD_RESEARCH_RELAY='auto';
+  assert.equal(cloudResearchRelayEnabled(),true);
+  process.env.CENTRAL_CLOUD_RESEARCH_RELAY='false';
+  assert.equal(cloudResearchRelayEnabled(),false);
+  delete process.env.CENTRAL_CLOUD_RESEARCH_RELAY;
+  for(const flag of ['CENTRAL_CLOUD_MONITOR','CENTRAL_CLOUD_OPERATIONS','CENTRAL_CLOUD_SENDS','CENTRAL_CLOUD_OPENJARVIS','CENTRAL_CLOUD_BATCHES']){
+   process.env[flag]='true';
+   assert.equal(cloudResearchRelayEnabled(),false,flag);
+   delete process.env[flag];
+  }
+  process.env.CENTRAL_LOCAL_MODE='true';
+  assert.equal(cloudResearchRelayEnabled(),false);
+  assert.equal(outboundEnabled(),true);
+ } finally {
+  for(const key of keys) if(saved[key]===undefined)delete process.env[key];else process.env[key]=saved[key];
+ }
+});
