@@ -30,6 +30,13 @@ export function finishMessage(state, job, result) {
   state.done[job.messageId] = { fingerprint: fingerprint(job), outcome: result.outcome, response: result.response };
 }
 
+// Persist the SMTP outcome before an RPC can fail, time out or be interrupted.
+export async function persistMessageOutcome(state, job, result, save, flush) {
+  finishMessage(state, job, result);
+  save();
+  await flush();
+}
+
 export function collectBounces(mail, originalHeaders, threads, sender) {
   const deliveryParts = mail.attachments.filter(part => part.contentType === 'message/delivery-status');
   const originalParts = mail.attachments.filter(part => ['text/rfc822-headers','message/rfc822'].includes(part.contentType));

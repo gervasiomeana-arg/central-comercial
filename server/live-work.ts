@@ -207,6 +207,7 @@ export function liveWork(now: Date): WorkActivity {
     eligibleEmail === undefined ? 'Error al revisar la elegibilidad' :
       eligibleEmail ? 'Hay correos elegibles' : 'Sin correos elegibles en este momento',
     'Cupo interno diario: ' + (goal.dailyEmailLimit === 0 ? 'sin cupo' : String(goal.dailyEmailLimit)),
+    !report.remaining && goal.sendEmail ? 'Meta alcanzada: continúa el correo de campañas habilitadas' : undefined,
     quotaFailuresToday ? `Rechazos por cupo del proveedor hoy: ${quotaFailuresToday}` : undefined,
     otherFailuresToday ? `Otros fallos de correo hoy: ${otherFailuresToday}` : undefined,
     dispatch ? 'Última revisión de la cola ' + diagnosticTime.format(Date.parse(dispatch.at)) + ' · ' + dispatchResult : 'El ejecutor aún no revisó la cola desde el inicio',
@@ -275,7 +276,7 @@ export function liveWork(now: Date): WorkActivity {
     tasks:workLanes.map(lane => {
       const task = tasks.get(lane)!;
       const reason = diagnosticMode() ? 'Modo diagnóstico.' : report.paused ? 'Automatizaciones pausadas.' :
-        !goal.enabled ? 'Objetivo comercial desactivado.' : !report.remaining ? 'Objetivo comercial alcanzado.' : undefined;
+        !goal.enabled ? 'Objetivo comercial desactivado.' : !report.remaining && (!goal.sendEmail || lane === 'whatsapp') ? 'Objetivo comercial alcanzado.' : undefined;
       return {...(lane !== 'inbox' && task.phase !== 'working' && reason ? {...task, phase:'paused' as const, detail:reason} : task),
         diagnostic:lane === 'research' ? researchDiagnostic : lane === 'email' ? emailDiagnostic : undefined,
         emailVerification:lane === 'email' ? emailVerification : undefined,

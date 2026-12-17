@@ -17,12 +17,44 @@ class CommercialScheduler {
   private timer: NodeJS.Timeout | null = null;
   private isProcessing = false;
   private backgroundTasks = new Set<Promise<unknown>>();
+  private backgroundLanes = new Set<string>();
 
   private trackBackground<T>(promise: Promise<T>): Promise<T> {
     this.backgroundTasks.add(promise);
     return promise.finally(() => {
       this.backgroundTasks.delete(promise);
     });
+  }
+
+  private launchLane(name: string, work: () => Promise<unknown>) {
+    if (this.backgroundLanes.has(name)) return;
+    this.backgroundLanes.add(name);
+    void this.trackBackground(Promise.resolve().then(async () => {
+      if (db.getSchedulerState().automationsPaused || diagnosticMode()) return;
+      await work();
+    }).catch(error => {
+      db.addLog('warning', 'sistema', `Tarea independiente ${name} en espera; se revisará en el próximo ciclo.`, { error: String(error) }, false);
+    }).finally(() => {
+      this.backgroundLanes.delete(name);
+    }));
+  }
+
+  private startLocalLanes() {
+    this.launchLane('prospección', () => this.runLocalResearchCycle());
+    this.launchLane('recuperación de rebotes', async () => {
+      const changed = await runBounceRecovery();
+      if (changed && !db.getSchedulerState().automationsPaused && !this.isProcessing) this.prepareEligibleCampaigns();
+    });
+    this.launchLane('validación de contactos', async () => {
+      const changed = await maintainCampaignContacts();
+      if (changed && !db.getSchedulerState().automationsPaused && !this.isProcessing) this.prepareEligibleCampaigns();
+    });
+    this.launchLane('búsqueda laboral', () => runJobSearchCycle());
+    this.launchLane('postulaciones web', async () => {
+      const result = await runPortalApplications();
+      if (result.processed) db.addLog('info', 'sistema', 'Postulación web: ' + result.outcome);
+    });
+    this.launchLane('inteligencia', () => intelligenceCycle());
   }
 
   public async waitForIdle() {
@@ -179,7 +211,7 @@ class CommercialScheduler {
       if (!db.isCampaignInActiveRun(campaign, goal.goal, appsById.get(campaign.appId), goalCountries)) continue;
       if(goal.goal.directorEnabled && campaign.goalMonth && !campaignsWithPendingDrafts.has(campaign.id) &&
           !marketsWithContacts.has(JSON.stringify([campaign.appId,normalize(campaign.country).trim()])))continue;
-      if (campaign.goalMonth && (campaign.goalMonth !== goal.goal.month || !goal.goal.enabled || !goal.remaining || !goal.goal.countries.includes(campaign.country))) continue;
+      if (campaign.goalMonth && (campaign.goalMonth !== goal.goal.month || !goal.goal.enabled || (!goal.remaining && !goal.goal.sendEmail) || !goal.goal.countries.includes(campaign.country))) continue;
       if (campaign.autoPrepare === true && ['lista', 'activa', 'bloqueada_por_configuracion'].includes(campaign.status)) {
         // All preparations in this synchronous loop are persisted together below.
         try {
@@ -263,6 +295,8 @@ class CommercialScheduler {
 
   public async tick(phase?: CommercialBatch) {
     if (diagnosticMode() || db.getSchedulerState().automationsPaused || (!phase && (cloudMonitorMode() || cloudBatchesEnabled()))) return false;
+    // These independent tasks must still get a turn when the main cycle is busy.
+    if (!phase) this.startLocalLanes();
     if (this.isProcessing) return false;
     this.isProcessing = true;
 
@@ -318,37 +352,14 @@ class CommercialScheduler {
 
       this.prepareEligibleCampaigns(phase);
 
-      // Recovery has its own lock and never blocks new prospect research.
-      void this.trackBackground(
-        runBounceRecovery().then(changed => {
-          if (changed && !db.getSchedulerState().automationsPaused && !this.isProcessing) this.prepareEligibleCampaigns();
-        }).catch(error => db.addLog('error', 'contactos', 'Falló el proceso independiente de recuperación de rebotes.', {error: String(error)})),
-      );
+      // In manual cloud batch mode keep the existing phase boundaries.
+      if (phase) this.launchLane('recuperación de rebotes', async () => {
+        const changed = await runBounceRecovery();
+        if (changed && !db.getSchedulerState().automationsPaused && !this.isProcessing) this.prepareEligibleCampaigns();
+      });
 
       if (!phase || phase === 'buscar') {
-        if (!phase) {
-          void this.trackBackground(this.runLocalResearchCycle());
-          void this.trackBackground(
-            runPortalApplications().then(result => {
-              if (result.processed) db.addLog('info', 'sistema', 'Postulación web: ' + result.outcome);
-            }).catch(error => db.addLog('warning', 'sistema', 'Postulación web bloqueada', { error: String(error) })),
-          );
-          void this.trackBackground(
-            runJobSearchCycle().catch(error => {
-              db.addLog('warning', 'sistema', 'Ciclo de búsqueda laboral en espera.', { error: String(error) }, false);
-            }),
-          );
-          void this.trackBackground(
-            maintainCampaignContacts().then(changed => {
-              if (changed && !db.getSchedulerState().automationsPaused && !this.isProcessing) {
-                this.prepareEligibleCampaigns();
-              }
-            }).catch(error => {
-              db.addLog('error', 'contactos', 'Falló la revisión de contactos y rebotes.', {error: String(error)});
-            }),
-          );
-        }
-        await intelligenceCycle();
+        if (phase) await intelligenceCycle();
         if (phase) {
           let changed = false;
           if (batchWindowActive(phase)) {
