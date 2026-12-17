@@ -73,6 +73,12 @@ export function emailPromotionHold(messages: Message[], now = Date.now()) {
   return fifth === undefined ? undefined : fifth + windowMs;
 }
 
+// SMTP 5.4.5 is a sender/system message limit, not an invalid recipient.
+export function senderQuotaFailure(diagnostic: string, status?: string) {
+  return status === '5.4.5' || /\b5\.4\.5\b/.test(diagnostic) ||
+    /\b(?:daily|hourly) (?:user |account )?(?:sending|send|message) (?:quota|limit) (?:exceeded|reached)\b/i.test(diagnostic);
+}
+
 export function recoverableEmailFailure(diagnostic: string, status?: string) {
   return invalidEmailDestination(diagnostic, status) || status === '4.1.1' || /^4\.4\.[1-7]$/.test(status || '') ||
     /\b550[ -]5\.4\.1\b.{0,160}recipient address rejected/i.test(diagnostic);

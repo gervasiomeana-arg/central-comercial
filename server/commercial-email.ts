@@ -2,7 +2,7 @@ import { promotionReceipt, recordedDay } from './daily-statistics.js';
 import { campaignAudienceAllowed } from './campaign-audience.js';
 import { campaignWhatsAppPaused, whatsappAuthorized, whatsappCampaignEligible, whatsappPhone } from '../src/whatsapp-policy.js';
 import { bilingualUsMarket, commercialAppWeight, commercialMarketPriority, marketLanguage } from './campaign-markets.js';
-import {campaignEmailAddress, campaignEmailDeliveryHolds, emailPromotionHold, invalidEmailDestination, normalizeContactEmail, recoverableEmailFailure, isAutomaticNotice, isReferralAcknowledgement, usableContactEmail} from '../src/email-policy.js';
+import {campaignEmailAddress, campaignEmailDeliveryHolds, emailPromotionHold, invalidEmailDestination, normalizeContactEmail, recoverableEmailFailure, isAutomaticNotice, isReferralAcknowledgement, usableContactEmail, senderQuotaFailure} from '../src/email-policy.js';
 import {campaignStrategyReady, orderCommercialConversations} from './sales-director.js';
 import { randomUUID, createHash } from 'node:crypto';
 import type { Express } from 'express';
@@ -109,7 +109,7 @@ function selectCommercialEmail(status: ReturnType<typeof db.getCommercialEmailSt
       for (const m of conv.messages) {
         if (m.channel === 'email' && m.status === 'envio_intentado' && m.sendDeadline && m.sendDeadline < nowMs) {
           m.status = 'resultado_desconocido';
-          m.serviceError = 'El ejecutor no confirmó el resultado. Pasará a nuevo intento.';
+          m.serviceError = 'El ejecutor no confirmó el resultado. El intento queda registrado sin confirmación.';
           expiredCount++;
         }
       }
@@ -253,7 +253,12 @@ export function completeCommercialEmail(input: any) {
   } else {
     const at = new Date().toISOString();
     msg.serviceError = String(input.response || 'Sin confirmación del proveedor').slice(0,500);
-    if (msg.status === 'fallido' && (/^5\d{2}(?:[ -]|$)/.test(msg.serviceError) || msg.serviceError.startsWith('Dominio descartado antes de enviar:') || msg.serviceError.startsWith('Dirección descartada antes de SMTP:'))) {
+    if (msg.status === 'fallido' && senderQuotaFailure(msg.serviceError)) {
+      // Keep the attempted message, but do not mark a valid address as invalid or
+      // generate an automated replacement after the provider's sending limit.
+      msg.campaignRouteClosed = 'Restricción de envío del proveedor; no es una dirección inválida.';
+      db.addLog('warning', 'conversaciones', 'El proveedor indicó un cupo de la cuenta emisora; conservar el intento para revisión.', { messageId: msg.id }, false);
+    } else if (msg.status === 'fallido' && (/^5\d{2}(?:[ -]|$)/.test(msg.serviceError) || msg.serviceError.startsWith('Dominio descartado antes de enviar:') || msg.serviceError.startsWith('Dirección descartada antes de SMTP:'))) {
       if (!msg.serviceError.startsWith('Dominio descartado antes de enviar:') && !msg.serviceError.startsWith('Dirección descartada antes de SMTP:')) msg.emailFailureAt = at;
       if (msg.approvedRecipient) suppressInvalidEmail(msg.approvedRecipient, msg.serviceError);
       if (!msg.replyToProviderId) holdBouncedContact(conv.contactId, msg.approvedRecipient, msg.serviceError, at);
@@ -332,7 +337,9 @@ export function recordCommercialBounce(input: { references?: unknown; recipient?
     if (recoverableEmailFailure(diagnostic, input.status) && (!input.status.startsWith('4.') || input.status === '4.1.1')) {
       for (const contact of db.getContacts().filter(c => c.email?.trim().toLowerCase() === recipient)) contact.undeliverableEmail = recipient;
     }
-    if (!message.replyToProviderId) holdBouncedContact(conversation.contactId, recipient, message.serviceError, at);
+    if (senderQuotaFailure(diagnostic, input.status)) {
+      message.campaignRouteClosed = 'Restricción de envío del proveedor; no es una dirección inválida.';
+    } else if (!message.replyToProviderId) holdBouncedContact(conversation.contactId, recipient, message.serviceError, at);
     const campaign = conversation.campaignId ? db.getCampaignById(conversation.campaignId) : undefined;
     if (campaign && !wasAlreadyFailed) {
       campaign.stats.messagesSent = Math.max(0, campaign.stats.messagesSent - 1);
