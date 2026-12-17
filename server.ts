@@ -6,7 +6,7 @@ import { dailyStatistics } from './server/daily-statistics.js';
 import {campaignVideoError, registerPromoLibrary} from './server/promo-library.js';
 import { registerCommercialEmailRoutes,replyDecision } from './server/commercial-email.js';
 import {geminiResearchEnabled} from './server/gemini-research.js';
-import {cloudMonitorMode,diagnosticMode,cloudOpenJarvisEnabled,openJarvisWorkerKey,cloudOperationsEnabled,outboundEnabled,cloudBatchesEnabled,cloudResearchRelayEnabled,cloudResearchRelayRequested} from './server/execution-role.js';
+import {cloudMonitorMode,diagnosticMode,cloudOpenJarvisEnabled,openJarvisWorkerKey,cloudOperationsEnabled,outboundEnabled,cloudBatchesEnabled,cloudResearchRelayEnabled,cloudResearchRelayRequested,cloudResearchRelayMode} from './server/execution-role.js';
 import {planResearchImport,researchExportPage} from './server/research-relay.js';
 import {release} from './server/release.js';
 import { JarvisQueue, registerJarvisWorkerRoutes, enqueueJarvisPlan } from './server/openjarvis.js';
@@ -205,7 +205,8 @@ registerCheckpointRoute(app);
 // worker can read public research or add validated records on loopback.
 app.get('/api/local-runtime/research-export',(req,res)=>{
   res.setHeader('Cache-Control','no-store');
-  if (!cloudResearchRelayEnabled() || !workerAuthorized(req.headers.authorization)) return res.status(401).json({error:'Investigación compartida no disponible o no autorizada.'});
+  if (!workerAuthorized(req.headers.authorization)) return res.status(401).json({error:'Investigación compartida no autorizada.'});
+  if (!cloudResearchRelayEnabled()) return res.status(409).json({error:'Investigación compartida desactivada en esta publicación.'});
   try {
     const after=req.query.after===undefined?'':req.query.after;
     if(typeof after!=='string')return res.status(400).json({error:'Cursor inválido.'});
@@ -243,7 +244,7 @@ app.get('/api/status', (req, res) => {
     appName: 'Central Comercial',
     localMode,localMigration:Boolean(db.getRaw().localMigration),
     status: 'online',
-    version: release.version,release,cloudMonitorMode:cloudMonitorMode(),cloudResearchRelay:cloudResearchRelayEnabled(),cloudResearchRelayRequested:cloudResearchRelayRequested(),pcConnected:pcRuntimeActive(),cloudOperations:cloudOperationsEnabled(),cloudBatches:cloudBatchesEnabled(),outboundEnabled:outboundEnabled(),diagnosticMode:diagnosticMode(),
+    version: release.version,release,cloudMonitorMode:cloudMonitorMode(),cloudResearchRelay:cloudResearchRelayEnabled(),cloudResearchRelayRequested:cloudResearchRelayRequested(),cloudResearchRelayMode:cloudResearchRelayMode(),pcConnected:pcRuntimeActive(),cloudOperations:cloudOperationsEnabled(),cloudBatches:cloudBatchesEnabled(),outboundEnabled:outboundEnabled(),diagnosticMode:diagnosticMode(),
     mode: isProduction ? 'production' : 'development',
     scheduler: {...schedulerState,isRunning:!diagnosticMode()&&schedulerState.isRunning},
     storage: 'local_file_db',

@@ -7,6 +7,16 @@ import type { Application, Campaign, Contact, Conversation, Message } from '../s
 import {whatsappAuthorized,whatsappCampaignEligible,whatsappPhone} from '../src/whatsapp-policy.js';
 
 const normalized = (value: string) => value.trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const campaignDayFormats = new Map<string, Intl.DateTimeFormat>();
+function campaignDay(timezone: string, now: Date) {
+  let format = campaignDayFormats.get(timezone);
+  if (!format) {
+    format = new Intl.DateTimeFormat('en-CA', {timeZone:timezone, year:'numeric', month:'2-digit', day:'2-digit'});
+    if (campaignDayFormats.size >= 128) campaignDayFormats.clear();
+    campaignDayFormats.set(timezone, format);
+  }
+  return format.format(now);
+}
 
 type PromotionChannel = 'email' | 'whatsapp';
 type PromotionQueue = PromotionChannel | 'email-review';
@@ -98,6 +108,7 @@ export type PrepareCampaignCache = {
   respondedByApp?: Map<string, Set<string>>;
   contactsById?: Map<string, Contact>;
   contactsByApp?: Map<string, Contact[]>;
+  contactsByMarket?: Map<string, Contact[]>;
   otherOutboundCampaignsByApp?: Map<string, Map<string, Set<string>>>;
   excludedContactIds?: Set<string>;
 };
@@ -124,7 +135,7 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
   if (variables.some(v => !allowed.has(v))) return result('La plantilla contiene variables desconocidas.');
   let day: string;
   try {
-    day = new Intl.DateTimeFormat('en-CA', {timeZone:campaign.timezone, year:'numeric', month:'2-digit', day:'2-digit'}).format(now);
+    day = campaignDay(campaign.timezone, now);
   } catch { return result('La zona horaria de la campaña no es válida.'); }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(campaign.startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(campaign.endDate) || campaign.endDate < campaign.startDate) return result('Revisá las fechas de la campaña.');
   if (day < campaign.startDate || day > campaign.endDate) return result('La campaña está fuera de su período de preparación.');
@@ -153,7 +164,7 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
       if (message.approvedRecipient) usedRecipients.add(`${message.channel}:${message.approvedRecipient}`);
     }
   }
-  let responded = precomputed?.respondedByApp?.get(app.id);
+  let responded = precomputed?.respondedByApp ? (precomputed.respondedByApp.get(app.id) || new Set<string>()) : undefined;
   if (!responded) {
     responded = new Set<string>();
     for (const c of conversations) {
@@ -249,7 +260,9 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
     }
   };
   const useAppIndex = Boolean(precomputed?.contactsByApp && !precomputed?.excludedContactIds?.size);
-  const candidatePool = useAppIndex ? (precomputed!.contactsByApp!.get(app.id) || []) : contacts;
+  const useMarketIndex = useAppIndex && countries.size === 1 && Boolean(precomputed?.contactsByMarket);
+  const candidatePool = useMarketIndex ? (precomputed!.contactsByMarket!.get(JSON.stringify([app.id, [...countries][0]])) || []) :
+    useAppIndex ? (precomputed!.contactsByApp!.get(app.id) || []) : contacts;
   if (useAppIndex && contacts.length > candidatePool.length) {
     skipped['Fuera de aplicación, país o idioma'] = (skipped['Fuera de aplicación, país o idioma'] || 0) + (contacts.length - candidatePool.length);
   }

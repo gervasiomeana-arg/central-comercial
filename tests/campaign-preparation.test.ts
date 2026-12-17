@@ -324,3 +324,16 @@ test('Funeraria Control en México habilita WhatsApp en su día de rotación y E
   assert.equal(retry.drafts[0]?.channel, 'email');
   assert.equal(retry.replacements[0]?.original.id, firstMsg.id);
 });
+
+test('market index yields identical selections and skip counts without scanning other countries', () => {
+ const contacts=[contact('one'),contact('two',{country:'Brasil'}),contact('three',{language:'en'}),contact('four',{interestedAppIds:['other']}),contact('five',{permission:'revocado'})];
+ const base=prepareCampaign(campaign,app,contacts,[],now);
+ const local=contacts.filter(c=>c.interestedAppIds.includes(app.id));
+ const indexed=prepareCampaign(campaign,app,contacts,[],now,undefined,true,campaignEmailDeliveryHolds([]),{
+  contactsByApp:new Map([[app.id,local]]),
+  contactsByMarket:new Map([[JSON.stringify([app.id,'argentina']),local.filter(c=>c.country==='Argentina')]]),
+  respondedByApp:new Map(),
+ });
+ assert.deepEqual(indexed.drafts.map(d=>d.contactId),base.drafts.map(d=>d.contactId));
+ assert.deepEqual(indexed.skipped,base.skipped);
+});

@@ -1,7 +1,22 @@
 export const localOperationsEnabled = () => process.env.CENTRAL_LOCAL_MODE === 'true';
 
-// Explicit opt-in: the publication researches only, even if another cloud flag is left on.
-export const cloudResearchRelayRequested = () => !localOperationsEnabled() && process.env.CENTRAL_CLOUD_RESEARCH_RELAY === 'true';
+// An ordinary linked publication works as a research-only companion by default.
+export const cloudResearchRelayMode = () => process.env.CENTRAL_CLOUD_RESEARCH_RELAY === 'true' ? 'explicit' :
+  process.env.CENTRAL_CLOUD_RESEARCH_RELAY === 'false' ? 'disabled' : 'auto';
+export const cloudResearchRelayRequested = () => {
+  if (localOperationsEnabled()) return false;
+  const mode = cloudResearchRelayMode();
+  if (mode === 'explicit') return true;
+  if (mode === 'disabled') return false;
+  // Do not silently convert an explicitly dedicated monitor, proxy or cloud worker.
+  return !process.env.CENTRAL_OPERATIONS_URL?.trim() &&
+    process.env.CENTRAL_CLOUD_MONITOR !== 'true' &&
+    process.env.CENTRAL_CLOUD_OPERATIONS !== 'true' &&
+    process.env.CENTRAL_CLOUD_OPENJARVIS !== 'true' &&
+    process.env.CENTRAL_CLOUD_BATCHES !== 'true' &&
+    process.env.CENTRAL_CLOUD_SENDS !== 'true' &&
+    (process.env.CHANNEL_TEST_WORKER_KEY?.length ?? 0) >= 32;
+};
 export const cloudResearchRelayEnabled = () => cloudResearchRelayRequested() && !diagnosticMode() &&
   !process.env.CENTRAL_OPERATIONS_URL?.trim() && (process.env.CHANNEL_TEST_WORKER_KEY?.length ?? 0) >= 32;
 

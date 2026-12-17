@@ -1567,7 +1567,8 @@ class DatabaseManager {
       result.moves.length > 0 ||
       !prevPrep ||
       prevPrep.created !== result.drafts.length ||
-      prevPrep.skipped !== result.skipped ||
+      Object.keys(prevPrep.skipped || {}).length !== Object.keys(result.skipped).length ||
+      Object.entries(result.skipped).some(([reason,count]) => prevPrep.skipped?.[reason] !== count) ||
       prevPrep.blockedReason !== result.blockedReason ||
       campaign.stats.contactsCount !== uniqueContacts.size ||
       campaign.stats.messagesPending !== messagesPending
