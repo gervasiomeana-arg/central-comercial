@@ -4,7 +4,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import type { Request, Response, NextFunction } from 'express';
 import type { AdminUser } from '../src/types.js';
-import { cloudMonitorMode } from './execution-role.js';
+import { cloudMonitorMode, cloudResearchRelayRequested } from './execution-role.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -40,6 +40,8 @@ export const TESTING_ADMIN = {
   name: 'Modo de pruebas'
 };
 export function passwordlessTestingEnabled(): boolean {
+  // The research dashboard is accessible without sign-in, but this never grants administrator access.
+  if (cloudResearchRelayRequested()) return false;
   const googleCredentials = cloudMonitorMode() && process.env.GOOGLE_CLIENT_ID?.trim() && process.env.GOOGLE_CLIENT_SECRET?.trim();
   return !googleCredentials && process.env.REQUIRE_ADMIN_AUTH !== 'true';
 }

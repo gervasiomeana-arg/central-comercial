@@ -8,6 +8,7 @@ import { registerCommercialEmailRoutes,replyDecision } from './server/commercial
 import {geminiResearchEnabled} from './server/gemini-research.js';
 import {cloudMonitorMode,diagnosticMode,cloudOpenJarvisEnabled,openJarvisWorkerKey,cloudOperationsEnabled,outboundEnabled,cloudBatchesEnabled,cloudResearchRelayEnabled,cloudResearchRelayRequested,cloudResearchRelayMode} from './server/execution-role.js';
 import {planResearchImport,researchExportPage} from './server/research-relay.js';
+import { researchRelayOverview } from './server/research-overview.js';
 import {release} from './server/release.js';
 import { JarvisQueue, registerJarvisWorkerRoutes, enqueueJarvisPlan } from './server/openjarvis.js';
 import { attachCampaignScope } from './server/assistant-campaigns.js';
@@ -247,6 +248,10 @@ app.get('/api/status', (req, res) => {
     version: release.version,release,cloudMonitorMode:cloudMonitorMode(),cloudResearchRelay:cloudResearchRelayEnabled(),cloudResearchRelayRequested:cloudResearchRelayRequested(),cloudResearchRelayMode:cloudResearchRelayMode(),pcConnected:pcRuntimeActive(),cloudOperations:cloudOperationsEnabled(),cloudBatches:cloudBatchesEnabled(),outboundEnabled:outboundEnabled(),diagnosticMode:diagnosticMode(),
     mode: isProduction ? 'production' : 'development',
     scheduler: {...schedulerState,isRunning:!diagnosticMode()&&schedulerState.isRunning},
+    ...(cloudResearchRelayRequested() ? { researchOverview: researchRelayOverview({
+      enabled: cloudResearchRelayEnabled(), cloudContacts: db.getContacts().length,
+      scheduler: schedulerState, paused: db.researchRelayPaused(), research: db.getResearchState(), pc: localRuntime.status(),
+    }) } : {}),
     storage: 'local_file_db',
     persistence: persistenceStatus,
     pipeline: pipelineStatus,
@@ -279,6 +284,7 @@ app.get('/api/auth/status', (req, res) => {
     authenticated: Boolean(session),
     admin: session ? { id: session.adminId, email: session.email, name: session.name } : undefined,
     ...(google ? { googleSignIn: true, googleLoginUrl } : {}),
+    ...(cloudResearchRelayRequested() ? { researchOverviewAvailable: true } : {}),
     setupKeyRequired: !google && !isConfigured
   });
 });

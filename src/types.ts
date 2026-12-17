@@ -492,6 +492,23 @@ export interface AuthStatusResponse {
   setupKeyRequired: boolean;
   googleSignIn?: boolean;
   googleLoginUrl?: string;
+  researchOverviewAvailable?: boolean;
+}
+
+// The public research-only panel intentionally excludes PC records and private details.
+export interface ResearchRelayOverview {
+  enabled: boolean;
+  cloudContacts: number;
+  cloudResearchStatus: 'pending' | 'running' | 'ready' | 'quota' | 'waiting' | 'error' | 'paused';
+  cloudLastCycleAt: string | null;
+  cloudResearchDay?: string;
+  cloudNewContacts: number;
+  pcOnline: boolean;
+  pcReportAt?: number;
+  pcResearchPhase?: 'working' | 'waiting' | 'paused' | 'blocked' | 'complete' | 'stalled';
+  pcEmailConnected?: boolean;
+  pcWhatsAppConnected?: boolean;
+  pcReportUnavailable: boolean;
 }
 
 // Real Automation Pipeline Status (Strict separation of capabilities)

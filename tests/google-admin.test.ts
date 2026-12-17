@@ -139,3 +139,76 @@ test('OAuth on the operations host uses its configured HTTPS origin', t => {
   process.env.CENTRAL_CLOUD_PUBLIC_URL = 'http://central.example.com';
   assert.throws(() => googleAdminStart(), /HTTPS/);
 });
+
+test('linked research publication opens its public status without granting anonymous admin access', async t => {
+ const keys=['CENTRAL_LOCAL_MODE','CENTRAL_CLOUD_OPERATIONS','CENTRAL_CLOUD_MONITOR','CENTRAL_CLOUD_RESEARCH_RELAY','CENTRAL_DIAGNOSTIC_MODE','CENTRAL_OPERATIONS_URL','CHANNEL_TEST_WORKER_KEY','GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','REQUIRE_ADMIN_AUTH'];
+ const saved={...process.env};
+ try {
+  for(const key of keys) delete process.env[key];
+  Object.assign(process.env,{CENTRAL_LOCAL_MODE:'false',CENTRAL_CLOUD_RESEARCH_RELAY:'true',CHANNEL_TEST_WORKER_KEY:'fixture-worker-key'.repeat(3),REQUIRE_ADMIN_AUTH:'false'});
+  const {passwordlessTestingEnabled}=await import('../server/auth.js');
+  const {cloudResearchRelayEnabled,outboundEnabled}=await import('../server/execution-role.js');
+  assert.equal(cloudResearchRelayEnabled(),true);
+  assert.equal(outboundEnabled(),false);
+  assert.equal(passwordlessTestingEnabled(),false);
+  process.env.GOOGLE_CLIENT_ID='fixture-id';
+  process.env.GOOGLE_CLIENT_SECRET='fixture-secret';
+  assert.equal(passwordlessTestingEnabled(),false);
+  process.env.CENTRAL_LOCAL_MODE='true';
+  assert.equal(passwordlessTestingEnabled(),true);
+ }finally{
+  for(const key of keys)if(saved[key]===undefined)delete process.env[key];else process.env[key]=saved[key];
+ }
+});
+test('research status is an allowlisted aggregate: no private PC counts, details or credentials', async()=>{
+ const {researchRelayOverview}=await import('../server/research-overview.js');
+ const summary=researchRelayOverview({enabled:true,cloudContacts:318,scheduler:{isRunning:true,lastRunAt:'2026-12-17T20:00:00Z'},paused:false,
+  research:{day:'2026-12-17',month:'2026-12',requests:1,visited:['https://secret.test'],status:'running',prospectsCreated:5,detail:'private-cloud-detail'},
+  pc:{online:true,reportAt:1234,connections:{email:true,whatsapp:false,intelligence:true},issues:['private-error'],model:'private-model',
+   activity:{work:{tasks:[{lane:'research',phase:'working',detail:'private-research-detail'}],events:[]},paused:false,lastCycleAt:null,pendingPromotions:1,completedPlans:1,campaignsUsingOpenJarvis:1,statistics:{dates:[],series:[]},overview:[{appId:'all',contactsTotal:99123} as any]}}});
+ assert.equal(summary.cloudContacts,318);
+ assert.equal(summary.pcEmailConnected,true);
+ assert.equal(summary.pcResearchPhase,'working');
+ for(const secret of ['private-cloud-detail','private-model','private-error','private-research-detail','99123','secret.test'])assert.ok(!JSON.stringify(summary).includes(secret));
+ const {createElement}=await import('react');
+ const {renderToStaticMarkup}=await import('react-dom/server');
+ const {ResearchRelayStatusView}=await import('../src/components/ResearchRelayStatusView.js');
+ const html=renderToStaticMarkup(createElement(ResearchRelayStatusView,{overview:summary,loading:false,onRefresh:()=>{},privateLoginUrl:'https://example.test/private'}));
+ assert.match(html,/318/);
+ assert.match(html,/Centro de operaciones/);
+ assert.doesNotMatch(html,/role="dialog"|Ingresar con Google/);
+ const stale=researchRelayOverview({enabled:true,cloudContacts:318,scheduler:{isRunning:true,lastRunAt:null},paused:false,
+  research:{month:'2026-12',day:'2026-12-17',requests:0,visited:[]},pc:{online:true,reportAt:1,reportUnavailable:true,connections:{email:true,whatsapp:true,intelligence:true},issues:[]}});
+ assert.equal(stale.pcEmailConnected,undefined);
+ assert.equal(stale.pcReportUnavailable,true);
+});
+test('the actual research service exposes only the no-login overview; private routes stay protected', async()=>{
+ const {mkdtemp,rm}=await import('node:fs/promises');
+ const {tmpdir}=await import('node:os');
+ const {join}=await import('node:path');
+ const {spawn}=await import('node:child_process');
+ const net=await import('node:net');
+ const dir=await mkdtemp(join(tmpdir(),'central-research-auth-'));
+ const port=await new Promise<number>(resolve=>{const s=net.createServer();s.listen(0,'127.0.0.1',()=>{const p=(s.address() as import('node:net').AddressInfo).port;s.close(()=>resolve(p));});});
+ const workerKey='private-fixture-worker-'.repeat(3);
+ const env={...process.env,NODE_ENV:'production',CENTRAL_LOCAL_MODE:'false',CENTRAL_CLOUD_RESEARCH_RELAY:'true',CENTRAL_CLOUD_MONITOR:'false',CENTRAL_CLOUD_OPERATIONS:'false',CENTRAL_CLOUD_SENDS:'false',CENTRAL_DIAGNOSTIC_MODE:'true',CENTRAL_DATA_DIR:dir,CHANNEL_TEST_WORKER_KEY:workerKey,REQUIRE_ADMIN_AUTH:'false',PORT:String(port),GOOGLE_CLIENT_ID:'',GOOGLE_CLIENT_SECRET:'',CENTRAL_OPERATIONS_URL:''};
+ const child=spawn(process.execPath,['--import','tsx','server.ts'],{env,stdio:['ignore','pipe','pipe']});
+ const base='http://127.0.0.1:'+port;let ready=false;let errors='';
+ child.stderr.on('data',b=>errors+=String(b));
+ try{
+  for(let n=0;n<120;n++){try{if((await fetch(base+'/api/status')).ok){ready=true;break;}}catch{}if(child.exitCode!==null)break;await new Promise(r=>setTimeout(r,100));}
+  assert.ok(ready,errors);
+  const auth=await fetch(base+'/api/auth/status').then(r=>r.json());
+  assert.equal(auth.authenticated,false);
+  assert.equal(auth.researchOverviewAvailable,true);
+  const status=await fetch(base+'/api/status').then(r=>r.json());
+  assert.ok(status.researchOverview);
+  assert.equal(status.outboundEnabled,false);
+  assert.equal((await fetch(base+'/api/contacts')).status,401);
+  assert.equal((await fetch(base+'/api/pc-records')).status,401);
+  assert.equal((await fetch(base+'/api/local-runtime/research-export')).status,401);
+  assert.equal((await fetch(base+'/api/local-runtime/research-export',{headers:{Authorization:'Bearer '+workerKey}})).status,409);
+ }finally{
+  child.kill();await new Promise<void>(r=>{if(child.exitCode!==null||child.signalCode!==null)r();else child.once('exit',()=>r());});await rm(dir,{recursive:true,force:true});
+ }
+});
