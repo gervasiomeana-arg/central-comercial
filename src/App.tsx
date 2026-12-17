@@ -13,6 +13,7 @@ import { ConnectorsAndSystemView } from './components/ConnectorsAndSystemView.js
 import { AssistantView } from './components/AssistantView.js';
 import { TasksModal } from './components/TasksModal.js';
 import { GoogleSignIn } from './components/GoogleSignIn.js';
+import { ResearchRelayStatusView } from './components/ResearchRelayStatusView.js';
 import { AuthModal } from './components/AuthModal.js';
 import { api } from './api.js';
 import type { PcCommercialRecords, PcRecordsStatus } from './pc-records-types.js';
@@ -31,6 +32,7 @@ import type {
   DashboardMetrics,
   SchedulerState,
   AuthStatusResponse,
+  ResearchRelayOverview,
   AutomationPipelineStatus,
   PersistenceStatus
 } from './types.js';
@@ -44,6 +46,7 @@ export default function App() {
 
   // Authentication & Security State
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
+  const [researchOverview,setResearchOverview] = useState<ResearchRelayOverview | null>(null);
   const [pcRecords, setPcRecords] = useState<PcRecordsStatus | null>(null);
   const [adminUser, setAdminUser] = useState<{ id: string; email: string; name: string } | undefined>(undefined);
 
@@ -123,6 +126,11 @@ export default function App() {
           setAdminUser(auth.admin);
         } else {
           setAdminUser(undefined);
+          // Research-only publication: no forced sign-in and no requests for private records.
+          if (auth.researchOverviewAvailable) {
+            const status = await api.getStatus().catch(() => null);
+            setResearchOverview(status?.researchOverview ?? null);
+          }
           setLoading(false);
           return;
         }
@@ -357,6 +365,10 @@ export default function App() {
   }).format(pcRecords.receivedAt) : undefined;
   const errorLogsCount = logs.filter(l => l.level === 'error').length;
   const pendingTasksCount = tasks.filter(t => t.status === 'pendiente').length;
+
+  if (authStatus?.researchOverviewAvailable && !authStatus.authenticated) {
+    return <ResearchRelayStatusView overview={researchOverview} loading={loading} privateLoginUrl={authStatus.googleLoginUrl} onRefresh={() => void loadData()} />;
+  }
 
   return (
     <div className="cc-shell">

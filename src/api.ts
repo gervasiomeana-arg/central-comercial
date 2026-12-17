@@ -15,6 +15,7 @@ import type {
   DailyStatistics,
   SchedulerState,
   AuthStatusResponse,
+  ResearchRelayOverview,
   AutomationPipelineStatus,
   PersistenceStatus,
   AdminUser,
@@ -158,6 +159,7 @@ export const api = {
     appName: string;
     localMode?:boolean;localMigration?:boolean;cloudMonitorMode?:boolean;cloudResearchRelay?:boolean;cloudResearchRelayRequested?:boolean;pcConnected?:boolean;cloudOperations?:boolean;cloudBatches?:boolean;outboundEnabled?:boolean;diagnosticMode?:boolean;release?:{version:string;sourceFingerprint:string};
     status: string;
+    researchOverview?: ResearchRelayOverview;
     scheduler: SchedulerState;
     persistence: PersistenceStatus;
     pipeline: AutomationPipelineStatus;
