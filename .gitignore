@@ -21,3 +21,6 @@ data/assistant_history.json*
 data/empleo-privado/CV.pdf
 data/empleo-privado/applicant.json
 data/empleo-privado/portal_attempts.json
+
+# Runtime database backups: preserve on persistent storage, never in source sync.
+/data/backups/
