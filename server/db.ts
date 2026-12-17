@@ -1,7 +1,7 @@
 import { campaignAudienceAllowed, governmentCampaignContact, mediaCampaignContact } from './campaign-audience.js';
 import { commercialInterest } from '../src/reply-intent.js';
 import {repairDiscoveryPlan} from './discovery-plan.js';
-import {nonInterestOnlyContacts,campaignEmailAddress,normalizeContactEmail,campaignEmailDeliveryHolds,type CampaignEmailDeliveryHolds,exampleContactEmail,isAutomaticNotice,isReferralAcknowledgement,usableContactEmail} from '../src/email-policy.js';
+import {nonInterestOnlyContacts,campaignEmailAddress,normalizeContactEmail,senderQuotaFailure,campaignEmailDeliveryHolds,type CampaignEmailDeliveryHolds,exampleContactEmail,isAutomaticNotice,isReferralAcknowledgement,usableContactEmail} from '../src/email-policy.js';
 import {campaignWhatsAppPaused, whatsappCampaignEligible} from '../src/whatsapp-policy.js';
 import { campaignMarketLanguage, createFuneralShiftPilot, funeralShiftQueries,  campaignStrategyReady, configureDecemberGoal, rollForwardMonthlyGoals, previousPromotionalTemplates, promotionalTemplate, promotionalTemplateForLanguage, defaultGoal, goalProgress, goalCampaigns, unlimitedDirectorOutreach, validateGoal, playbook, operationalSummary, researchQueriesFor, normalize } from './sales-director.js';
 import { accountingDay, generateCharges, validateLedgerSubscription, clientLedger, cents, validDay } from '../src/ledger.js';
@@ -695,7 +695,9 @@ class DatabaseManager {
           messages.set(message.id, message);
           if (message.channel !== 'email' || message.direction !== 'outbound') continue;
           if (message.status === 'fallido') {
-            bouncedRecipients.add(`${thread.contactId}:${normalizeContactEmail(message.approvedRecipient || '')}`);
+            if (!senderQuotaFailure(message.serviceError || '', message.emailDeliveryStatus)) {
+              bouncedRecipients.add(`${thread.contactId}:${normalizeContactEmail(message.approvedRecipient || '')}`);
+            }
             bounceMessages.push({ thread, message });
           } else {
             if (message.emailFailureAt) bounceMessages.push({ thread, message });
@@ -715,7 +717,8 @@ class DatabaseManager {
           error: message.serviceError, replacementMessageId: message.replacementMessageId,
           replacement: message.replacementMessageId ? messages.get(message.replacementMessageId) : undefined,
           recoveryCheckedAt: contact?.emailRecoveryCheckedAt,
-          recoveryStatus: Boolean(message.approvedRecipient) &&
+          recoveryStatus: senderQuotaFailure(message.serviceError || '', message.emailDeliveryStatus) ? 'restriccion_proveedor' :
+            Boolean(message.approvedRecipient) &&
             contactEmail !== normalizeContactEmail(message.approvedRecipient || '') &&
             contact?.emailPublications?.some(entry => entry.email === contact.email)
             ? 'direccion_recuperada' : 'pendiente',

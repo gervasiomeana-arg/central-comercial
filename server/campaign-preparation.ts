@@ -1,6 +1,6 @@
 import { campaignAudienceAllowed, governmentCampaignContact } from './campaign-audience.js';
 import { bilingualUsMarket, campaignCountryAllowed, internationalMarket } from './campaign-markets.js';
-import {campaignEmailAddress, campaignEmailDeliveryHolds, recoverableEmailFailure, normalizeContactEmail, publishedCampaignRecipients, usableContactEmail, type CampaignEmailDeliveryHolds} from '../src/email-policy.js';
+import {campaignEmailAddress, campaignEmailDeliveryHolds, recoverableEmailFailure, senderQuotaFailure, normalizeContactEmail, publishedCampaignRecipients, usableContactEmail, type CampaignEmailDeliveryHolds} from '../src/email-policy.js';
 import {campaignStrategyReady, promotionalTemplateForLanguage} from './sales-director.js';
 import { randomUUID } from 'node:crypto';
 import type { Application, Campaign, Contact, Conversation, Message } from '../src/types.js';
@@ -319,6 +319,14 @@ export function prepareCampaign(campaign: Campaign, app: Application | undefined
       continue;
     }
     const campaignMessages = threads.flatMap(thread => thread.messages);
+    // Sender-side quotas are not evidence of a bad destination. Keep this
+    // attempt closed and never create an alternate-route resend from it.
+    if (campaignMessages.some(message => message.channel === 'email' &&
+        message.direction === 'outbound' && !message.replyToProviderId &&
+        message.status === 'fallido' && senderQuotaFailure(message.serviceError || '', message.emailDeliveryStatus))) {
+      skip('Restricción de envío del proveedor: intento conservado sin reemplazo automático.');
+      continue;
+    }
     const recoveredAddress = Boolean(emailUsable && contact.undeliverableEmail &&
       normalizeContactEmail(contact.email) !== normalizeContactEmail(contact.undeliverableEmail));
     if (campaignMessages.some(bouncedEmailMessage) && !recoveredAddress) {

@@ -7,7 +7,7 @@ import { campaignAudienceAllowed } from './campaign-audience.js';
 import { bilingualUsMarket } from './campaign-markets.js';
 import { campaignEmailRecipients } from './campaign-preparation.js';
 import { campaignStrategyReady } from './sales-director.js';
-import { campaignEmailDeliveryHolds, emailPromotionHold } from '../src/email-policy.js';
+import { campaignEmailDeliveryHolds, emailPromotionHold, senderQuotaFailure } from '../src/email-policy.js';
 import { accountingDay } from '../src/ledger.js';
 import { workLanes, type WorkActivity, type WorkEvent, type WorkLane } from '../src/runtime-types.js';
 import { diagnosticMode } from './execution-role.js';
@@ -60,6 +60,8 @@ export function liveWork(now: Date): WorkActivity {
   const pendingVerification = new Set<string>();
   const inFlight: Partial<Record<'email' | 'whatsapp', WorkEvent>> = {};
   const failedOutboundEmails: typeof raw.conversations[number]['messages'] = [];
+  let quotaFailuresToday = 0;
+  let otherFailuresToday = 0;
 
   for (const thread of raw.conversations) {
     const app = apps.get(thread.appId);
@@ -127,6 +129,11 @@ export function liveWork(now: Date): WorkActivity {
       } else event(lane, attemptedAt, 'Intento iniciado · ' + label);
       if (lane === 'email') {
         if (!message.replyToProviderId && message.status === 'fallido') failedOutboundEmails.push(message);
+        if (message.status === 'fallido' && attemptedAt && Number.isFinite(Date.parse(attemptedAt)) &&
+            accountingDay(new Date(attemptedAt)) === day) {
+          if (senderQuotaFailure(message.serviceError || '', message.emailDeliveryStatus)) quotaFailuresToday++;
+          else otherFailuresToday++;
+        }
         event('inbox', message.emailFailureAt, 'Rebote definitivo registrado · ' + label);
         event('inbox', message.emailDelayAt, 'Aviso de demora registrado · ' + label);
       }
@@ -199,8 +206,11 @@ export function liveWork(now: Date): WorkActivity {
     mail.send ? 'Envío conectado' : mail.online ? 'Envío sin conexión' : 'Ejecutor sin señal',
     eligibleEmail === undefined ? 'Error al revisar la elegibilidad' :
       eligibleEmail ? 'Hay correos elegibles' : 'Sin correos elegibles en este momento',
+    'Cupo interno diario: ' + (goal.dailyEmailLimit === 0 ? 'sin cupo' : String(goal.dailyEmailLimit)),
+    quotaFailuresToday ? `Rechazos por cupo del proveedor hoy: ${quotaFailuresToday}` : undefined,
+    otherFailuresToday ? `Otros fallos de correo hoy: ${otherFailuresToday}` : undefined,
     dispatch ? 'Última revisión de la cola ' + diagnosticTime.format(Date.parse(dispatch.at)) + ' · ' + dispatchResult : 'El ejecutor aún no revisó la cola desde el inicio',
-  ].join(' · ');
+  ].filter(Boolean).join(' · ');
 
   const waitingForSite = Array.from(pendingVerification, id => contacts.get(id)!);
   const runningVerification = waitingForSite.filter(contact => isEmailPublicationReviewRunning(contact.id)).length;
