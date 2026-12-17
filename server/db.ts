@@ -7,7 +7,7 @@ import { campaignMarketLanguage, createFuneralShiftPilot, funeralShiftQueries,  
 import { accountingDay, generateCharges, validateLedgerSubscription, clientLedger, cents, validDay } from '../src/ledger.js';
 import { commercialCatalog, mergeCommercialCatalog } from './commercial-catalog.js';
 import { DATA_DIR } from './data-directory.js';
-import { cloudMonitorMode, localOperationsEnabled } from './execution-role.js';
+import { cloudMonitorMode, cloudResearchRelayEnabled, localOperationsEnabled } from './execution-role.js';
 import { bilingualUsMarket, directorMarkets, campaignCountryAllowed, directorEmailOnlyMarket, spanishAudienceRequired } from './campaign-markets.js';
 import fs from 'fs';
 import { campaignEmailRecipients, prepareCampaign, promoVideoCaption, renderCampaignTemplate, type PrepareCampaignCache, type PromotionCapacity } from './campaign-preparation.js';
@@ -1096,6 +1096,26 @@ class DatabaseManager {
     this.addLog('info', 'campañas', `Director mensual activado: ${goal.targetClients} clientes; campañas y públicos seleccionados por Central dentro de ${goal.countries.join(', ')}. Campañas del director actualizadas.`, undefined, false);
     this.processSalesDirector(false); this.save();
   }
+  // The publication may continue public research after the one-time migration froze
+  // its old operational scheduler. Never unpause or modify that scheduler.
+  public researchRelayPaused() {
+    if (this.data.localMigrationPending) return true;
+    return this.data.scheduler.automationsPaused &&
+      !(cloudResearchRelayEnabled() && this.data.localMigration);
+  }
+
+  public prepareResearchRelayCampaigns() {
+    if (!cloudResearchRelayEnabled() || this.researchRelayPaused()) return;
+    const rolled = rollForwardMonthlyGoals(this.data.monthlySalesGoals);
+    const goal = this.getMonthlyGoal();
+    const created = goalCampaigns(goal, this.data.applications, this.data.campaigns);
+    // Do not rewrite historic campaigns, goals, client records or conversations.
+    // New cloud campaigns are research-only. The PC decides what it sends.
+    for (const c of created) Object.assign(c, {autoPrepare:false,autoSendEmail:false,autoSendWhatsApp:false});
+    this.data.campaigns.push(...created);
+    if (rolled || created.length) this.save(false);
+  }
+
   public processSalesDirector(persist = true) {
     const rolledGoal = rollForwardMonthlyGoals(this.data.monthlySalesGoals);
     const report = this.getSalesGoalProgress();

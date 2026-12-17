@@ -7,7 +7,7 @@ import { campaignWhatsAppPaused } from '../src/whatsapp-policy.js';
 import { priorMonthlyPromotions, type PrepareCampaignCache, type PromotionCapacity } from './campaign-preparation.js';
 import type { Contact, Conversation } from '../src/types.js';
 import {intelligenceCycle} from './intelligence-cycle.js';
-import { cloudBatchesEnabled, cloudMonitorMode, diagnosticMode } from './execution-role.js';
+import { cloudBatchesEnabled, cloudMonitorMode, cloudResearchRelayEnabled, diagnosticMode } from './execution-role.js';
 import { batchWindow, type CommercialBatch } from './batch-window.js';
 import { runJobSearchCycle } from './job-search.js';
 import { runPortalApplications } from './job-portal.js';
@@ -67,7 +67,7 @@ class CommercialScheduler {
   }
 
   public start(intervalMs = 10000) {
-    if (diagnosticMode() || cloudMonitorMode() || cloudBatchesEnabled()) {
+    if (diagnosticMode() || (cloudMonitorMode() && !cloudResearchRelayEnabled()) || cloudBatchesEnabled()) {
       if ((cloudMonitorMode() || cloudBatchesEnabled()) && db.getSchedulerState().isRunning) {
         db.getSchedulerState().isRunning = false;
         db.save();
@@ -259,7 +259,7 @@ class CommercialScheduler {
     if (dirty) db.save(false);
   }
 
-  private async runLocalResearchCycle() {
+  private async runLocalResearchCycle(researchOnly = false) {
     if (this.localResearchRunning) return;
     this.localResearchRunning = true;
     try {
@@ -267,7 +267,7 @@ class CommercialScheduler {
       let createdOrReused = 0;
       let emptySearches = 0;
       for (let stepIndex = 0; stepIndex < 30; stepIndex++) {
-        if (Date.now() >= deadline || db.getSchedulerState().automationsPaused) break;
+        if (Date.now() >= deadline || (researchOnly ? db.researchRelayPaused() : db.getSchedulerState().automationsPaused)) break;
         // Let the research worker roll the accounting day forward before it checks the quota.
         const step = await researchGoalProspects().catch(error => {
           db.addLog('error', 'contactos', 'Falló la búsqueda de prospectos.', {error: String(error)});
@@ -282,7 +282,7 @@ class CommercialScheduler {
         }
         await new Promise<void>(resolve => setTimeout(resolve, 25));
       }
-      if (createdOrReused > 0 && !db.getSchedulerState().automationsPaused) {
+      if (!researchOnly && createdOrReused > 0 && !db.getSchedulerState().automationsPaused) {
         if (!this.isProcessing) this.prepareEligibleCampaigns();
         else setTimeout(() => {
           if (!this.isProcessing && !db.getSchedulerState().automationsPaused) this.prepareEligibleCampaigns();
@@ -294,6 +294,17 @@ class CommercialScheduler {
   }
 
   public async tick(phase?: CommercialBatch) {
+    // This branch never reaches the ledger, email, WhatsApp, job or AI worker lanes.
+    if (cloudResearchRelayEnabled()) {
+      if (phase || db.researchRelayPaused() || this.localResearchRunning) return false;
+      try {
+        db.prepareResearchRelayCampaigns();
+        await this.runLocalResearchCycle(true);
+      } catch (error) {
+        db.addLog('warning', 'contactos', 'Investigación compartida pendiente; se reintentará.', {error: String(error)}, false);
+      }
+      return true;
+    }
     if (diagnosticMode() || db.getSchedulerState().automationsPaused || (!phase && (cloudMonitorMode() || cloudBatchesEnabled()))) return false;
     // These independent tasks must still get a turn when the main cycle is busy.
     if (!phase) this.startLocalLanes();
