@@ -1099,7 +1099,7 @@ class DatabaseManager {
   public processSalesDirector(persist = true) {
     const rolledGoal = rollForwardMonthlyGoals(this.data.monthlySalesGoals);
     const report = this.getSalesGoalProgress();
-    if (!report.goal.enabled || report.goal.targetClients <= 0 || report.remaining === 0 || this.data.scheduler.automationsPaused) {
+    if (!report.goal.enabled || report.goal.targetClients <= 0 || (report.remaining === 0 && !report.goal.sendEmail) || this.data.scheduler.automationsPaused) {
       if (rolledGoal && persist) this.save();
       return;
     }

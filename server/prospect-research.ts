@@ -607,7 +607,7 @@ export async function runBounceRecovery(fetcher: typeof fetchPublicText = fetchP
 export async function maintainCampaignContacts(fetcher: typeof fetchPublicText = fetchPublicText) {
   if (maintenanceRunning || Date.now() < nextMaintenanceAt) return false;
   const report = db.getSalesGoalProgress();
-  if (!report.goal.enabled || !report.remaining || report.paused) return false;
+  if (!report.goal.enabled || (!report.remaining && !report.goal.sendEmail) || report.paused) return false;
   maintenanceRunning = true;
   let changed = false;
   try {
@@ -626,7 +626,7 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
   try {
     const report=db.getSalesGoalProgress(), goal=report.goal, state=db.getResearchState(), day=accountingDay();
     if (!goal.enabled || report.paused) return;
-    if (!report.remaining || !goal.discoverContacts) return;
+    if ((!report.remaining && !goal.sendEmail) || !goal.discoverContacts) return;
     if(state.month!==goal.month)Object.assign(state,{month:goal.month,day,requests:0,pagesReviewed:0,prospectsCreated:0,visited:[],status:'pending',detail:undefined});
     if(state.day!==day)Object.assign(state,{day,requests:0,pagesReviewed:0,prospectsCreated:0,status:'pending',detail:undefined});
     if (state.blocked || state.fallbackBlocked) {

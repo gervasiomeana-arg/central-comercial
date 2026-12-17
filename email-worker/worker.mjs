@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { initializeJournal, reserveMessage, finishMessage, collectBounces, smtpNeedsQueuePause, smtpRecipient } from './journal.mjs';
+import { initializeJournal, reserveMessage, finishMessage, persistMessageOutcome, collectBounces, smtpNeedsQueuePause, smtpRecipient } from './journal.mjs';
 import nodemailer from 'nodemailer';
 import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
@@ -21,7 +21,9 @@ const save=()=>{const temporary=stateFile + '.tmp';const fd=fs.openSync(temporar
 const localWorker = ['localhost', '127.0.0.1'].includes(base.hostname);
 const api=async(action,data={},timeoutMs=25000,scope='commercial-email')=>{const response=await fetch(new URL(`/api/${scope}/worker/${action}`,base),{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:`Bearer ${env.CHANNEL_TEST_WORKER_KEY}`},body:JSON.stringify({workerId:state.workerId,...data}),signal:AbortSignal.timeout(timeoutMs)});if(!response.ok){const error=new Error(`Central Comercial rechazó ${action}: ${response.status}`);error.status=response.status;throw error;}return response.json();};
 const testApi = (action, data = {}) => api(action, {channel:'email', ...data}, 10000, 'channel-tests');
-const smtp=nodemailer.createTransport({pool:true,maxConnections:1,maxMessages:Infinity,host:env.SMTP_HOST||'smtp.gmail.com',port:Number(env.SMTP_PORT||465),secure:env.SMTP_SECURE!=='false',requireTLS:true,auth:{user:env.SMTP_USER||env.EMAIL_ADDRESS,pass:env.SMTP_PASSWORD},connectionTimeout:15000,socketTimeout:30000,logger:false,debug:false,disableFileAccess:true,disableUrlAccess:true});
+const createSmtpTransport=()=>nodemailer.createTransport({pool:true,maxConnections:1,maxMessages:100,host:env.SMTP_HOST||'smtp.gmail.com',port:Number(env.SMTP_PORT||465),secure:env.SMTP_SECURE!=='false',requireTLS:true,auth:{user:env.SMTP_USER||env.EMAIL_ADDRESS,pass:env.SMTP_PASSWORD},connectionTimeout:15000,greetingTimeout:15000,socketTimeout:30000,logger:false,debug:false,disableFileAccess:true,disableUrlAccess:true});
+let smtp=createSmtpTransport();
+const resetSmtpTransport=()=>{smtp.close();smtp=createSmtpTransport();};
 let smtpResumeAt = 0;
 let imap, smtpReady=false, smtpAuthBlocked=false, imapAuthBlocked=false, stopping=false;
 let nextSmtp=0, nextImap=0, smtpAttempts=0, imapAttempts=0, imapReady=false;
@@ -38,6 +40,7 @@ async function connectSmtp(){
  }catch(error){
   smtpAuthBlocked=smtpAuthError(error);
   nextSmtp=Date.now()+retryDelay(++smtpAttempts);
+  if(!smtpAuthBlocked)resetSmtpTransport();
   if(smtpAuthBlocked)process.send?.({type:'attention',code:'email_auth'});
   console.error(smtpAuthBlocked?'Gmail rechazó la autorización de envío.':'Conexión SMTP interrumpida. Se reintentará automáticamente.');
   return false;
@@ -86,6 +89,9 @@ async function flush(){
     if (result.testId) continue;
     throw error;
    }
+   // Preserve full evidence if a lease can no longer be reconciled. Never resend.
+   state.unreconciled ||= {};
+   state.unreconciled[key] = {...result, reviewAt:new Date().toISOString()};
    console.error('Resultado conservado localmente; el servidor exige revisar una asignación anterior. No se repite el envío.');
   }
   delete state.outcomes[key];save();
@@ -163,12 +169,12 @@ async function deliver(job){
     } else if (['ECONNECTION', 'ETIMEDOUT', 'ESOCKET', 'EDNS'].includes(error.code)) {
       // Keep the original result in the journal. Reconnect for later jobs only.
       smtpReady = false;
+      resetSmtpTransport();
       nextSmtp = Date.now() + retryDelay(++smtpAttempts);
     }
   }
-  finishMessage(state,job,result);
-  try{await flush();}catch(error){save();throw error;}
-  if(state.outcomes[job.messageId])save();
+  // Durability first: if the server or process disappears, the confirmed SMTP result survives.
+  await persistMessageOutcome(state,job,result,save,flush);
   return true;
 }
 async function read(){
@@ -394,4 +400,12 @@ if(batch==='enviar'||batch==='revisar'){
  void readCycle();
  setInterval(()=>void sendCycle(),3000);
  setInterval(()=>void readCycle(),30000);
+ // Keep a long SMTP/IMAP operation from making a healthy worker look offline.
+ let monitoring=false;
+ setInterval(async()=>{
+   if(stopping||monitoring)return;
+   monitoring=true;
+   try{await heartbeat();}catch(error){console.error('Señal del ejecutor pendiente:',error.message);}
+   finally{monitoring=false;}
+ },20000);
 }

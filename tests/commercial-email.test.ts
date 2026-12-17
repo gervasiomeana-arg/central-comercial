@@ -284,10 +284,14 @@ test('reclama correos las 24 horas y sin cupo diario aunque el piloto no use dir
   }
 
   const previousLocal = process.env.CENTRAL_LOCAL_MODE;
+  const previousDiagnostic = process.env.CENTRAL_DIAGNOSTIC_MODE;
   process.env.CENTRAL_LOCAL_MODE = 'true';
+  process.env.CENTRAL_DIAGNOSTIC_MODE = 'false';
   t.after(() => {
     if (previousLocal === undefined) delete process.env.CENTRAL_LOCAL_MODE;
     else process.env.CENTRAL_LOCAL_MODE = previousLocal;
+    if (previousDiagnostic === undefined) delete process.env.CENTRAL_DIAGNOSTIC_MODE;
+    else process.env.CENTRAL_DIAGNOSTIC_MODE = previousDiagnostic;
   });
 
   const { db } = await import(pathToFileURL(path.join(directory, 'server', 'db.ts')).href);
@@ -300,7 +304,7 @@ test('reclama correos las 24 horas y sin cupo diario aunque el piloto no use dir
   db.startAutonomousRun({
     appId: app.id,
     country: 'Argentina',
-    maxContacts: 15,
+    maxContacts: 24,
     targetClients: 5,
     sendWindowStart: '09:00',
     sendWindowEnd: '18:00',
@@ -312,7 +316,7 @@ test('reclama correos las 24 horas y sin cupo diario aunque el piloto no use dir
   campaign.sendWindowEnd = '18:00';
   campaign.dailyLimit = 10;
 
-  for (let i = 0; i < 15; i++) {
+  for (let i = 0; i < 24; i++) {
     db.saveContact({
       id: `night-lead-${i}`,
       orgName: `Club Voley Noche ${i}`,
@@ -340,28 +344,71 @@ test('reclama correos las 24 horas y sin cupo diario aunque el piloto no use dir
       updatedAt: now.toISOString(),
     });
   }
-  assert.equal(db.prepareCampaignDrafts(campaign.id).created, 15);
+  assert.equal(db.prepareCampaignDrafts(campaign.id).created, 24);
   db.commercialEmailHeartbeat('worker-24h', true, true, 'owner@test.org');
 
-  const nightTimes = [
-    new Date(`${today}T05:30:00Z`), // 02:30 ART
-    new Date(`${today}T08:00:00Z`), // 05:00 ART
-    new Date(`${today}T23:30:00Z`), // 20:30 ART
-    new Date(Date.parse(`${today}T03:00:00Z`) + 23 * 3600000), // 23:00 ART
-  ];
+  // The target remains measurable, but reaching it does not turn off an active email campaign.
+  const actualProgress = db.getSalesGoalProgress.bind(db);
+  db.getSalesGoalProgress = (...args: Parameters<typeof actualProgress>) => {
+    const report = actualProgress(...args);
+    return {...report, achieved:report.goal.targetClients, remaining:0};
+  };
+
+  const laborDir = path.join(directory, 'data', 'empleo-privado');
+  await fs.mkdir(laborDir, {recursive:true});
+  await fs.writeFile(path.join(laborDir, 'CV.pdf'), '%PDF-1.4\n%%EOF\n');
+  const jobStatePath = path.join(laborDir, 'job_search_state.json');
+  await fs.writeFile(jobStatePath, JSON.stringify({enabled:true, applications:[0,1].map(i => ({
+    id:`application-${i}`, target:'tucuman_salud', organization:`Clínica de prueba ${i}`,
+    role:'Administración', email:`rrhh${i}@clinic.test`, sourceUrl:`https://clinic.test/jobs/${i}`,
+    website:'https://clinic.test', subject:'Postulación para un puesto publicado',
+    coverLetter:'CV de prueba', status:'preparada', createdAt:now.toISOString(), updatedAt:now.toISOString(),
+  }))}));
+  const {resetJobSearchCacheForTests, getJobProfileSummary} = await import(pathToFileURL(path.join(directory,'server','job-search.ts')).href);
+  resetJobSearchCacheForTests();
+  const claimAt = new Date(`${today}T05:30:00Z`);
+  const complete = (job: any) => completeCommercialEmail({...job, workerId:'worker-24h', outcome:'accepted',
+    response:'250 OK (simulado)', providerMessageId:job.providerMessageId});
   let claimed = 0;
-  for (let i = 0; i < 15; i++) {
-    const at = nightTimes[i % nightTimes.length];
-    const job = claimCommercialEmail('worker-24h', at);
-    assert.ok(job, `Expected email #${i + 1} to be claimed outside 09-18 and beyond dailyLimit 10`);
-    completeCommercialEmail({
-      ...job,
-      workerId: 'worker-24h',
-      outcome: 'accepted',
-      response: '250 OK',
-      providerMessageId: job.providerMessageId,
-    });
+  for (let hour = 0; hour < 24; hour++) {
+    const at = new Date(Date.parse(`${today}T03:00:00Z`) + hour * 3600000);
+    if (hour < 2) {
+      const application = claimCommercialEmail('worker-24h', at, true, true);
+      assert.ok(application && application.conversationId.startsWith('job-'), 'The independent labor queue gets a turn despite pending promotions');
+      complete(application);
+    }
+    const job = claimCommercialEmail('worker-24h', at, true, true);
+    assert.ok(job && !job.conversationId.startsWith('job-'), `Email claim at hour ${hour} even after target reached`);
+    complete(job);
     claimed++;
   }
-  assert.equal(claimed, 15);
+  assert.equal(claimed, 24);
+  assert.equal(getJobProfileSummary().counts.enviada, 2);
+  assert.equal(claimCommercialEmail('worker-24h', claimAt, true, true), null, 'No duplicate send once queues are exhausted');
+  // An unreadable private record is not replaced with an empty list.
+  await fs.writeFile(jobStatePath, '{interrupted');
+  resetJobSearchCacheForTests();
+  assert.throws(() => getJobProfileSummary(), /No se pudo leer el registro laboral/);
+  assert.equal(await fs.readFile(jobStatePath, 'utf8'), '{interrupted');
+});
+
+test('conserva la aceptación SMTP en disco si el servidor deja de responder antes del registro', async () => {
+  const {reserveMessage, persistMessageOutcome, initializeJournal} = await import('../email-worker/journal.mjs');
+  const state: any = {outcomes:{}, done:{}};
+  const job = {messageId:'fake-1', recipient:'hr@example.test', subject:'Prueba', content:'Sin envío real'};
+  const reserved = reserveMessage(state, job);
+  assert.equal(reserved.shouldSend, true);
+  const result = {...reserved.result, outcome:'accepted', response:'250 OK simulado'};
+  let snapshot = '';
+  await assert.rejects(persistMessageOutcome(state, job, result, () => { snapshot = JSON.stringify(state); }, async () => {
+    const persisted = JSON.parse(snapshot);
+    assert.equal(persisted.done[job.messageId].outcome, 'accepted');
+    assert.equal(persisted.outcomes[job.messageId].response, '250 OK simulado');
+    throw new Error('Servidor desconectado');
+  }), /Servidor desconectado/);
+  const recovered = JSON.parse(snapshot);
+  initializeJournal(recovered);
+  const next = reserveMessage(recovered, job);
+  assert.equal(next.shouldSend, false, 'No se vuelve a enviar tras reiniciar');
+  assert.equal(next.result.outcome, 'accepted');
 });

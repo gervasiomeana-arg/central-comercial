@@ -149,6 +149,7 @@ function loadState(): JobSearchState {
   const dir = DATA_DIR;
   if (cachedState && cachedDir === dir) return cachedState;
   cachedDir = dir;
+  cachedState = null;
   try {
     const raw = fs.readFileSync(stateFilePath(), 'utf8');
     const parsed = JSON.parse(raw) as Partial<JobSearchState>;
@@ -159,7 +160,9 @@ function loadState(): JobSearchState {
     if (!cachedState.sourceRetryByUrl || typeof cachedState.sourceRetryByUrl !== 'object') {
       cachedState.sourceRetryByUrl = {};
     }
-  } catch {
+  } catch (error) {
+    // Never replace an existing unreadable application ledger with an empty state.
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('No se pudo leer el registro laboral; conserve el archivo y revise una copia antes de continuar.', { cause: error });
     cachedState = defaultState();
   }
   return cachedState;

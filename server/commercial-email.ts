@@ -51,10 +51,39 @@ function worker(id: string) {
   db.commercialEmailHeartbeat(id, status.send, status.read, status.sender!);
   return status;
 }
+// Alternate independent eligible work without delaying a queue when the other is empty.
+// The same authorized SMTP worker handles both; recipient, provider and pause rules remain in force.
+let preferJobApplication = true;
+let jobReviewNoticeAt = 0;
+function tryClaimJobApplication(id: string, now: Date) {
+  try { return claimJobApplicationEmail(id, now); }
+  catch (error) {
+    // An unreadable labor ledger or CV must not stop the separate promotion lane.
+    if (!jobReviewNoticeAt || Date.now() - jobReviewNoticeAt >= 300000) {
+      jobReviewNoticeAt = Date.now();
+      db.addLog('warning', 'sistema', 'La tarea de envío laboral requiere revisión; se conservan sus archivos y continúan las demás tareas.', { error: String(error) }, false);
+    }
+    return null;
+  }
+}
 export function claimCommercialEmail(id: string, now = new Date(), supportsPromoVideo = false, supportsJobCv = false) {
   const status = worker(id);
+  const jobAllowed = supportsJobCv && status.send && !db.getSchedulerState().automationsPaused;
+  if (jobAllowed && preferJobApplication) {
+    const application = tryClaimJobApplication(id, now);
+    if (application) {
+      preferJobApplication = false;
+      return application;
+    }
+  }
   const job = selectCommercialEmail(status, now, true, supportsPromoVideo);
-  if (!job) return supportsJobCv && status.send ? claimJobApplicationEmail(id, now) : null;
+  if (!job) {
+    if (!jobAllowed) return null;
+    const application = tryClaimJobApplication(id, now);
+    if (application) preferJobApplication = false;
+    return application;
+  }
+  preferJobApplication = true;
   const {conv, msg, recipient, campaign, replying, app, contact, discoveredPromotion, video} = job;
   if (video) {
     msg.promoVideoId = video.id;
@@ -95,7 +124,7 @@ export function claimCommercialEmail(id: string, now = new Date(), supportsPromo
 
 export function hasEligibleCommercialEmail(now: Date) {
   return Boolean(selectCommercialEmail(db.getCommercialEmailStatus(), now, false)) ||
-    Boolean(db.getCommercialEmailStatus().send && hasEligibleJobApplicationEmail(now));
+    Boolean(!db.getSchedulerState().automationsPaused && db.getCommercialEmailStatus().send && hasEligibleJobApplicationEmail(now));
 }
 
 function selectCommercialEmail(status: ReturnType<typeof db.getCommercialEmailStatus>, now: Date, claim: boolean, supportsPromoVideo = true) {
@@ -192,7 +221,7 @@ function selectCommercialEmail(status: ReturnType<typeof db.getCommercialEmailSt
         const contactLangBase = langBase(contact.language);
         const languageAllowed = !campaign?.goalMonth || langBase(campaign.language) === contactLangBase || (bilingualUsMarket(campaign.country) && ['en', 'es'].includes(contactLangBase));
         if (!languageAllowed || !campaignAudienceAllowed(app, contact, recipient) || contact.status === 'cliente' || promotionHold) continue;
-        if (!goal.sendEmail || !report.remaining || !campaign?.autoSendEmail || !campaign.channels.includes('email') || !['lista','activa','bloqueada_por_configuracion'].includes(campaign.status) || hasInbound) continue;
+        if (!goal.sendEmail || !campaign?.autoSendEmail || !campaign.channels.includes('email') || !['lista','activa','bloqueada_por_configuracion'].includes(campaign.status) || hasInbound) continue;
         if (campaign.goalMonth && (campaign.goalMonth !== goal.month || !goal.countries.includes(campaign.country))) continue;
         let ready = strategyReadyCache.get(campaign.id);
         if (ready === undefined) {
