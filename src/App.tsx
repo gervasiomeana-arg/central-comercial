@@ -72,7 +72,7 @@ export default function App() {
     windowsExecutionGuide: ''
   });
   const [geminiConfigured, setGeminiConfigured] = useState(false);
-  const [deployment,setDeployment]=useState({local:false,migrated:false,monitor:false,pcConnected:false,diagnostic:false,cloud:false,outbound:false,batches:false});
+  const [deployment,setDeployment]=useState({local:false,migrated:false,monitor:false,pcConnected:false,diagnostic:false,cloud:false,outbound:false,batches:false,researchRelay:false,researchRelayRequested:false});
   const [loading, setLoading] = useState(true);
   const [automationReport, setAutomationReport] = useState<Awaited<ReturnType<typeof api.getAutonomousRun>>>(null);
   const [automationReportError, setAutomationReportError] = useState('');
@@ -155,7 +155,7 @@ export default function App() {
       if (statusRes && statusRes.scheduler) {
         setScheduler(statusRes.scheduler);
         setGeminiConfigured(Boolean(statusRes.geminiConfigured));
-        setDeployment({local:'localMode'in statusRes&&Boolean(statusRes.localMode),migrated:'localMigration'in statusRes&&Boolean(statusRes.localMigration),monitor:'cloudMonitorMode'in statusRes&&Boolean(statusRes.cloudMonitorMode),pcConnected:'pcConnected'in statusRes&&Boolean(statusRes.pcConnected),diagnostic:'diagnosticMode'in statusRes&&Boolean(statusRes.diagnosticMode),cloud:'cloudOperations'in statusRes&&Boolean(statusRes.cloudOperations),outbound:'outboundEnabled'in statusRes&&Boolean(statusRes.outboundEnabled),batches:'cloudBatches'in statusRes&&Boolean(statusRes.cloudBatches)});
+        setDeployment({researchRelay:'cloudResearchRelay'in statusRes&&Boolean(statusRes.cloudResearchRelay),researchRelayRequested:'cloudResearchRelayRequested'in statusRes&&Boolean(statusRes.cloudResearchRelayRequested),local:'localMode'in statusRes&&Boolean(statusRes.localMode),migrated:'localMigration'in statusRes&&Boolean(statusRes.localMigration),monitor:'cloudMonitorMode'in statusRes&&Boolean(statusRes.cloudMonitorMode),pcConnected:'pcConnected'in statusRes&&Boolean(statusRes.pcConnected),diagnostic:'diagnosticMode'in statusRes&&Boolean(statusRes.diagnosticMode),cloud:'cloudOperations'in statusRes&&Boolean(statusRes.cloudOperations),outbound:'outboundEnabled'in statusRes&&Boolean(statusRes.outboundEnabled),batches:'cloudBatches'in statusRes&&Boolean(statusRes.cloudBatches)});
       }
       if (dashMetrics) setMetrics(dashMetrics);
       if (pipelineRes) setPipelineStatus(pipelineRes);
@@ -383,6 +383,7 @@ export default function App() {
       {/* Main Content Area */}
       <main className="cc-main">
         {deployment.cloud?<p role="status" className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-900">{deployment.outbound ? 'Central Comercial trabaja en la nube.' : 'Central Comercial está en prueba en la nube. Los envíos están deshabilitados.'}</p>:deployment.local?<p className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-900">Central Comercial está trabajando en tu PC. Los registros se guardan en esta computadora y se conservan al reiniciar.</p>:deployment.monitor?null:deployment.migrated?<div role="status" className="rounded-xl bg-amber-50 p-4 text-amber-950">La instancia activa se trasladó a tu PC dedicada. Esta publicación no ejecuta campañas. <a className="underline" href="http://127.0.0.1:39300">Abrir Central Comercial en mi PC</a></div>:<p className="rounded-xl bg-slate-100 p-3 text-sm text-slate-600">Publicación de Central Comercial. El paquete completo permite trasladar los registros a la PC dedicada durante su primera activación.</p>}
+        {deployment.researchRelayRequested && <p role="status" className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-900">{deployment.researchRelay ? 'AI Studio comparte investigación pública con tu PC. Los envíos y el historial comercial quedan en la PC.' : 'Investigación compartida pendiente de conexión privada. Los envíos en la publicación están deshabilitados.'}</p>}
         {deployment.diagnostic && <p role="status" className="rounded-xl bg-amber-100 p-4 text-amber-950">Verificación sin envíos. Se comprueban las conexiones; las campañas y sus límites guardados se conservan.</p>}
         {viewingPcRecords && pcRecordsTime && <p role="status" className="rounded-xl bg-emerald-50 p-4 text-sm text-emerald-950">Registros de tu PC · {pcRecordsTime} (hora argentina) · Solo consulta.</p>}
         {deployment.monitor && (!authStatus?.googleSignIn || !pcRecordTabs.includes(currentTab)) &&

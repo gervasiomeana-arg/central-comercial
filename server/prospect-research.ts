@@ -9,6 +9,7 @@ import { officialDirectoryLinks, officialSourcesFor } from './official-discovery
 import { mapDirectory, mapDiscoveryAvailable, mapDiscoveryUrl, readMapDiscovery } from './map-discovery.js';
 import {campaignMarketLanguage, campaignStrategyReady, normalize, researchQueriesFor} from './sales-director.js';
 import { db } from './db.js';
+import { cloudResearchRelayEnabled } from './execution-role.js';
 import { accountingDay } from '../src/ledger.js';
 import { fetchPublicText, contactLinks, reviewContactPage, publicUrl, PublicRateLimit, relevantSearchLinks, isNonPageUrl } from './public-web.js';
 import { searchRequest } from './discovery-plan.js';
@@ -625,7 +626,7 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
   running=true;
   try {
     const report=db.getSalesGoalProgress(), goal=report.goal, state=db.getResearchState(), day=accountingDay();
-    if (!goal.enabled || report.paused) return;
+    if (!goal.enabled || (cloudResearchRelayEnabled() ? db.researchRelayPaused() : report.paused)) return;
     if ((!report.remaining && !goal.sendEmail) || !goal.discoverContacts) return;
     if(state.month!==goal.month)Object.assign(state,{month:goal.month,day,requests:0,pagesReviewed:0,prospectsCreated:0,visited:[],status:'pending',detail:undefined});
     if(state.day!==day)Object.assign(state,{day,requests:0,pagesReviewed:0,prospectsCreated:0,status:'pending',detail:undefined});
@@ -644,7 +645,7 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
         campaignCountryAllowed(app, c.country) && ['lista','activa','bloqueada_por_configuracion'].includes(c.status) &&
         goalCountriesNorm.has(normalize(c.country));
     });
-    const remaining=()=>goal.dailyResearchLimit===0?Infinity:goal.dailyResearchLimit-state.requests;
+    const remaining=()=>cloudResearchRelayEnabled()||goal.dailyResearchLimit===0?Infinity:goal.dailyResearchLimit-state.requests;
     if(remaining()<=0){
       if(state.status!=='quota'){
         state.status='quota';state.detail='Cupo diario alcanzado. La cola se conserva para mañana.';db.save();
@@ -805,7 +806,7 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
           outcome.query = query;
           let added = 0;
           for (const engine of engines) {
-            if (remaining() <= 0 || db.getSchedulerState().automationsPaused) break;
+            if (remaining() <= 0 || (cloudResearchRelayEnabled() ? db.researchRelayPaused() : db.getSchedulerState().automationsPaused)) break;
             try {
               nextWebSearchAt = Date.now() + 800;
               const page = await fetchPage(searchRequest(query, country, engine.html, campaignMarketLanguage(app, country)), 'search');
@@ -849,7 +850,7 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
         nextMapRequestAt = now + 3_000;
         try {
           const page = await fetchPage(mapDiscoveryUrl(app.slug, country, mapCursor), 'search');
-          if (db.getSchedulerState().automationsPaused) { if (dirty) { db.save(false); dirty = false; } return; }
+          if ((cloudResearchRelayEnabled() ? db.researchRelayPaused() : db.getSchedulerState().automationsPaused)) { if (dirty) { db.save(false); dirty = false; } return; }
           if (new URL(page.url).origin !== new URL(mapDirectory).origin) throw new Error('El directorio cambió de origen.');
           const { urls, next } = readMapDiscovery(page.text, mapCursor);
           for (const url of urls) enqueue({ url });
@@ -878,7 +879,7 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
       if (source.linkLabel) {
         try {
           const page = await fetchPage(source.url, 'search');
-          if (db.getSchedulerState().automationsPaused) { if (dirty) { db.save(false); dirty = false; } return; }
+          if ((cloudResearchRelayEnabled() ? db.researchRelayPaused() : db.getSchedulerState().automationsPaused)) { if (dirty) { db.save(false); dirty = false; } return; }
           if (host(page.url) === host(source.url)) {
             for (const url of officialDirectoryLinks(page.text, page.url, source.linkLabel)) enqueue({ url });
           }
@@ -929,7 +930,7 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
           const rejectedAddresses = new Set(db.getContacts().map(c => c.undeliverableEmail).filter((email): email is string => Boolean(email)));
           const reviewed=reviewContactPage(page.text,page.url,app,country,new Date(),candidate.context,rejectedAddresses);
           db.addLog('info','contactos',`Página pública revisada para ${app.name}: ${reviewed.reason}`,{campaignId:campaign.id,url:page.url}, false);
-          if(db.getSchedulerState().automationsPaused){ if (dirty) { db.save(false); dirty = false; } return; }
+          if((cloudResearchRelayEnabled() ? db.researchRelayPaused() : db.getSchedulerState().automationsPaused)){ if (dirty) { db.save(false); dirty = false; } return; }
           const qi = queue.indexOf(candidate);
           if (qi >= 0) queue.splice(qi, 1);
           seenCanonical.add(candidateKey(candidate));campaign.researchSeenUrls=[...seenCanonical].slice(-5000);

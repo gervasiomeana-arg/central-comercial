@@ -10,6 +10,7 @@ import { promisify } from 'node:util';
 import { findConfig, findJarvis, jarvisEnvironment, selectedModel } from './config.mjs';
 import { retryDelay, upgradeWorker, atomicJSON, readOwnerReport, waitForChildExit, selectWhatsAppBrowser } from './recovery.mjs';
 import { saveCheckpoint } from './checkpoint.mjs';
+import { pullResearchPage,researchPublication } from './research-relay.mjs';
 import { prepareLocalRecords, dependenciesReady, installDependencies, installWhatsAppDependencies } from './local-app.mjs';
 import { findOllamaExecutable, ollamaModels, verifyLocalOllamaModel, missingWindowsOllamaRunner, repairWindowsOllama } from './ollama-runtime.mjs';
 import { candidateLocalModel, currentLocalModel, evaluateLocalModels, preferredEvaluatedModel } from './model-evaluation.mjs';
@@ -38,7 +39,7 @@ const evaluationStop = new AbortController();
 const components = { email: 'missing', whatsapp: 'missing', intelligence: 'missing' };
 const issues = new Set(), children = new Set();
 const intentionalStops = new WeakSet();
-let stopping = false, timer, backupTimer, whatsappLinkTimer, reporting = false, backingUp = false, backupAt;
+let stopping = false, timer, backupTimer, researchTimer, whatsappLinkTimer, reporting = false, backingUp = false, backupAt;
 const retryTimers = new Set(), restartCounts = new Map();
 let backendStarted = false, whatsappStage, restartWhatsAppWithPairing, whatsappChild, confirmWhatsAppBrowser, pairingActive = false;
 let whatsappGeneration=0;
@@ -395,6 +396,37 @@ async function shareRequestedRecords(requestId) {
     sharingRecords = false;
   }
 }
+// Independent transfer: the heartbeat, the local researcher and the email
+// worker keep operating even when the publication cannot be reached.
+const researchCursorFile=path.join(runtimeDir,'research-relay-cursor.json');
+let researchSyncing=false, researchPending=false;
+let researchCursor='';
+try {
+  const saved=JSON.parse(fs.readFileSync(researchCursorFile,'utf8'));
+  if(typeof saved.after==='string' && (saved.after===''||/^[a-zA-Z0-9_-]{1,160}$/.test(saved.after)))researchCursor=saved.after;
+} catch {}
+async function syncCloudResearch() {
+  if(stopping||diagnosticMode||researchSyncing||publicationUrl.origin!==researchPublication)return;
+  researchSyncing=true;
+  try {
+    // A bounded number of network pages per pass, not a daily email quota.
+    for(let n=0;n<5&&!stopping;n++){
+      const result=await pullResearchPage({publication:publicationUrl,local:config.url,key:config.key,after:researchCursor});
+      if(!result.available)return;
+      atomicJSON(researchCursorFile,{after:result.after,updatedAt:new Date().toISOString()});
+      researchCursor=result.after;
+      if(result.added)log('central','AI Studio: '+result.added+' contactos nuevos incorporados sin reemplazar registros.');
+      if(result.done)break;
+    }
+    researchPending=false;
+  } catch {
+    if(!researchPending)log('central','Investigación compartida pendiente. Los datos de ambas instancias se conservan y se reintentará.');
+    researchPending=true;
+  } finally {researchSyncing=false;}
+}
+void syncCloudResearch();
+researchTimer=setInterval(()=>void syncCloudResearch(),60000);
+
 function readUpdateStatus() {
   try {
     const { status, at, detail } = JSON.parse(fs.readFileSync(path.join(runtimeDir, 'auto-update-status.json'), 'utf8'));
@@ -456,7 +488,7 @@ await heartbeat(); timer = setInterval(() => void heartbeat(), 20000);
 if (process.platform === 'win32') spawn('rundll32.exe', ['url.dll,FileProtocolHandler', config.url.href], { windowsHide: true, stdio: 'ignore' }).on('error', () => {});
 async function stop() {
   clearInterval(whatsappLinkTimer);
-  if (stopping) return; stopping = true; evaluationStop.abort();clearInterval(timer);clearInterval(backupTimer);
+  if (stopping) return; stopping = true; evaluationStop.abort();clearInterval(timer);clearInterval(backupTimer);clearInterval(researchTimer);
   fs.writeFileSync(path.join(runtimeDir, 'manual-stop'), String(Date.now()));
   for (const retry of retryTimers) clearTimeout(retry);
   // Keep the local backend available while WhatsApp closes Chromium and saves its profile.

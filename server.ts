@@ -6,7 +6,8 @@ import { dailyStatistics } from './server/daily-statistics.js';
 import {campaignVideoError, registerPromoLibrary} from './server/promo-library.js';
 import { registerCommercialEmailRoutes,replyDecision } from './server/commercial-email.js';
 import {geminiResearchEnabled} from './server/gemini-research.js';
-import {cloudMonitorMode,diagnosticMode,cloudOpenJarvisEnabled,openJarvisWorkerKey,cloudOperationsEnabled,outboundEnabled,cloudBatchesEnabled} from './server/execution-role.js';
+import {cloudMonitorMode,diagnosticMode,cloudOpenJarvisEnabled,openJarvisWorkerKey,cloudOperationsEnabled,outboundEnabled,cloudBatchesEnabled,cloudResearchRelayEnabled,cloudResearchRelayRequested} from './server/execution-role.js';
+import {planResearchImport,researchExportPage} from './server/research-relay.js';
 import {release} from './server/release.js';
 import { JarvisQueue, registerJarvisWorkerRoutes, enqueueJarvisPlan } from './server/openjarvis.js';
 import { attachCampaignScope } from './server/assistant-campaigns.js';
@@ -72,7 +73,7 @@ app.use((req,res,next)=>{
   if(localMode){
     if(!localRequestAllowed(req.headers.host||'',req.headers.origin,String(req.headers['sec-fetch-site']||''),req.path.startsWith('/api'),PORT))return res.status(403).json({error:'La API local solo admite la interfaz de esta computadora.'});
   }else if(cloudMonitorMode()&&db.getRaw().localMigration&&req.path.startsWith('/api')
-    && !(req.method === 'GET' && req.path === '/api/statistics/daily' && req.query.source === 'pc')&&!['/api/status','/api/pc-records','/api/auth/status','/api/auth/google','/api/auth/google/callback','/api/auth/login','/api/auth/logout','/api/local-runtime','/api/local-runtime/heartbeat','/api/local-runtime/migrate','/api/local-runtime/checkpoint','/api/assistant','/api/assistant/messages'].includes(req.path))return res.status(409).json({error:'La instancia activa se trasladó a la PC dedicada. Esta publicación no ejecuta más trabajos ni expone los registros trasladados.'});
+    && !(req.method === 'GET' && req.path === '/api/statistics/daily' && req.query.source === 'pc')&&!['/api/status','/api/pc-records','/api/auth/status','/api/auth/google','/api/auth/google/callback','/api/auth/login','/api/auth/logout','/api/local-runtime','/api/local-runtime/heartbeat','/api/local-runtime/migrate','/api/local-runtime/checkpoint','/api/local-runtime/research-export','/api/assistant','/api/assistant/messages'].includes(req.path))return res.status(409).json({error:'La instancia activa se trasladó a la PC dedicada. Esta publicación no ejecuta más trabajos ni expone los registros trasladados.'});
   next();
 });
 
@@ -199,6 +200,34 @@ app.get('/api/local-runtime/report',(req,res)=>{
   });
 });
 registerCheckpointRoute(app);
+
+// Neither endpoint exposes or replaces the database. Only the existing linked
+// worker can read public research or add validated records on loopback.
+app.get('/api/local-runtime/research-export',(req,res)=>{
+  res.setHeader('Cache-Control','no-store');
+  if (!cloudResearchRelayEnabled() || !workerAuthorized(req.headers.authorization)) return res.status(401).json({error:'Investigación compartida no disponible o no autorizada.'});
+  try {
+    const after=req.query.after===undefined?'':req.query.after;
+    if(typeof after!=='string')return res.status(400).json({error:'Cursor inválido.'});
+    res.json(researchExportPage(db.getContacts(),db.getApplications(),after));
+  } catch { res.status(400).json({error:'No se pudo leer el lote.'}); }
+});
+app.post('/api/local-runtime/research-import',(req,res)=>{
+  res.setHeader('Cache-Control','no-store');
+  if (!localMode || diagnosticMode() || !workerAuthorized(req.headers.authorization)) return res.status(401).json({error:'Importación local no autorizada.'});
+  if (req.body?.version !== 1) return res.status(400).json({error:'Protocolo inválido.'});
+  try {
+    const result=planResearchImport(db.getContacts(),db.getConversations(),db.getApplications(),req.body.contacts);
+    if (result.additions.length) {
+      const data=db.getRaw(), previous=data.contacts, previousUpdated=data.updatedAt;
+      data.contacts=[...result.additions,...previous];
+      try { db.save(false); }
+      catch (error) { data.contacts=previous;data.updatedAt=previousUpdated;throw error; }
+      db.addLog('info','contactos','AI Studio: '+result.additions.length+' contactos públicos nuevos incorporados; historial local conservado.',{duplicate:result.duplicate,rejected:result.rejected},false);
+    }
+    res.json({version:1,added:result.additions.length,duplicate:result.duplicate,rejected:result.rejected});
+  } catch { res.status(503).json({error:'Lote no confirmado. Se reintentará sin reemplazar datos.'}); }
+});
 registerCommercialBatches(app, requireAdminAuth, () => jarvis.status().ready, () => jarvis.pendingPlanning());
 
 // --- PUBLIC AUTH & HEALTH ROUTES ---
@@ -214,7 +243,7 @@ app.get('/api/status', (req, res) => {
     appName: 'Central Comercial',
     localMode,localMigration:Boolean(db.getRaw().localMigration),
     status: 'online',
-    version: release.version,release,cloudMonitorMode:cloudMonitorMode(),pcConnected:pcRuntimeActive(),cloudOperations:cloudOperationsEnabled(),cloudBatches:cloudBatchesEnabled(),outboundEnabled:outboundEnabled(),diagnosticMode:diagnosticMode(),
+    version: release.version,release,cloudMonitorMode:cloudMonitorMode(),cloudResearchRelay:cloudResearchRelayEnabled(),cloudResearchRelayRequested:cloudResearchRelayRequested(),pcConnected:pcRuntimeActive(),cloudOperations:cloudOperationsEnabled(),cloudBatches:cloudBatchesEnabled(),outboundEnabled:outboundEnabled(),diagnosticMode:diagnosticMode(),
     mode: isProduction ? 'production' : 'development',
     scheduler: {...schedulerState,isRunning:!diagnosticMode()&&schedulerState.isRunning},
     storage: 'local_file_db',

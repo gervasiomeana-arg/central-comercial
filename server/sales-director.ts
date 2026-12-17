@@ -1,6 +1,6 @@
 import type { Application, Campaign, Conversation, MonthlySalesGoal, PaymentRecord, Client, Message } from '../src/types.js';
 import { campaignAudienceAllowed } from './campaign-audience.js';
-import { cloudMonitorMode } from './execution-role.js';
+import { cloudMonitorMode, cloudResearchRelayEnabled } from './execution-role.js';
 import { accountingDay, validDay } from '../src/ledger.js';
 import {usableContactEmail} from '../src/email-policy.js';
 import {commercialInterest} from '../src/reply-intent.js';
@@ -49,7 +49,7 @@ export function defaultGoal(month: string): MonthlySalesGoal {
   return { month, targetClients: month === '2026-11' ? 5 : 0, enabled: month === '2026-11', discoverContacts: true, sendEmail: true, answerEmail: true, countries: ['Argentina'], dailyEmailLimit: 0, dailyResearchLimit: !cloudMonitorMode() ? 0 : 40, updatedAt: new Date().toISOString() };
 }
 export function rollForwardMonthlyGoals(goals: MonthlySalesGoal[], now = new Date()) {
-  if (cloudMonitorMode()) return false;
+  if (cloudMonitorMode() && !cloudResearchRelayEnabled()) return false;
   const activeMonth = accountingDay(now).slice(0, 7);
   const targets = activeMonth === '2026-11' ? ['2026-12'] : [activeMonth];
   let changed = false;
