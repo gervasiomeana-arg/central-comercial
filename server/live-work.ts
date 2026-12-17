@@ -9,7 +9,7 @@ import { campaignEmailRecipients } from './campaign-preparation.js';
 import { campaignStrategyReady } from './sales-director.js';
 import { campaignEmailDeliveryHolds, emailPromotionHold, senderQuotaFailure } from '../src/email-policy.js';
 import { accountingDay } from '../src/ledger.js';
-import { workLanes, type WorkActivity, type WorkEvent, type WorkLane } from '../src/runtime-types.js';
+import { workLanes, type RuntimeEvent, type WorkActivity, type WorkEvent, type WorkLane } from '../src/runtime-types.js';
 import { diagnosticMode } from './execution-role.js';
 
 const localTime = new Intl.DateTimeFormat('es-AR', {timeStyle:'short', timeZone:'America/Argentina/Buenos_Aires'});
@@ -140,10 +140,21 @@ export function liveWork(now: Date): WorkActivity {
     }
   }
   for (const log of raw.logs) {
+    if (log.module === 'ia' || log.module === 'sistema') {
+      if (log.level === 'error' || /openjarvis|recuperad|reintent|formato json|transferencia/i.test(log.message)) {
+        const lane: WorkLane = /buz[oó]n|imap|rebote/i.test(log.message) ? 'inbox'
+          : /correo|smtp|email/i.test(log.message) ? 'email'
+          : /whatsapp/i.test(log.message) ? 'whatsapp' : 'research';
+        event(lane, log.timestamp, log.message);
+      }
+    }
     if (log.module !== 'contactos') continue;
     const campaign = campaigns.get(log.details?.campaignId);
     const app = campaign && apps.get(campaign.appId);
-    if (!app) continue;
+    if (!app) {
+      if (log.level === 'error' || log.level === 'warning') event('research', log.timestamp, log.message);
+      continue;
+    }
     const label = app.name + ' · ' + campaign.country;
     if (log.message.startsWith('Investigación ') && Number.isSafeInteger(log.details?.created) &&
         Number.isSafeInteger(log.details?.checked)) {
@@ -284,4 +295,38 @@ export function liveWork(now: Date): WorkActivity {
     }),
     events:recent.slice(0,10),
   };
+}
+
+export function cloudLiveEvents(now: Date): RuntimeEvent[] {
+  const raw = db.getRaw();
+  const apps = new Map(raw.applications.map(app => [app.id, app]));
+  const campaigns = new Map(raw.campaigns.map(campaign => [campaign.id, campaign]));
+  const out: RuntimeEvent[] = [];
+  const push = (system: RuntimeEvent['system'], level: RuntimeEvent['level'], at: string | undefined, detail: string) => {
+    if (!at || !Number.isFinite(Date.parse(at)) || Date.parse(at) > now.getTime()) return;
+    const clean = detail.replace(/https?:\/\/\S+/gi, '[url]')
+      .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, '[correo]')
+      .replace(/[\r\n\t]+/g, ' ').trim().slice(0, 160);
+    if (clean) out.push({ at, system, level, detail: clean });
+  };
+  for (let i = raw.logs.length - 1; i >= 0 && out.length < 20; i--) {
+    const log = raw.logs[i];
+    if (log.module === 'contactos') {
+      const campaign = campaigns.get(log.details?.campaignId);
+      const app = campaign && apps.get(campaign.appId);
+      const label = app && campaign ? `${app.name} · ${campaign.country}` : 'AI Studio';
+      if (log.message.startsWith('Investigación ') && Number.isSafeInteger(log.details?.created) && Number.isSafeInteger(log.details?.checked)) {
+        push('ai_studio', 'info', log.timestamp, `${label}: ${log.details?.checked} páginas revisadas, ${log.details?.created} contactos nuevos.`);
+      } else if (log.message.startsWith('Consulta pública para ')) {
+        push('ai_studio', 'info', log.timestamp, `Búsqueda completada · ${label}.`);
+      } else if (log.level === 'warning' && (log.message.startsWith('La consulta pública') || log.message.includes('HTTP 429'))) {
+        push('ai_studio', 'warning', log.timestamp, `Búsqueda demorada por límite temporal · ${label}.`);
+      } else if (log.level === 'error') {
+        push('ai_studio', 'error', log.timestamp, log.message);
+      }
+    } else if (log.module === 'sistema' && /transferencia|confirmad|recuper|investigación/i.test(log.message)) {
+      push('relay', log.level === 'error' ? 'error' : log.level === 'warning' ? 'warning' : 'info', log.timestamp, log.message);
+    }
+  }
+  return out.sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, 15);
 }

@@ -58,22 +58,23 @@ async function runIntelligenceCycle(){
     c.intelligenceError='La estrategia local no quedó disponible. Continúa la búsqueda con el catálogo verificado.';
    }
    delete c.intelligenceRequestId;
-   c.intelligenceNextAttemptAt=Date.now()+6*60*60*1000;
-   db.save();
+   c.intelligenceNextAttemptAt=Date.now()+10*60*1000;
+   db.save(false);
    continue;
   }
   const obsoleteQuota = directorLocal && c.intelligenceError === planningQuotaMessage;
-  if(!ready||queued||(!obsoleteQuota&&(c.intelligenceNextAttemptAt||0)>Date.now()))continue;
+  const transientReady = ready && Boolean(c.intelligenceError?.includes('conectá OpenJarvis') || c.intelligenceError?.includes('disponible'));
+  if(!ready||queued||(!obsoleteQuota&&!transientReady&&(c.intelligenceNextAttemptAt||0)>Date.now()))continue;
   try{
    c.intelligenceRequestId=enqueueJarvisPlan(queue,c.appId,c.country,{directorLocal});
    delete c.intelligenceNextAttemptAt;
    delete c.intelligenceError;
    queued=true;
-   db.save();
+   db.save(false);
   }catch(error){
    c.intelligenceError=error instanceof Error?error.message:String(error);
-   c.intelligenceNextAttemptAt=Date.now()+3600000;
-   db.save();
+   c.intelligenceNextAttemptAt=Date.now()+5*60*1000;
+   db.save(false);
    if(c.intelligenceError===planningQuotaMessage)break;
   }
  }

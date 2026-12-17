@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { commercialCatalog } from '../server/commercial-catalog.js';
-import { planResearchImport,researchExportPage } from '../server/research-relay.js';
+import { planResearchImport, recordResearchAck, researchExportPage, researchTransferSummary } from '../server/research-relay.js';
 import { cloudResearchRelayEnabled,cloudMonitorMode,cloudOperationsEnabled,outboundEnabled } from '../server/execution-role.js';
 import type { Contact,Conversation } from '../src/types.js';
 
@@ -101,3 +104,39 @@ test('an ordinary linked publication defaults to research-only; other deployment
   for(const key of keys) if(saved[key]===undefined)delete process.env[key];else process.env[key]=saved[key];
  }
 });
+
+test('recordResearchAck is idempotent on retries and updates transfer summary without duplicates', () => {
+ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'relay-ack-'));
+ try {
+  const first = recordResearchAck({
+   batchIds: ['contact-fixture'],
+   added: 1,
+   duplicate: 0,
+   rejected: 0,
+   at: now,
+  }, dir);
+  assert.equal(first.ok, true);
+  assert.equal(first.confirmedCount, 1);
+  assert.equal(first.newConfirmed, 1);
+
+  const retry = recordResearchAck({
+   batchIds: ['contact-fixture'],
+   added: 1,
+   duplicate: 0,
+   rejected: 0,
+   at: now,
+  }, dir);
+  assert.equal(retry.ok, true);
+  assert.equal(retry.confirmedCount, 1);
+  assert.equal(retry.newConfirmed, 0);
+
+  const summary = researchTransferSummary([c], [app], dir);
+  assert.equal(summary.eligibleCloudContacts, 1);
+  assert.equal(summary.transferredConfirmed, 1);
+  assert.equal(summary.pendingTransfer, 0);
+  assert.equal(summary.addedTotal, 1);
+ } finally {
+  fs.rmSync(dir, { recursive: true, force: true });
+ }
+});
+

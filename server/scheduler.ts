@@ -57,6 +57,19 @@ class CommercialScheduler {
     this.launchLane('inteligencia', () => intelligenceCycle());
   }
 
+  public onResearchImported() {
+    if (diagnosticMode() || cloudMonitorMode() || cloudResearchRelayEnabled() || db.getSchedulerState().automationsPaused) return;
+    this.launchLane('validación de contactos', async () => {
+      const changed = await maintainCampaignContacts();
+      if (!db.getSchedulerState().automationsPaused && !this.isProcessing) this.prepareEligibleCampaigns();
+      else if (changed && !db.getSchedulerState().automationsPaused) {
+        setTimeout(() => {
+          if (!this.isProcessing && !db.getSchedulerState().automationsPaused) this.prepareEligibleCampaigns();
+        }, 250);
+      }
+    });
+  }
+
   public async waitForIdle() {
     while (this.isProcessing || this.backgroundTasks.size > 0) {
       await Promise.allSettled([...this.backgroundTasks]);

@@ -1,3 +1,5 @@
+import type { RuntimeEvent, SyncCounters } from './runtime-types.js';
+
 export type AppStatus = 'en_desarrollo' | 'lista' | 'pausada';
 
 export interface PlanItem {
@@ -508,7 +510,21 @@ export interface ResearchRelayOverview {
   pcResearchPhase?: 'working' | 'waiting' | 'paused' | 'blocked' | 'complete' | 'stalled';
   pcEmailConnected?: boolean;
   pcWhatsAppConnected?: boolean;
+  pcIntelligenceConnected?: boolean;
   pcReportUnavailable: boolean;
+  transfer?: {
+    transferredConfirmed: number;
+    pendingTransfer: number;
+    addedTotal: number;
+    duplicateTotal: number;
+    errorsCount: number;
+    recoveriesCount: number;
+    lastExportAt?: string;
+    lastAckAt?: string;
+    lastError?: string;
+  };
+  pcSync?: SyncCounters;
+  recentEvents?: RuntimeEvent[];
 }
 
 // Real Automation Pipeline Status (Strict separation of capabilities)

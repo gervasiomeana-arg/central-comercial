@@ -29,12 +29,13 @@ function contactCoverage(summary: {contactsTotal: number; contactsVerified: numb
   return `${summary.contactsTotal - summary.contactsAttempted} sin intento registrado · ${summary.contactsAttempted - summary.contactsAccepted} con intento sin aceptación`;
 }
 
-function messageDetail(summary: Pick<DashboardMetrics, 'emailAccepted' | 'whatsappAccepted' | 'messagesPending' |
+function messageDetail(summary: Pick<DashboardMetrics, 'messagesSent' | 'emailAccepted' | 'whatsappAccepted' | 'messagesPending' |
     'emailPendingVerification' | 'emailPendingDeliveryHold' | 'audiencePendingVerification' | 'emailDeliveryDelayed' | 'messagesBounced'>) {
-  const {emailAccepted, whatsappAccepted, messagesPending, emailPendingVerification, emailPendingDeliveryHold,
+  const {messagesSent, emailAccepted, whatsappAccepted, messagesPending, emailPendingVerification, emailPendingDeliveryHold,
     audiencePendingVerification, emailDeliveryDelayed, messagesBounced} = summary;
   return [
-    emailAccepted !== undefined && whatsappAccepted !== undefined && `${emailAccepted} por email · ${whatsappAccepted} por WhatsApp`,
+    emailAccepted !== undefined && whatsappAccepted !== undefined && `${emailAccepted} aceptados por email · ${whatsappAccepted} por WhatsApp`,
+    messagesSent !== undefined && `${messagesSent} envíos registrados`,
     `${messagesPending} borradores y mensajes pendientes`,
     emailPendingVerification !== undefined && `${emailPendingVerification} correos por verificar`,
     Boolean(emailPendingDeliveryHold) && `${emailPendingDeliveryHold} correos retenidos`,

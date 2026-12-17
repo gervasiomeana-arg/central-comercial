@@ -1111,9 +1111,47 @@ class DatabaseManager {
     const created = goalCampaigns(goal, this.data.applications, this.data.campaigns);
     // Do not rewrite historic campaigns, goals, client records or conversations.
     // New cloud campaigns are research-only. The PC decides what it sends.
-    for (const c of created) Object.assign(c, {autoPrepare:false,autoSendEmail:false,autoSendWhatsApp:false});
+    for (const c of created) {
+      const app = this.getApplicationById(c.appId);
+      Object.assign(c, {
+        autoPrepare: false,
+        autoSendEmail: false,
+        autoSendWhatsApp: false,
+        ...(app ? { catalogStrategy: { version: 1, appId: app.id, country: c.country } } : {}),
+      });
+    }
     this.data.campaigns.push(...created);
-    if (rolled || created.length) this.save(false);
+    let repaired = false;
+    const appsById = new Map(this.data.applications.map(a => [a.id, a]));
+    for (const c of this.data.campaigns) {
+      if (c.goalMonth !== goal.month || c.chatManaged || c.funeralShiftPilot ||
+          !['lista', 'activa', 'bloqueada_por_configuracion'].includes(c.status)) continue;
+      const app = appsById.get(c.appId);
+      if (!app || app.status !== 'lista' || !app.campaignsAllowed || !campaignCountryAllowed(app, c.country)) continue;
+      if (c.autoPrepare || c.autoSendEmail || c.autoSendWhatsApp) {
+        c.autoPrepare = false;
+        c.autoSendEmail = false;
+        c.autoSendWhatsApp = false;
+        repaired = true;
+      }
+      if (!c.intelligencePlanId && !campaignStrategyReady(c, app)) {
+        const queries = researchQueriesFor(app, c.country);
+        if (queries.length) {
+          c.catalogStrategy = { version: 1, appId: app.id, country: c.country };
+          if (!c.researchQueries?.length) {
+            c.researchQueries = queries;
+            c.researchQueryVersion = 2;
+            c.researchQueryIndex = 0;
+          }
+          if (c.status === 'lista') c.status = 'activa';
+          repaired = true;
+        }
+      } else if (c.status === 'lista' && campaignStrategyReady(c, app)) {
+        c.status = 'activa';
+        repaired = true;
+      }
+    }
+    if (rolled || created.length || repaired) this.save(false);
   }
 
   public processSalesDirector(persist = true) {

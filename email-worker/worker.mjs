@@ -15,9 +15,21 @@ const stateDir = env.CENTRAL_EMAIL_STATE_DIR || path.dirname(fileURLToPath(impor
 if (!path.isAbsolute(stateDir)) throw new Error('El directorio de estado del correo debe ser absoluto.');
 fs.mkdirSync(stateDir,{recursive:true,mode:0o700});
 const stateFile=path.join(stateDir,'email-state.json');
-const state=fs.existsSync(stateFile)?JSON.parse(fs.readFileSync(stateFile,'utf8')):{workerId:randomUUID(),outcomes:{},uid:0,validity:''};
+function loadEmailState(){
+  if(!fs.existsSync(stateFile)) return {workerId:randomUUID(),outcomes:{},uid:0,validity:''};
+  try {
+    const parsed=JSON.parse(fs.readFileSync(stateFile,'utf8'));
+    if(parsed && typeof parsed==='object' && typeof parsed.workerId==='string') return parsed;
+  } catch {
+    try { fs.copyFileSync(stateFile, path.join(stateDir, `email-state.corrupt.${Date.now()}.json`)); } catch {}
+  }
+  return {workerId:randomUUID(),outcomes:{},uid:0,validity:''};
+}
+const state=loadEmailState();
 initializeJournal(state);
 const save=()=>{const temporary=stateFile + '.tmp';const fd=fs.openSync(temporary,'w',0o600);try{fs.writeFileSync(fd,JSON.stringify(state));fs.fsyncSync(fd);}finally{fs.closeSync(fd);}fs.renameSync(temporary,stateFile);};save();
+const emitWorkerEvent=(level,detail)=>process.send?.({type:'worker_event',system:'email',level,detail});
+let smtpWasInterrupted=false, imapWasInterrupted=false;
 const localWorker = ['localhost', '127.0.0.1'].includes(base.hostname);
 const api=async(action,data={},timeoutMs=25000,scope='commercial-email')=>{const response=await fetch(new URL(`/api/${scope}/worker/${action}`,base),{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:`Bearer ${env.CHANNEL_TEST_WORKER_KEY}`},body:JSON.stringify({workerId:state.workerId,...data}),signal:AbortSignal.timeout(timeoutMs)});if(!response.ok){const error=new Error(`Central Comercial rechazó ${action}: ${response.status}`);error.status=response.status;throw error;}return response.json();};
 const testApi = (action, data = {}) => api(action, {channel:'email', ...data}, 10000, 'channel-tests');
@@ -36,12 +48,20 @@ async function connectSmtp(){
  try{
   await smtp.verify();
   smtpReady=true; smtpAttempts=0;
+  if(smtpWasInterrupted){
+    smtpWasInterrupted=false;
+    emitWorkerEvent('recovery','Conexión SMTP de envío recuperada automáticamente.');
+  }
   return true;
  }catch(error){
   smtpAuthBlocked=smtpAuthError(error);
   nextSmtp=Date.now()+retryDelay(++smtpAttempts);
   if(!smtpAuthBlocked)resetSmtpTransport();
   if(smtpAuthBlocked)process.send?.({type:'attention',code:'email_auth'});
+  if(!smtpWasInterrupted){
+    smtpWasInterrupted=true;
+    emitWorkerEvent('error',smtpAuthBlocked?'Gmail rechazó la autorización SMTP de envío.':'Conexión SMTP interrumpida; reintento automático en curso.');
+  }
   console.error(smtpAuthBlocked?'Gmail rechazó la autorización de envío.':'Conexión SMTP interrumpida. Se reintentará automáticamente.');
   return false;
  }
@@ -53,18 +73,26 @@ async function connectMailbox(){
   auth:{user:env.IMAP_USER||env.EMAIL_ADDRESS,pass:env.IMAP_PASSWORD},logger:false,
   socketTimeout:30000,connectionTimeout:15000,greetingTimeout:15000});
  imap?.close();imap=client;
- const disconnected=()=>{if(imap===client)imapReady=false;};
+ const disconnected=()=>{if(imap===client){imapReady=false;if(!imapWasInterrupted){imapWasInterrupted=true;emitWorkerEvent('warning','Conexión IMAP cerrada; reconexión automática pendiente.');}}};
  client.on('error',disconnected);client.on('close',disconnected);
  try{
   await client.connect();
   await client.mailboxOpen('INBOX');
   imapReady=true; imapAttempts=0;
+  if(imapWasInterrupted){
+    imapWasInterrupted=false;
+    emitWorkerEvent('recovery','Conexión IMAP de respuestas y rebotes recuperada.');
+  }
   return true;
  }catch(error){
   imapReady=false;client.close();
   imapAuthBlocked=error.authenticationFailed===true;
   nextImap=Date.now()+retryDelay(++imapAttempts);
   if(imapAuthBlocked)process.send?.({type:'attention',code:'email_auth'});
+  if(!imapWasInterrupted){
+    imapWasInterrupted=true;
+    emitWorkerEvent('error',imapAuthBlocked?'Gmail rechazó la autorización IMAP de lectura.':'Conexión IMAP interrumpida; reintento automático en curso.');
+  }
   console.error(imapAuthBlocked?'Gmail rechazó la autorización de lectura.':'Conexión IMAP interrumpida. Se reintentará automáticamente.');
   return false;
  }
@@ -308,6 +336,8 @@ async function readMessages(range, threads, only = false) {
         console.error('Una respuesta requiere revisión manual. Se conserva en el buzón.');
       }
     }
+    // Yield briefly so concurrent SMTP queue drains stay responsive during bounce scans.
+    await new Promise(resolve => setTimeout(resolve, 15));
   }
   for (let i=0; i<bounces.length; i+=50) await api('bounces', {items:bounces.slice(i,i+50)});
 }

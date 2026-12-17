@@ -32,5 +32,25 @@ export async function pullResearchPage({publication,local,key,after='',fetcher=f
   }
   // Repeat a full sweep after the end so new IDs before the cursor, or improved
   // public evidence, are eventually seen. The source is never deleted.
-  return {available:true,after:batch.done?'':batch.nextCursor,done:batch.done,...result};
+  const transferredIds = batch.contacts.map(c => c?.id).filter(id => typeof id === 'string' && validCursor(id));
+  return {available:true,after:batch.done?'':batch.nextCursor,done:batch.done,transferredIds,...result};
+}
+
+export async function ackResearchTransfer({publication,key,batchIds,added=0,duplicate=0,rejected=0,fetcher=fetch}) {
+  if (new URL(publication).origin !== researchPublication || typeof key !== 'string' || key.length < 32) return {ok:false};
+  if (!Array.isArray(batchIds) || !batchIds.length) return {ok:true,confirmedCount:0};
+  const response = await fetcher(new URL('/api/local-runtime/research-ack', publication), {
+    method: 'POST',
+    redirect: 'error',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
+    body: JSON.stringify({
+      version: 1,
+      batchIds: batchIds.filter(id => typeof id === 'string' && validCursor(id)).slice(0, 100),
+      added, duplicate, rejected,
+      at: new Date().toISOString(),
+    }),
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok) throw new Error('Confirmación de transferencia pendiente (HTTP ' + response.status + ').');
+  return response.json();
 }

@@ -49,10 +49,51 @@ export const whatsappStages = ['starting', 'qr', 'pairing_required', 'loading', 
   'profile_busy', 'browser_access', 'browser_transport', 'web_unavailable', 'browser_launch', 'web_startup', 'session_timeout', 'phone_link', 'phone_link_failed'] as const;
 export type WhatsAppStage = typeof whatsappStages[number];
 
+export const runtimeEventSystems = ['ai_studio', 'pc', 'openjarvis', 'relay', 'email', 'whatsapp'] as const;
+export type RuntimeEventSystem = typeof runtimeEventSystems[number];
+export const runtimeEventLevels = ['info', 'warning', 'error', 'recovery'] as const;
+export type RuntimeEventLevel = typeof runtimeEventLevels[number];
+
+export interface RuntimeEvent {
+  at: string;
+  system: RuntimeEventSystem;
+  level: RuntimeEventLevel;
+  detail: string;
+}
+
+export interface SyncCounters {
+  pcFound: number;
+  emailsAttempted: number;
+  emailsAccepted: number;
+  emailsBounced: number;
+  openJarvisReady: boolean;
+  openJarvisCompletedPlans: number;
+}
+
+export interface CloudSyncSnapshot {
+  enabled: boolean;
+  paused: boolean;
+  status: 'pending' | 'running' | 'ready' | 'quota' | 'waiting' | 'error' | 'paused';
+  lastCycleAt: string | null;
+  contactsTotal: number;
+  newContactsToday: number;
+  transferredConfirmed: number;
+  pendingTransfer: number;
+  addedTotal: number;
+  errorsCount: number;
+  recoveriesCount: number;
+  lastExportAt?: string;
+  lastAckAt?: string;
+  events: RuntimeEvent[];
+}
+
 export type LocalComponentState = 'running' | 'missing' | 'stopped';
 export interface LocalRuntimeState {
   online: boolean;
   activity?: RuntimeActivity;
+  syncCounters?: SyncCounters;
+  runtimeEvents?: RuntimeEvent[];
+  cloudSync?: CloudSyncSnapshot;
   update?: PcUpdateStatus;
   overviewRequiresAuth?: boolean;
   ownerReport?: OwnerReportStatus;

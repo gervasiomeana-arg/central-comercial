@@ -166,7 +166,7 @@ async function recoverBouncedContacts(fetcher: typeof fetchPublicText) {
         const differentSite = host(page.url) !== host(site.href);
         if (differentSite && !identityTokens.length) continue;
         if (db.getSchedulerState().automationsPaused) {
-          if (stamped) db.save();
+          if (stamped) db.save(false);
           return updated;
         }
         const result = reviewContactPage(page.text, page.url, app, contact.country, now, context, excluded, blockedDomains);
@@ -188,7 +188,7 @@ async function recoverBouncedContacts(fetcher: typeof fetchPublicText) {
               description: `WhatsApp institucional encontrado tras rebote en ${result.contact.source}.`,
               author: 'Central Comercial',
             }],
-          });
+          }, false);
           stamped = false;
           updated = true;
         }
@@ -210,7 +210,7 @@ async function recoverBouncedContacts(fetcher: typeof fetchPublicText) {
       } catch { /* An unavailable page can be reviewed on the next day. */ }
     }
   }
-  if (stamped) db.save();
+  if (stamped || updated) db.save(false);
   return updated;
 }
 
@@ -228,7 +228,7 @@ async function saveRecoveredAddress(id: string, original: string, rejected: stri
     history: [...(latest.history || []), { id: `recovered-${Date.now()}`, type: 'nota', timestamp: new Date().toISOString(),
       description: `Dirección alternativa ${nextEmail} publicada en ${found.source} después de un rebote definitivo.`,
       author: 'Central Comercial' }],
-  });
+  }, false);
   return true;
 }
 

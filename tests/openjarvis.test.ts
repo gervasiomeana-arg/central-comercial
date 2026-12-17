@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { JarvisQueue, validateStrategy, registerJarvisWorkerRoutes } from '../server/openjarvis.js';
-import { generateStrategy, inspectJarvis, localJarvisURL } from '../openjarvis-worker/client.mjs';
+import { answerQuestion, generateStrategy, inspectJarvis, localJarvisURL } from '../openjarvis-worker/client.mjs';
 import express from 'express';
 import type { JarvisContext } from '../src/openjarvis-types.js';
 
@@ -139,4 +139,42 @@ test('director local programa más de seis mercados en serie y conserva resultad
     const reopened = new JarvisQueue(f.file);
     assert.equal(reopened.status().plans.filter(p=>p.state==='completed').length,8);
   } finally {fs.rmSync(f.dir,{recursive:true,force:true});}
+});
+
+test('recuperación automática de JSON con ruido y respuesta estructurada en texto libre', async () => {
+  let mode: 'trailing' | 'retry' | 'plain' = 'trailing';
+  let calls = 0;
+  const fake = http.createServer((_req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    calls++;
+    if (mode === 'trailing') {
+      const broken = `<think>planificando</think>\nAquí va:\n{"segments":[{"name":"Clubes","reason":"Scouting",}],"searchQueries":["clubes voley"],"campaignAngle":"Scouting","nextSteps":["Buscar"],"ownerQuestions":[],}`;
+      return res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: broken } }] }));
+    }
+    if (mode === 'retry') {
+      if (calls === 1) return res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: 'no es json válido' } }] }));
+      return res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(strategy) } }] }));
+    }
+    return res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: 'Resumen directo en texto plano sin llaves.' } }] }));
+  });
+  await new Promise<void>(r => fake.listen(0, '127.0.0.1', r));
+  try {
+    const base = localJarvisURL(`http://127.0.0.1:${(fake.address() as any).port}`);
+    assert.deepEqual(await generateStrategy(base, 'local-model', context, ''), {
+      segments: [{ name: 'Clubes', reason: 'Scouting' }],
+      searchQueries: ['clubes voley'],
+      campaignAngle: 'Scouting',
+      nextSteps: ['Buscar'],
+      ownerQuestions: [],
+    });
+    mode = 'retry';
+    calls = 0;
+    assert.deepEqual(await generateStrategy(base, 'local-model', context, ''), strategy);
+    assert.equal(calls, 2);
+    mode = 'plain';
+    const chat = await answerQuestion(base, 'local-model', { question: '¿Cómo venimos?', report: { summary: 'ok' }, conversationContext: '' }, '');
+    assert.equal(chat.answer, 'Resumen directo en texto plano sin llaves.');
+  } finally {
+    await new Promise<void>(r => fake.close(() => r()));
+  }
 });

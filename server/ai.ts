@@ -186,7 +186,22 @@ Analizá el mensaje y devolvé tu clasificación y borrador de respuesta siguien
       }
     });
 
-    const parsed = JSON.parse(response.text || '{}');
+    const rawAiText = String(response.text || '{}')
+      .trim()
+      .replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, '$1')
+      .trim();
+    let parsed: Record<string, any> = {};
+    try {
+      parsed = JSON.parse(rawAiText);
+    } catch {
+      const start = rawAiText.indexOf('{');
+      const end = rawAiText.lastIndexOf('}');
+      if (start >= 0 && end > start) {
+        parsed = JSON.parse(rawAiText.slice(start, end + 1).replace(/,\s*([}\]])/g, '$1'));
+      } else {
+        throw new Error('La respuesta de IA no incluyó JSON estructurado válido.');
+      }
+    }
     const validClassifications: MessageClassification[] = [
       'interesado',
       'solicita_informacion',
@@ -208,13 +223,15 @@ Analizá el mensaje y devolvé tu clasificación y borrador de respuesta siguien
 
     return {
       classification,
-      suggestedResponse: parsed.suggestedResponse || 'Gracias por tu contacto. Hemos derivado tu consulta al equipo comercial.',
-      confidence: parsed.confidence || 0.9,
+      suggestedResponse: typeof parsed.suggestedResponse === 'string' && parsed.suggestedResponse.trim()
+        ? parsed.suggestedResponse.trim()
+        : 'Gracias por tu contacto. Hemos derivado tu consulta al equipo comercial.',
+      confidence: typeof parsed.confidence === 'number' && Number.isFinite(parsed.confidence) ? parsed.confidence : 0.9,
       requiresHumanIntervention: requiresHuman,
       interventionReason: classification === 'informa_pago'
         ? 'El prospecto informa un pago. Requiere revisión manual y comprobante.'
-        : parsed.interventionReason,
-      sourceFaqsUsed: parsed.sourceFaqsUsed || []
+        : typeof parsed.interventionReason === 'string' ? parsed.interventionReason : undefined,
+      sourceFaqsUsed: Array.isArray(parsed.sourceFaqsUsed) ? parsed.sourceFaqsUsed.filter((s: unknown) => typeof s === 'string') : []
     };
   } catch (err: any) {
     db.addLog('warning', 'ia', `Aviso temporal en Gemini API (${err.message}). Utilizando correspondencia directa con catálogo de FAQ aprobadas.`, { error: String(err) });

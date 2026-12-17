@@ -1,4 +1,4 @@
-import { liveWork } from './server/live-work.js';
+import { cloudLiveEvents, liveWork } from './server/live-work.js';
 import { operationsProxy } from './server/operations-proxy.js';
 import { batchWindow } from './server/batch-window.js';
 import { registerCommercialBatches } from './server/commercial-batches.js';
@@ -7,13 +7,13 @@ import {campaignVideoError, registerPromoLibrary} from './server/promo-library.j
 import { registerCommercialEmailRoutes,replyDecision } from './server/commercial-email.js';
 import {geminiResearchEnabled} from './server/gemini-research.js';
 import {cloudMonitorMode,diagnosticMode,cloudOpenJarvisEnabled,openJarvisWorkerKey,cloudOperationsEnabled,outboundEnabled,cloudBatchesEnabled,cloudResearchRelayEnabled,cloudResearchRelayRequested,cloudResearchRelayMode} from './server/execution-role.js';
-import {planResearchImport,researchExportPage} from './server/research-relay.js';
+import {noteResearchExport,planResearchImport,recordResearchAck,researchExportPage,researchTransferSummary} from './server/research-relay.js';
 import { researchRelayOverview } from './server/research-overview.js';
 import {release} from './server/release.js';
 import { JarvisQueue, registerJarvisWorkerRoutes, enqueueJarvisPlan } from './server/openjarvis.js';
 import { attachCampaignScope } from './server/assistant-campaigns.js';
 import { AssistantQueue, currentAssistantReport, dailyMarketActivity, registerAssistantWorkerRoutes } from './server/assistant.js';
-import { overviewCountKeys, type RuntimeOverview } from './src/runtime-types.js';
+import { overviewCountKeys, type CloudSyncSnapshot, type RuntimeOverview, type SyncCounters } from './src/runtime-types.js';
 import { PcRecordsRelay, registerPcRecordsRoutes, registerPcRecordsUploadParser } from './server/pc-records.js';
 import { LocalRuntime, registerLocalRuntimeRoutes } from './server/local-runtime.js';
 import { DATA_DIR } from './server/data-directory.js';
@@ -24,7 +24,7 @@ import {registerCommercialWhatsAppRoutes} from './server/commercial-whatsapp.js'
 import {configureIntelligence,applyStrategy} from './server/intelligence-cycle.js';
 import {whatsappStatus} from './server/commercial-whatsapp.js';
 import {campaignWhatsAppPaused,whatsappCampaignEligible,whatsappPhone} from './src/whatsapp-policy.js';
-import {campaignEmailDeliveryHolds} from './src/email-policy.js';
+import {campaignEmailDeliveryHolds, senderQuotaFailure} from './src/email-policy.js';
 import {localRequestAllowed} from './server/local-boundary.js';
 import { reviewEmailDraft, DraftReviewError } from './server/draft-review.js';
 import express from 'express';
@@ -70,11 +70,11 @@ app.use((req,res,next)=>{
     return res.status(409).json({ error: 'Podés consultar los registros de la PC desde Publish. Para operar, abrí Central Comercial en tu PC.' });
   }
   const cloudIntelligenceRoute = cloudOpenJarvisEnabled() && /^\/api\/(?:openjarvis\/plans|(?:assistant|openjarvis)\/worker\/(?:heartbeat|claim|complete))$/.test(req.path);
-  if(cloudMonitorMode() && !cloudIntelligenceRoute && req.path.startsWith('/api/') && !['GET','HEAD','OPTIONS'].includes(req.method) && !['/api/local-runtime/heartbeat','/api/local-runtime/migrate','/api/pc-records','/api/auth/login','/api/auth/logout','/api/auth/setup','/api/auth/recover','/api/assistant/messages'].includes(req.path))return res.status(409).json({error:'La publicación supervisa la PC y conserva los registros previos para su traslado. Operá las campañas desde Central Comercial en tu PC.'});
+  if(cloudMonitorMode() && !cloudIntelligenceRoute && req.path.startsWith('/api/') && !['GET','HEAD','OPTIONS'].includes(req.method) && !['/api/local-runtime/heartbeat','/api/local-runtime/migrate','/api/local-runtime/research-ack','/api/pc-records','/api/auth/login','/api/auth/logout','/api/auth/setup','/api/auth/recover','/api/assistant/messages'].includes(req.path))return res.status(409).json({error:'La publicación supervisa la PC y conserva los registros previos para su traslado. Operá las campañas desde Central Comercial en tu PC.'});
   if(localMode){
     if(!localRequestAllowed(req.headers.host||'',req.headers.origin,String(req.headers['sec-fetch-site']||''),req.path.startsWith('/api'),PORT))return res.status(403).json({error:'La API local solo admite la interfaz de esta computadora.'});
   }else if(cloudMonitorMode()&&db.getRaw().localMigration&&req.path.startsWith('/api')
-    && !(req.method === 'GET' && req.path === '/api/statistics/daily' && req.query.source === 'pc')&&!['/api/status','/api/pc-records','/api/auth/status','/api/auth/google','/api/auth/google/callback','/api/auth/login','/api/auth/logout','/api/local-runtime','/api/local-runtime/heartbeat','/api/local-runtime/migrate','/api/local-runtime/checkpoint','/api/local-runtime/research-export','/api/assistant','/api/assistant/messages'].includes(req.path))return res.status(409).json({error:'La instancia activa se trasladó a la PC dedicada. Esta publicación no ejecuta más trabajos ni expone los registros trasladados.'});
+    && !(req.method === 'GET' && req.path === '/api/statistics/daily' && req.query.source === 'pc')&&!['/api/status','/api/pc-records','/api/auth/status','/api/auth/google','/api/auth/google/callback','/api/auth/login','/api/auth/logout','/api/local-runtime','/api/local-runtime/heartbeat','/api/local-runtime/migrate','/api/local-runtime/checkpoint','/api/local-runtime/research-export','/api/local-runtime/research-ack','/api/assistant','/api/assistant/messages'].includes(req.path))return res.status(409).json({error:'La instancia activa se trasladó a la PC dedicada. Esta publicación no ejecuta más trabajos ni expone los registros trasladados.'});
   next();
 });
 
@@ -93,9 +93,39 @@ const pcRuntimeActive = () => {
   const st = localRuntime.status();
   return Boolean(st.online && st.activity?.overview?.length);
 };
+function buildCloudSyncSnapshot(): CloudSyncSnapshot {
+  const now = new Date();
+  const schedulerState = db.getSchedulerState();
+  const research = db.getResearchState();
+  const paused = db.researchRelayPaused();
+  const transfer = researchTransferSummary(db.getContacts(), db.getApplications());
+  const status: CloudSyncSnapshot['status'] = paused ? 'paused'
+    : !cloudResearchRelayEnabled() || !schedulerState.isRunning ? 'pending'
+    : research.status ?? (research.blocked ? 'error' : 'pending');
+  return {
+    enabled: cloudResearchRelayEnabled(),
+    paused,
+    status,
+    lastCycleAt: schedulerState.lastRunAt ?? null,
+    contactsTotal: db.getContacts().length,
+    newContactsToday: research.prospectsCreated ?? 0,
+    transferredConfirmed: transfer.transferredConfirmed,
+    pendingTransfer: transfer.pendingTransfer,
+    addedTotal: transfer.addedTotal,
+    errorsCount: transfer.errorsCount,
+    recoveriesCount: transfer.recoveriesCount,
+    ...(transfer.lastExportAt ? { lastExportAt: transfer.lastExportAt } : {}),
+    ...(transfer.lastAckAt ? { lastAckAt: transfer.lastAckAt } : {}),
+    events: cloudLiveEvents(now),
+  };
+}
 const pcRecords = new PcRecordsRelay();
-registerLocalRuntimeRoutes(app, localRuntime, workerId =>
-  cloudMonitorMode() && googleAdminConfig() ? pcRecords.claim(workerId) : undefined);
+registerLocalRuntimeRoutes(
+  app,
+  localRuntime,
+  workerId => (cloudMonitorMode() && googleAdminConfig() ? pcRecords.claim(workerId) : undefined),
+  () => (cloudResearchRelayRequested() ? buildCloudSyncSnapshot() : undefined),
+);
 registerPcRecordsRoutes(app, localRuntime, pcRecords);
 app.get('/api/local-runtime/ready',(req,res)=>{
   res.setHeader('Cache-Control','no-store');
@@ -124,6 +154,9 @@ app.get('/api/local-runtime/report',(req,res)=>{
   const outboundById = new Map<string, typeof conversations[number]['messages'][number]>();
   const bounced: Array<typeof conversations[number]['messages'][number]> = [];
   const convsByApp = new Map<string, typeof conversations>();
+  let emailsAttempted = 0;
+  let emailsAccepted = 0;
+  let emailsBounced = 0;
   for (const conversation of conversations) {
     let list = convsByApp.get(conversation.appId);
     if (!list) {
@@ -135,6 +168,16 @@ app.get('/api/local-runtime/report',(req,res)=>{
     for (const message of conversation.messages) {
       if (message.direction !== 'outbound') continue;
       outboundById.set(message.id, message);
+      if (message.channel === 'email') {
+        if (message.attemptedAt || message.sentAt || ['envio_intentado', 'aceptado_proveedor', 'entrega_confirmada', 'enviado', 'fallido', 'resultado_desconocido'].includes(message.status)) {
+          emailsAttempted++;
+        }
+        if (message.status === 'aceptado_proveedor' || message.status === 'entrega_confirmada' || message.status === 'enviado' || Boolean(message.serviceConfirmationId)) {
+          emailsAccepted++;
+        } else if (message.status === 'fallido' && !senderQuotaFailure(message.serviceError || '', message.emailDeliveryStatus)) {
+          emailsBounced++;
+        }
+      }
       if (activeConv && !message.replyToProviderId && ['preparado', 'pendiente'].includes(message.status) &&
           message.reviewStatus !== 'rejected' && !message.replacementMessageId) {
         pendingPromotions++;
@@ -183,9 +226,18 @@ app.get('/api/local-runtime/report',(req,res)=>{
       emailDeliveryDelayed:metrics.emailDeliveryDelayed, messagesBounced:metrics.messagesBounced,
       paidSubscriptionsCount:metrics.paidSubscriptionsCount, dailyMarketActivity:dailyMarketActivity(rawDb,appId,now) };
   });
+  const syncCounters: SyncCounters = {
+    pcFound: allContactsById.size,
+    emailsAttempted,
+    emailsAccepted,
+    emailsBounced,
+    openJarvisReady: jarvisState.ready,
+    openJarvisCompletedPlans: jarvisState.plans.filter(plan => plan.state === 'completed').length,
+  };
   res.json({
     connections: { email: worker.online && worker.send && worker.read, whatsapp: whatsappStatus().ready, intelligence: jarvisState.ready },
     diagnosticMode: diagnosticMode(), release,
+    syncCounters,
     activity: {
       work: liveWork(now),
       paused: schedulerState.automationsPaused,
@@ -202,6 +254,17 @@ app.get('/api/local-runtime/report',(req,res)=>{
 });
 registerCheckpointRoute(app);
 
+app.post('/api/local-runtime/cloud-status', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (!localMode || !workerAuthorized(req.headers.authorization)) return res.status(401).json({ error: 'Computadora no autorizada.' });
+  try {
+    localRuntime.setCloudSync(req.body);
+    res.json({ ok: true });
+  } catch (error: any) {
+    res.status(400).json({ error: error.message });
+  }
+});
+
 // Neither endpoint exposes or replaces the database. Only the existing linked
 // worker can read public research or add validated records on loopback.
 app.get('/api/local-runtime/research-export',(req,res)=>{
@@ -211,7 +274,9 @@ app.get('/api/local-runtime/research-export',(req,res)=>{
   try {
     const after=req.query.after===undefined?'':req.query.after;
     if(typeof after!=='string')return res.status(400).json({error:'Cursor inválido.'});
-    res.json(researchExportPage(db.getContacts(),db.getApplications(),after));
+    const page = researchExportPage(db.getContacts(),db.getApplications(),after);
+    noteResearchExport(page.contacts.length);
+    res.json(page);
   } catch { res.status(400).json({error:'No se pudo leer el lote.'}); }
 });
 app.post('/api/local-runtime/research-import',(req,res)=>{
@@ -226,9 +291,24 @@ app.post('/api/local-runtime/research-import',(req,res)=>{
       try { db.save(false); }
       catch (error) { data.contacts=previous;data.updatedAt=previousUpdated;throw error; }
       db.addLog('info','contactos','AI Studio: '+result.additions.length+' contactos públicos nuevos incorporados; historial local conservado.',{duplicate:result.duplicate,rejected:result.rejected},false);
+      scheduler.onResearchImported();
     }
-    res.json({version:1,added:result.additions.length,duplicate:result.duplicate,rejected:result.rejected});
+    res.json({version:1,added:result.additions.length,duplicate:result.duplicate,rejected:result.rejected,confirmedIds:result.confirmedIds});
   } catch { res.status(503).json({error:'Lote no confirmado. Se reintentará sin reemplazar datos.'}); }
+});
+app.post('/api/local-runtime/research-ack',(req,res)=>{
+  res.setHeader('Cache-Control','no-store');
+  if (!workerAuthorized(req.headers.authorization)) return res.status(401).json({error:'Confirmación de transferencia no autorizada.'});
+  if (!cloudResearchRelayEnabled()) return res.status(409).json({error:'Investigación compartida desactivada en esta publicación.'});
+  if (req.body?.version !== 1) return res.status(400).json({error:'Protocolo de confirmación inválido.'});
+  try {
+    const ack = recordResearchAck(req.body);
+    if (ack.recovered) db.addLog('info', 'sistema', 'Transferencia AI Studio -> PC recuperada automáticamente.', undefined, false);
+    else if (ack.newConfirmed > 0) db.addLog('info', 'sistema', `Transferencia confirmada por la PC: ${ack.newConfirmed} contactos nuevos.`, undefined, false);
+    res.json(ack);
+  } catch {
+    res.status(400).json({error:'No se pudo registrar la confirmación de transferencia.'});
+  }
 });
 registerCommercialBatches(app, requireAdminAuth, () => jarvis.status().ready, () => jarvis.pendingPlanning());
 
@@ -240,17 +320,32 @@ app.get('/api/status', (req, res) => {
   const schedulerState = db.getSchedulerState();
   const persistenceStatus = db.getPersistenceStatus();
   const pipelineStatus = db.getAutomationPipelineStatus();
+  const relayRequested = cloudResearchRelayRequested();
+  const transfer = relayRequested ? researchTransferSummary(db.getContacts(), db.getApplications()) : undefined;
+  const cloudEvents = relayRequested ? cloudLiveEvents(new Date()) : undefined;
 
   res.json({
     appName: 'Central Comercial',
     localMode,localMigration:Boolean(db.getRaw().localMigration),
     status: 'online',
-    version: release.version,release,cloudMonitorMode:cloudMonitorMode(),cloudResearchRelay:cloudResearchRelayEnabled(),cloudResearchRelayRequested:cloudResearchRelayRequested(),cloudResearchRelayMode:cloudResearchRelayMode(),pcConnected:pcRuntimeActive(),cloudOperations:cloudOperationsEnabled(),cloudBatches:cloudBatchesEnabled(),outboundEnabled:outboundEnabled(),diagnosticMode:diagnosticMode(),
+    version: release.version,release,cloudMonitorMode:cloudMonitorMode(),cloudResearchRelay:cloudResearchRelayEnabled(),cloudResearchRelayRequested:relayRequested,cloudResearchRelayMode:cloudResearchRelayMode(),pcConnected:pcRuntimeActive(),cloudOperations:cloudOperationsEnabled(),cloudBatches:cloudBatchesEnabled(),outboundEnabled:outboundEnabled(),diagnosticMode:diagnosticMode(),
     mode: isProduction ? 'production' : 'development',
     scheduler: {...schedulerState,isRunning:!diagnosticMode()&&schedulerState.isRunning},
-    ...(cloudResearchRelayRequested() ? { researchOverview: researchRelayOverview({
+    ...(relayRequested ? { researchOverview: researchRelayOverview({
       enabled: cloudResearchRelayEnabled(), cloudContacts: db.getContacts().length,
       scheduler: schedulerState, paused: db.researchRelayPaused(), research: db.getResearchState(), pc: localRuntime.status(),
+      transfer: transfer ? {
+        transferredConfirmed: transfer.transferredConfirmed,
+        pendingTransfer: transfer.pendingTransfer,
+        addedTotal: transfer.addedTotal,
+        duplicateTotal: transfer.duplicateTotal,
+        errorsCount: transfer.errorsCount,
+        recoveriesCount: transfer.recoveriesCount,
+        lastExportAt: transfer.lastExportAt,
+        lastAckAt: transfer.lastAckAt,
+        lastError: transfer.lastError,
+      } : undefined,
+      cloudEvents,
     }) } : {}),
     storage: 'local_file_db',
     persistence: persistenceStatus,
@@ -395,6 +490,7 @@ adminRouter.post('/openjarvis/apply',(req,res)=>{try{const c=db.getCampaignById(
 adminRouter.get('/local-runtime', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const status = localRuntime.status();
+  const cloudSync = status.cloudSync ?? (cloudResearchRelayRequested() ? buildCloudSyncSnapshot() : undefined);
   if (cloudMonitorMode() && passwordlessTestingEnabled()) {
     const { overview, work, ...activity } = status.activity || {};
     // Passwordless preview exposes only generic lane states, never contact details or records.
@@ -407,20 +503,41 @@ adminRouter.get('/local-runtime', (req, res) => {
       })),
       events: [],
     } : undefined;
-    return res.json({ ...status, activity: status.activity ? { ...activity, work: safeWork } : undefined, overviewRequiresAuth: true });
+    return res.json({ ...status, ...(cloudSync ? { cloudSync } : {}), activity: status.activity ? { ...activity, work: safeWork } : undefined, overviewRequiresAuth: true });
   }
-  if (!cloudMonitorMode() && !pcRuntimeActive() && (!status.online || !status.activity?.work || !status.reportAt)) {
+  if (!cloudMonitorMode() && !pcRuntimeActive() && (!status.online || !status.activity?.work || !status.reportAt || !status.syncCounters)) {
     const now = new Date();
     const schedulerState = db.getSchedulerState();
     const worker = db.getCommercialEmailStatus();
     const jarvisState = jarvis.status();
     const existingActivity = status.activity;
+    let emailsAttempted = 0;
+    let emailsAccepted = 0;
+    let emailsBounced = 0;
+    for (const conv of db.getConversations()) {
+      for (const msg of conv.messages) {
+        if (msg.direction !== 'outbound' || msg.channel !== 'email') continue;
+        if (msg.attemptedAt || msg.sentAt || ['envio_intentado', 'aceptado_proveedor', 'entrega_confirmada', 'enviado', 'fallido', 'resultado_desconocido'].includes(msg.status)) emailsAttempted++;
+        if (msg.status === 'aceptado_proveedor' || msg.status === 'entrega_confirmada' || msg.status === 'enviado' || Boolean(msg.serviceConfirmationId)) emailsAccepted++;
+        else if (msg.status === 'fallido' && !senderQuotaFailure(msg.serviceError || '', msg.emailDeliveryStatus)) emailsBounced++;
+      }
+    }
+    const fallbackSyncCounters: SyncCounters = status.syncCounters ?? {
+      pcFound: db.getContacts().length,
+      emailsAttempted,
+      emailsAccepted,
+      emailsBounced,
+      openJarvisReady: jarvisState.ready,
+      openJarvisCompletedPlans: jarvisState.plans.filter(plan => plan.state === 'completed').length,
+    };
     return res.json({
       ...status,
+      ...(cloudSync ? { cloudSync } : {}),
       online: true,
       reportUnavailable: false,
       reportAt: status.reportAt ?? now.getTime(),
       receivedAt: status.receivedAt ?? now.getTime(),
+      syncCounters: fallbackSyncCounters,
       connections: status.connections ?? {
         email: worker.online && worker.send && worker.read,
         whatsapp: whatsappStatus().ready,
@@ -440,7 +557,7 @@ adminRouter.get('/local-runtime', (req, res) => {
       },
     });
   }
-  res.json(status);
+  res.json({ ...status, ...(cloudSync ? { cloudSync } : {}) });
 });
 
 adminRouter.get('/assistant', (req, res) => {

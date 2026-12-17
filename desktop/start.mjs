@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 import { findConfig, findJarvis, jarvisEnvironment, selectedModel } from './config.mjs';
 import { retryDelay, upgradeWorker, atomicJSON, readOwnerReport, waitForChildExit, selectWhatsAppBrowser } from './recovery.mjs';
 import { saveCheckpoint } from './checkpoint.mjs';
-import { pullResearchPage,researchPublication } from './research-relay.mjs';
+import { pullResearchPage, ackResearchTransfer, researchPublication } from './research-relay.mjs';
 import { prepareLocalRecords, dependenciesReady, installDependencies, installWhatsAppDependencies } from './local-app.mjs';
 import { findOllamaExecutable, ollamaModels, verifyLocalOllamaModel, missingWindowsOllamaRunner, repairWindowsOllama } from './ollama-runtime.mjs';
 import { candidateLocalModel, currentLocalModel, evaluateLocalModels, preferredEvaluatedModel } from './model-evaluation.mjs';
@@ -44,6 +44,29 @@ const retryTimers = new Set(), restartCounts = new Map();
 let backendStarted = false, whatsappStage, restartWhatsAppWithPairing, whatsappChild, confirmWhatsAppBrowser, pairingActive = false;
 let whatsappGeneration=0;
 const log = (name, line) => console.log(`[${name}] ${line}`);
+const runtimeEvents = [];
+const sanitizeRuntimeDetail = text => String(text || '')
+  .replace(/https?:\/\/\S+/gi, '[url]')
+  .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, '[correo]')
+  .replace(/[\r\n\t]+/g, ' ')
+  .trim()
+  .slice(0, 150);
+const componentToSystem = name => {
+  if (name === 'bridge' || name === 'intelligence' || name === 'ollama') return 'openjarvis';
+  if (name === 'email' || name === 'whatsapp') return name;
+  return 'pc';
+};
+function recordRuntimeEvent(system, level, detail, at = new Date().toISOString()) {
+  const cleanDetail = sanitizeRuntimeDetail(detail);
+  if (!cleanDetail) return;
+  const safeSystem = ['ai_studio', 'pc', 'openjarvis', 'relay', 'email', 'whatsapp'].includes(system) ? system : 'pc';
+  const safeLevel = ['info', 'warning', 'error', 'recovery'].includes(level) ? level : 'info';
+  const last = runtimeEvents[0];
+  if (last && last.system === safeSystem && last.level === safeLevel && last.detail === cleanDetail &&
+      Date.now() - Date.parse(last.at) < 20000) return;
+  runtimeEvents.unshift({ at, system: safeSystem, level: safeLevel, detail: cleanDetail });
+  if (runtimeEvents.length > 30) runtimeEvents.length = 30;
+}
 function launch(name, command, args, options = {}) {
   if(stopping || (name === 'whatsapp' && components.whatsapp === 'running'))return null;
   const at = Date.now();
@@ -63,7 +86,13 @@ function launch(name, command, args, options = {}) {
     if (name === 'whatsapp' && message?.type === 'whatsapp_status') {
       whatsappStage = message.status;
     }
+    if ((message?.type === 'bridge_event' || message?.type === 'worker_event') && typeof message.detail === 'string') {
+      recordRuntimeEvent(message.system || componentToSystem(name), message.level || 'info', message.detail, message.at);
+    }
     if (message?.type === 'healthy') {
+      if ((restartCounts.get(name) || 0) > 0) {
+        recordRuntimeEvent(componentToSystem(name), 'recovery', `${name === 'bridge' ? 'Puente OpenJarvis' : name} operativo tras recuperación automática.`);
+      }
       restartCounts.set(name, 0);
       if (name === 'email') issues.delete('email_send_stalled');
       if(name==='whatsapp'&&!stopping){
@@ -73,8 +102,14 @@ function launch(name, command, args, options = {}) {
       }
       if(!Object.values(components).includes('stopped'))issues.delete('component_stopped');
     }
-    if (message?.type === 'attention' && ['email_auth', 'whatsapp_auth'].includes(message.code)) issues.add(message.code);
-    if (name === 'email' && message?.type === 'attention' && message.code === 'email_send_stalled') issues.add(message.code);
+    if (message?.type === 'attention' && ['email_auth', 'whatsapp_auth'].includes(message.code)) {
+      issues.add(message.code);
+      recordRuntimeEvent(componentToSystem(name), 'error', `Requiere atención de autorización (${message.code}).`);
+    }
+    if (name === 'email' && message?.type === 'attention' && message.code === 'email_send_stalled') {
+      issues.add(message.code);
+      recordRuntimeEvent('email', 'warning', 'Envío de correo demorado; el ejecutor reintenta automáticamente.');
+    }
   });
   const retry = (wait, nextOptions) => {
     const scheduled = setTimeout(() => {
@@ -117,6 +152,7 @@ function launch(name, command, args, options = {}) {
     }
     const count = Date.now() - at > 600000 ? 1 : (restartCounts.get(name) || 0) + 1; restartCounts.set(name, count);
     const wait = retryDelay(count); log(name, `Recuperación automática en ${Math.round(wait / 1000)} segundos. Se conserva el registro de trabajos.`);
+    recordRuntimeEvent(componentToSystem(name), 'warning', `Proceso ${name} interrumpido; recuperación automática en ${Math.round(wait / 1000)}s.`);
     retry(wait,options);
   };
   child.on('error', () => onExit(1)); child.on('exit', onExit);
@@ -401,38 +437,112 @@ async function shareRequestedRecords(requestId) {
 const researchCursorFile=path.join(runtimeDir,'research-relay-cursor.json');
 let researchSyncing=false, researchPending='';
 let researchCursor='';
+let pendingAcks=[];
+let relayStats={confirmedTotal:0,addedTotal:0,duplicateTotal:0,errorsCount:0,recoveriesCount:0};
+const saveResearchCursor=()=>atomicJSON(researchCursorFile,{
+  after:researchCursor,
+  pendingAcks:pendingAcks.slice(0,50),
+  stats:relayStats,
+  updatedAt:new Date().toISOString(),
+});
 try {
   const saved=JSON.parse(fs.readFileSync(researchCursorFile,'utf8'));
   if(typeof saved.after==='string' && (saved.after===''||/^[a-zA-Z0-9_-]{1,160}$/.test(saved.after)))researchCursor=saved.after;
+  if(Array.isArray(saved.pendingAcks))pendingAcks=saved.pendingAcks.filter(item=>item&&Array.isArray(item.batchIds)&&item.batchIds.length>0).slice(0,50);
+  if(saved.stats && typeof saved.stats==='object'){
+    for(const key of Object.keys(relayStats)){
+      if(Number.isSafeInteger(saved.stats[key])&&saved.stats[key]>=0)relayStats[key]=saved.stats[key];
+    }
+  }
 } catch {}
+function scheduleResearchSync(delayMs){
+  if(stopping)return;
+  if(researchTimer)clearTimeout(researchTimer);
+  researchTimer=setTimeout(()=>void syncCloudResearch(),delayMs);
+}
+async function flushPendingResearchAcks(){
+  while(pendingAcks.length && !stopping){
+    const next=pendingAcks[0];
+    const ack=await ackResearchTransfer({publication:publicationUrl,key:config.key,...next});
+    pendingAcks.shift();
+    if(Number.isSafeInteger(ack?.confirmedCount))relayStats.confirmedTotal=Math.max(relayStats.confirmedTotal,ack.confirmedCount);
+    saveResearchCursor();
+  }
+}
 async function syncCloudResearch() {
   if(stopping||diagnosticMode||researchSyncing||publicationUrl.origin!==researchPublication)return;
   researchSyncing=true;
+  let nextDelay=15000;
   try {
-    // A bounded number of network pages per pass, not a daily email quota.
-    for(let n=0;n<5&&!stopping;n++){
-      const result=await pullResearchPage({publication:publicationUrl,local:config.url,key:config.key,after:researchCursor});
+    await flushPendingResearchAcks();
+    let hadMore=false;
+    for(let n=0;n<10&&!stopping;n++){
+      let result;
+      let lastError;
+      for(let attempt=0;attempt<3&&!stopping;attempt++){
+        try {
+          result=await pullResearchPage({publication:publicationUrl,local:config.url,key:config.key,after:researchCursor});
+          break;
+        } catch(error){
+          lastError=error;
+          if(attempt<2)await new Promise(resolve=>setTimeout(resolve,1000*(attempt+1)));
+        }
+      }
+      if(!result)throw lastError||new Error('Transferencia pendiente.');
       if(!result.available){
         const reason=result.reason||'configuracion';
-        if(researchPending!==reason)log('central','AI Studio: transferencia pendiente ('+reason+'). Se reintentará; los registros siguen intactos.');
+        if(researchPending!==reason){
+          log('central','AI Studio: transferencia pendiente ('+reason+'). Se reintentará; los registros siguen intactos.');
+          recordRuntimeEvent('relay','warning',`Transferencia AI Studio en espera (${reason}).`);
+        }
         researchPending=reason;
+        nextDelay=20000;
         return;
       }
-      if(researchPending)log('central','AI Studio: conexión de investigación recuperada.');
+      if(researchPending){
+        log('central','AI Studio: conexión de investigación recuperada.');
+        relayStats.recoveriesCount++;
+        recordRuntimeEvent('relay','recovery','Transferencia AI Studio -> PC recuperada automáticamente.');
+      }
       researchPending='';
-      atomicJSON(researchCursorFile,{after:result.after,updatedAt:new Date().toISOString()});
       researchCursor=result.after;
-      if(result.added)log('central','AI Studio: '+result.added+' contactos nuevos incorporados sin reemplazar registros.');
-      if(result.done)break;
+      relayStats.addedTotal+=result.added||0;
+      relayStats.duplicateTotal+=result.duplicate||0;
+      if(Array.isArray(result.transferredIds)&&result.transferredIds.length){
+        const ackPayload={batchIds:result.transferredIds,added:result.added,duplicate:result.duplicate,rejected:result.rejected};
+        try{
+          const ack=await ackResearchTransfer({publication:publicationUrl,key:config.key,...ackPayload});
+          if(Number.isSafeInteger(ack?.confirmedCount))relayStats.confirmedTotal=Math.max(relayStats.confirmedTotal,ack.confirmedCount);
+        }catch{
+          pendingAcks.push(ackPayload);
+          recordRuntimeEvent('relay','warning','Confirmación de recepción en cola de reintento automático.');
+        }
+      }
+      saveResearchCursor();
+      if(result.added){
+        log('central','AI Studio: '+result.added+' contactos nuevos incorporados sin reemplazar registros.');
+        recordRuntimeEvent('relay','info',`Transferencia confirmada: ${result.added} contactos nuevos de AI Studio a la PC.`);
+      }
+      if(result.done){hadMore=false;break;}
+      hadMore=true;
     }
+    nextDelay=hadMore?2000:15000;
     researchPending='';
-  } catch {
-    if(researchPending!=='error')log('central','Investigación compartida pendiente. Los datos de ambas instancias se conservan y se reintentará.');
+  } catch(error) {
+    if(researchPending!=='error'){
+      log('central','Investigación compartida pendiente. Los datos de ambas instancias se conservan y se reintentará.');
+      relayStats.errorsCount++;
+      recordRuntimeEvent('relay','error','Error de transferencia AI Studio -> PC; reintento automático en curso.');
+    }
     researchPending='error';
-  } finally {researchSyncing=false;}
+    saveResearchCursor();
+    nextDelay=10000;
+  } finally {
+    researchSyncing=false;
+    scheduleResearchSync(nextDelay);
+  }
 }
 void syncCloudResearch();
-researchTimer=setInterval(()=>void syncCloudResearch(),60000);
 
 function readUpdateStatus() {
   try {
@@ -450,6 +560,7 @@ function readUpdateStatus() {
 }
 
 let wasReportUnavailable = false;
+let wasRemoteUnavailable = false;
 async function heartbeat() {
   if (reporting) return; reporting = true;
   try {
@@ -465,11 +576,17 @@ async function heartbeat() {
     const reportUnavailable = !stopping && !report?.connections;
     if (reportUnavailable !== wasReportUnavailable && !stopping) {
       log('central', reportUnavailable ? 'El servidor local no confirmó el estado. Se conserva el último reporte válido.' : 'El servidor local volvió a confirmar el estado.');
+      recordRuntimeEvent('pc', reportUnavailable ? 'warning' : 'recovery',
+        reportUnavailable ? 'El servidor local demoró en responder el reporte.' : 'El servidor local volvió a confirmar el reporte operativo.');
     }
     wasReportUnavailable = reportUnavailable;
     const connections = stopping ? {email:false,whatsapp:false,intelligence:false} : report?.connections;
     const payload={workerId,startedAt,ramGB,model,components,issues:[...issues],backupAt,diagnosticMode,connections,reportUnavailable,
-      sourceFingerprint:report?.release?.sourceFingerprint,whatsappStage,update:readUpdateStatus(),activity:stopping?undefined:report?.activity,ownerReport:waDir?readOwnerReport(path.join(waDir,'private-state','owner-reports.json')):undefined};
+      sourceFingerprint:report?.release?.sourceFingerprint,whatsappStage,update:readUpdateStatus(),
+      activity:stopping?undefined:report?.activity,
+      syncCounters:stopping?undefined:report?.syncCounters,
+      runtimeEvents:runtimeEvents.slice(0,30),
+      ownerReport:waDir?readOwnerReport(path.join(waDir,'private-state','owner-reports.json')):undefined};
     atomicJSON(path.join(runtimeDir,'estado.json'),{updatedAt:new Date().toISOString(),diagnosticMode,connections,reportUnavailable,components,issues:[...issues],backupAt,release:report?.release});
     const response = await fetch(new URL('/api/local-runtime/heartbeat', config.url), { method: 'POST', redirect: 'error',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.key}` },
@@ -483,10 +600,33 @@ async function heartbeat() {
         const remote=await fetch(new URL('/api/local-runtime/heartbeat',publicationUrl),{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:`Bearer ${config.key}`},body:JSON.stringify(payload),signal:AbortSignal.timeout(15000)});
         if(!remote.ok) {
           const detail = await remote.json().then(d => d?.error).catch(() => undefined);
+          if(!wasRemoteUnavailable){
+            wasRemoteUnavailable=true;
+            recordRuntimeEvent('ai_studio','warning',`Supervisión web pendiente (HTTP ${remote.status}).`);
+          }
           log('central',`Supervisión web pendiente (HTTP ${remote.status}${detail ? `: ${detail}` : ''}). La operación y los datos siguen en esta PC.`);
+        } else {
+          if(wasRemoteUnavailable){
+            wasRemoteUnavailable=false;
+            recordRuntimeEvent('ai_studio','recovery','Comunicación con AI Studio recuperada.');
+          }
+          const remoteBody=await remote.json().catch(()=>({}));
+          void shareRequestedRecords(remoteBody.recordsRequest);
+          if(remoteBody.cloudSync && !stopping){
+            void fetch(new URL('/api/local-runtime/cloud-status',config.url),{
+              method:'POST',redirect:'error',
+              headers:{'Content-Type':'application/json',Authorization:`Bearer ${config.key}`},
+              body:JSON.stringify(remoteBody.cloudSync),signal:AbortSignal.timeout(5000),
+            }).catch(()=>{});
+          }
         }
-        else void shareRequestedRecords((await remote.json()).recordsRequest);
-      }catch{log('central','Supervisión web sin conexión. La operación y los datos siguen en esta PC.');}
+      }catch{
+        if(!wasRemoteUnavailable){
+          wasRemoteUnavailable=true;
+          recordRuntimeEvent('ai_studio','error','Supervisión AI Studio sin conexión; reintento automático activo.');
+        }
+        log('central','Supervisión web sin conexión. La operación y los datos siguen en esta PC.');
+      }
     }
   } catch { log('central', 'Conexión pendiente; no se puede confirmar el estado desde la app.'); }
   finally { reporting = false; }
@@ -495,7 +635,7 @@ await heartbeat(); timer = setInterval(() => void heartbeat(), 20000);
 if (process.platform === 'win32') spawn('rundll32.exe', ['url.dll,FileProtocolHandler', config.url.href], { windowsHide: true, stdio: 'ignore' }).on('error', () => {});
 async function stop() {
   clearInterval(whatsappLinkTimer);
-  if (stopping) return; stopping = true; evaluationStop.abort();clearInterval(timer);clearInterval(backupTimer);clearInterval(researchTimer);
+  if (stopping) return; stopping = true; evaluationStop.abort();clearInterval(timer);clearInterval(backupTimer);clearTimeout(researchTimer);
   fs.writeFileSync(path.join(runtimeDir, 'manual-stop'), String(Date.now()));
   for (const retry of retryTimers) clearTimeout(retry);
   // Keep the local backend available while WhatsApp closes Chromium and saves its profile.

@@ -211,3 +211,25 @@ test('polling de WhatsApp reemplaza espera por animación y selección de navega
     exists: f => files.has(f),
   }), 'C:\\Microsoft\\Edge\\msedge.exe');
 });
+
+test('runtimeEvents y cloudSync sanitizan urls/correos y mantienen contadores sincronizados', () => {
+  const now = Date.parse('2026-12-17T18:00:00Z');
+  const runtime = new LocalRuntime(() => now);
+  runtime.heartbeat({
+    workerId: 'pc-1', startedAt: now, ramGB: 8, model: 'qwen3.5:2b',
+    components: { email: 'running', whatsapp: 'running', intelligence: 'running' }, issues: [],
+    connections: { email: true, whatsapp: true, intelligence: true },
+    syncCounters: { pcFound: 42, emailsAttempted: 15, emailsAccepted: 12, emailsBounced: 3, openJarvisReady: true, openJarvisCompletedPlans: 4 },
+    runtimeEvents: [{ at: new Date(now).toISOString(), system: 'relay', level: 'recovery', detail: 'Recuperado contacto user@secret.test en https://secret.test/x' }],
+  });
+  const st = runtime.status();
+  assert.equal(st.syncCounters?.emailsAccepted, 12);
+  assert.ok(!JSON.stringify(st).includes('user@secret.test'));
+  assert.ok(!JSON.stringify(st).includes('https://secret.test'));
+  runtime.setCloudSync({
+    enabled: true, paused: false, status: 'running', lastCycleAt: new Date(now).toISOString(),
+    contactsTotal: 100, newContactsToday: 12, transferredConfirmed: 80, pendingTransfer: 20,
+    addedTotal: 80, errorsCount: 1, recoveriesCount: 1, events: [],
+  });
+  assert.equal(runtime.status().cloudSync?.transferredConfirmed, 80);
+});

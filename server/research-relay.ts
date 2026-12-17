@@ -1,9 +1,12 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { createHash } from 'node:crypto';
 import type { Application, Contact, Conversation } from '../src/types.js';
 import { normalizeContactEmail, usableContactEmail } from '../src/email-policy.js';
 import { organizationSourceKey } from '../src/organization-source.js';
 import { campaignAudienceAllowed } from './campaign-audience.js';
 import { publicUrl, isNonPageUrl } from './public-web.js';
+import { DATA_DIR } from './data-directory.js';
 
 export const researchPageSize = 100;
 const field = (v: unknown, max = 500) => typeof v === 'string' && v.length <= max ? v.trim() : '';
@@ -100,13 +103,166 @@ export function planResearchImport(existing: Contact[], threads: Conversation[],
     }
   const sites = new Set(existing.map(c=>siteKey(c.website || c.source)).filter(Boolean));
   const additions: Contact[] = [];
+  const confirmedIds: string[] = [];
   let duplicate=0, rejected=0;
   for (const raw of incoming) {
+    const rawRecord = record(raw);
+    const sourceId = safeId(rawRecord.id) ? String(rawRecord.id) : '';
     const c = candidate(raw,apps);
     if (!c) { rejected++; continue; }
     const site = siteKey(c.website);
-    if (ids.has(c.id) || addresses.has(c.email) || sites.has(site)) { duplicate++; continue; }
+    if (ids.has(c.id) || addresses.has(c.email) || sites.has(site)) {
+      duplicate++;
+      if (sourceId) confirmedIds.push(sourceId);
+      continue;
+    }
     ids.add(c.id); addresses.add(c.email); sites.add(site); additions.push(c);
+    if (sourceId) confirmedIds.push(sourceId);
   }
-  return {additions, duplicate, rejected};
+  return {additions, duplicate, rejected, confirmedIds};
+}
+
+export interface RelayTransferLedger {
+  version: number;
+  confirmedIds: string[];
+  recentBatchKeys: string[];
+  addedTotal: number;
+  duplicateTotal: number;
+  rejectedTotal: number;
+  lastExportAt?: string;
+  lastAckAt?: string;
+  errorsCount: number;
+  recoveriesCount: number;
+  lastError?: string;
+}
+
+function transferLedgerFile(dataDir = DATA_DIR) {
+  return path.join(dataDir, 'research_relay_transfers.json');
+}
+
+function readLedger(dataDir = DATA_DIR): RelayTransferLedger {
+  const file = transferLedgerFile(dataDir);
+  if (fs.existsSync(file)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (parsed && typeof parsed === 'object') {
+        return {
+          version: 1,
+          confirmedIds: Array.isArray(parsed.confirmedIds) ? parsed.confirmedIds.filter(safeId) : [],
+          recentBatchKeys: Array.isArray(parsed.recentBatchKeys) ? parsed.recentBatchKeys.filter((k: unknown) => typeof k === 'string') : [],
+          addedTotal: Number.isSafeInteger(parsed.addedTotal) && parsed.addedTotal >= 0 ? parsed.addedTotal : 0,
+          duplicateTotal: Number.isSafeInteger(parsed.duplicateTotal) && parsed.duplicateTotal >= 0 ? parsed.duplicateTotal : 0,
+          rejectedTotal: Number.isSafeInteger(parsed.rejectedTotal) && parsed.rejectedTotal >= 0 ? parsed.rejectedTotal : 0,
+          ...(typeof parsed.lastExportAt === 'string' ? { lastExportAt: parsed.lastExportAt } : {}),
+          ...(typeof parsed.lastAckAt === 'string' ? { lastAckAt: parsed.lastAckAt } : {}),
+          errorsCount: Number.isSafeInteger(parsed.errorsCount) && parsed.errorsCount >= 0 ? parsed.errorsCount : 0,
+          recoveriesCount: Number.isSafeInteger(parsed.recoveriesCount) && parsed.recoveriesCount >= 0 ? parsed.recoveriesCount : 0,
+          ...(typeof parsed.lastError === 'string' ? { lastError: parsed.lastError } : {}),
+        };
+      }
+    } catch { /* fall back to clean transfer ledger without touching DB */ }
+  }
+  return {
+    version: 1,
+    confirmedIds: [],
+    recentBatchKeys: [],
+    addedTotal: 0,
+    duplicateTotal: 0,
+    rejectedTotal: 0,
+    errorsCount: 0,
+    recoveriesCount: 0,
+  };
+}
+
+function writeLedger(ledger: RelayTransferLedger, dataDir = DATA_DIR) {
+  const file = transferLedgerFile(dataDir);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  const fd = fs.openSync(tmp, 'w', 0o600);
+  try { fs.writeFileSync(fd, JSON.stringify(ledger)); fs.fsyncSync(fd); }
+  finally { fs.closeSync(fd); }
+  fs.renameSync(tmp, file);
+}
+
+export function noteResearchExport(exportedCount: number, dataDir = DATA_DIR) {
+  if (!exportedCount) return;
+  const ledger = readLedger(dataDir);
+  ledger.lastExportAt = new Date().toISOString();
+  writeLedger(ledger, dataDir);
+}
+
+export function recordResearchAck(input: {
+  batchIds?: unknown;
+  added?: unknown;
+  duplicate?: unknown;
+  rejected?: unknown;
+  at?: unknown;
+}, dataDir = DATA_DIR) {
+  if (!Array.isArray(input.batchIds) || input.batchIds.length > researchPageSize) {
+    throw new Error('Lote de confirmación inválido.');
+  }
+  const cleanIds = [...new Set(input.batchIds.filter(safeId))];
+  const added = Number.isSafeInteger(input.added) && (input.added as number) >= 0 ? (input.added as number) : 0;
+  const duplicate = Number.isSafeInteger(input.duplicate) && (input.duplicate as number) >= 0 ? (input.duplicate as number) : 0;
+  const rejected = Number.isSafeInteger(input.rejected) && (input.rejected as number) >= 0 ? (input.rejected as number) : 0;
+  const ledger = readLedger(dataDir);
+  const confirmed = new Set(ledger.confirmedIds);
+  let newConfirmed = 0;
+  for (const id of cleanIds) {
+    if (!confirmed.has(id)) {
+      confirmed.add(id);
+      newConfirmed++;
+    }
+  }
+  const batchKey = cleanIds.length
+    ? createHash('sha256').update(cleanIds.slice().sort().join(',')).digest('hex').slice(0, 24)
+    : '';
+  const alreadyProcessedBatch = Boolean(batchKey && ledger.recentBatchKeys.includes(batchKey));
+  if (newConfirmed > 0 || !alreadyProcessedBatch) {
+    ledger.addedTotal += added;
+    ledger.duplicateTotal += duplicate;
+    ledger.rejectedTotal += rejected;
+    if (batchKey) {
+      ledger.recentBatchKeys.push(batchKey);
+      if (ledger.recentBatchKeys.length > 500) ledger.recentBatchKeys = ledger.recentBatchKeys.slice(-500);
+    }
+  }
+  ledger.confirmedIds = [...confirmed];
+  ledger.lastAckAt = typeof input.at === 'string' && validDate(input.at) ? input.at : new Date().toISOString();
+  let recovered = false;
+  if (ledger.lastError) {
+    delete ledger.lastError;
+    ledger.recoveriesCount++;
+    recovered = true;
+  }
+  writeLedger(ledger, dataDir);
+  return { ok: true, confirmedCount: ledger.confirmedIds.length, newConfirmed, recovered };
+}
+
+export function researchTransferSummary(contacts: Contact[], apps: Application[], dataDir = DATA_DIR) {
+  const ledger = readLedger(dataDir);
+  const confirmedSet = new Set(ledger.confirmedIds);
+  let eligibleCloudContacts = 0;
+  let confirmedEligible = 0;
+  for (const c of contacts) {
+    if (!safeId(c.id)) continue;
+    if (!publicProspect(c, apps)) continue;
+    eligibleCloudContacts++;
+    if (confirmedSet.has(c.id)) confirmedEligible++;
+  }
+  const transferredConfirmed = Math.max(confirmedSet.size, confirmedEligible);
+  const pendingTransfer = Math.max(0, eligibleCloudContacts - confirmedEligible);
+  return {
+    eligibleCloudContacts,
+    transferredConfirmed,
+    pendingTransfer,
+    addedTotal: ledger.addedTotal,
+    duplicateTotal: ledger.duplicateTotal,
+    rejectedTotal: ledger.rejectedTotal,
+    lastExportAt: ledger.lastExportAt,
+    lastAckAt: ledger.lastAckAt,
+    errorsCount: ledger.errorsCount,
+    recoveriesCount: ledger.recoveriesCount,
+    lastError: ledger.lastError,
+  };
 }
