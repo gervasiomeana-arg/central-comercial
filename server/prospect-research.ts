@@ -34,7 +34,7 @@ export function emailPublicationRetryAt(contact: Pick<Contact, 'emailPublication
   // Pending campaigns revisit insufficient evidence hourly. Keep provider retry deadlines.
   const review = contact.emailPublicationReview;
   const needsRecheck = !review || review.result === 'insufficient';
-  const interval = queued && needsRecheck ? 60 * 60_000 : verificationInterval;
+  const interval = needsRecheck ? (queued ? 60 * 60_000 : 2 * 60 * 60_000) : verificationInterval;
   const checked = Date.parse(contact.emailPublicationCheckedAt || '');
   // Older workers encoded a provider deadline by moving the check timestamp forward.
   const adjusted = review && checked > Date.parse(review.at);
@@ -315,8 +315,9 @@ async function recheckCampaignContacts(fetcher: typeof fetchPublicText, verifyEm
       if ((!audiencePending && !emailPending && !whatsappPending) || retryAt > now) return [];
       return [{contact, app, queued, audiencePending, emailPending, whatsappPending, checkedAt}];
     });
-  }).sort((a, b) => Number(b.queued && b.emailPending) - Number(a.queued && a.emailPending) ||
+  }).sort((a, b) => Number(b.queued && (b.emailPending || b.audiencePending)) - Number(a.queued && (a.emailPending || a.audiencePending)) ||
     Number(b.queued) - Number(a.queued) ||
+    Number(b.emailPending || b.audiencePending) - Number(a.emailPending || a.audiencePending) ||
     Number(b.whatsappPending) - Number(a.whatsappPending) ||
     commercialAppWeight(b.app.slug) - commercialAppWeight(a.app.slug) ||
     commercialMarketPriority(b.app.slug, b.contact.country) - commercialMarketPriority(a.app.slug, a.contact.country) ||
@@ -327,7 +328,7 @@ async function recheckCampaignContacts(fetcher: typeof fetchPublicText, verifyEm
     if (reviewed.has(contact.id)) return false;
     reviewed.add(contact.id);
     return true;
-  }).slice(0, 40);
+  }).slice(0, 80);
   if (!batch.length) return false;
   const checkedAt = new Date(now).toISOString();
   for (const {contact, app, emailPending, whatsappPending} of batch) {
@@ -335,7 +336,7 @@ async function recheckCampaignContacts(fetcher: typeof fetchPublicText, verifyEm
     if (emailPending) contact.emailPublicationCheckedAt = checkedAt;
     if (whatsappPending) contact.whatsappCheckedAt = { ...contact.whatsappCheckedAt, [app.id]: checkedAt };
   }
-  db.save();
+  db.save(false);
   const batchState = {
     deferSave: true,
     dirty: false,
@@ -343,9 +344,15 @@ async function recheckCampaignContacts(fetcher: typeof fetchPublicText, verifyEm
     getContact: (id: string) => contactsById.get(id) || db.getContactById(id),
     getEmailConversations: (contactId: string) => emailConvsByContact.get(contactId) || [],
   };
-  const results = await Promise.allSettled(batch.map(({contact, app, emailPending, whatsappPending, audiencePending}) =>
-    recheckCampaignContact(contact, app, now, emailPending, fetcher, whatsappPending, audiencePending, batchState)));
-  if (batchState.dirty) db.save();
+  const results: PromiseSettledResult<boolean>[] = [];
+  for (let i = 0; i < batch.length; i += 12) {
+    if (db.getSchedulerState().automationsPaused) break;
+    const chunk = batch.slice(i, i + 12);
+    const chunkResults = await Promise.allSettled(chunk.map(({contact, app, emailPending, whatsappPending, audiencePending}) =>
+      recheckCampaignContact(contact, app, now, emailPending, fetcher, whatsappPending, audiencePending, batchState)));
+    results.push(...chunkResults);
+  }
+  if (batchState.dirty) db.save(false);
   return results.some(result => result.status === 'fulfilled' && result.value === true);
 }
 
@@ -368,7 +375,7 @@ async function recheckCampaignContact(contact: Contact, app: Application, now: n
   const getContact = batchState?.getContact || ((id: string) => db.getContactById(id));
   const markDirty = () => {
     if (batchState) batchState.dirty = true;
-    else db.save();
+    else db.save(false);
   };
   let updated = false;
   let anyFetched = false;
@@ -608,7 +615,7 @@ export async function maintainCampaignContacts(fetcher: typeof fetchPublicText =
 
   } finally {
     maintenanceRunning = false;
-    nextMaintenanceAt = Date.now() + 10_000;
+    nextMaintenanceAt = Date.now() + 3_000;
   }
   return changed;
 }
@@ -748,7 +755,7 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
       if (state.status !== status || state.detail !== detail) {
         state.status = status;
         state.detail = detail;
-        db.save();
+        db.save(false);
       }
       return { created: 0, reused: 0, checked: 0 };
     }
@@ -800,7 +807,7 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
           for (const engine of engines) {
             if (remaining() <= 0 || db.getSchedulerState().automationsPaused) break;
             try {
-              nextWebSearchAt = Date.now() + 2_500;
+              nextWebSearchAt = Date.now() + 800;
               const page = await fetchPage(searchRequest(query, country, engine.html, campaignMarketLanguage(app, country)), 'search');
               outcome.checked++;
               const beforeQueue = queue.length;
@@ -834,7 +841,7 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
           state.status = remaining() <= 0 ? 'quota' : 'waiting';
           campaign.researchLastOutcome = outcome;
           dirty = true;
-          if (dirty) { db.save(); dirty = false; }
+          if (dirty) { db.save(false); dirty = false; }
           return { created: 0, reused: 0, checked: outcome.checked };
         }
         const mapCursor = campaign.researchMapCursor || { element: 0, after: 0 };
@@ -842,7 +849,7 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
         nextMapRequestAt = now + 3_000;
         try {
           const page = await fetchPage(mapDiscoveryUrl(app.slug, country, mapCursor), 'search');
-          if (db.getSchedulerState().automationsPaused) { if (dirty) { db.save(); dirty = false; } return; }
+          if (db.getSchedulerState().automationsPaused) { if (dirty) { db.save(false); dirty = false; } return; }
           if (new URL(page.url).origin !== new URL(mapDirectory).origin) throw new Error('El directorio cambió de origen.');
           const { urls, next } = readMapDiscovery(page.text, mapCursor);
           for (const url of urls) enqueue({ url });
@@ -861,7 +868,7 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
         state.status = remaining() <= 0 ? 'quota' : 'waiting';
         campaign.researchLastOutcome = outcome;
         dirty = true;
-        if (dirty) { db.save(); dirty = false; }
+        if (dirty) { db.save(false); dirty = false; }
         return { created: 0, reused: 0, checked: outcome.checked };
       }
       const source = sources[cursor];
@@ -871,7 +878,7 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
       if (source.linkLabel) {
         try {
           const page = await fetchPage(source.url, 'search');
-          if (db.getSchedulerState().automationsPaused) { if (dirty) { db.save(); dirty = false; } return; }
+          if (db.getSchedulerState().automationsPaused) { if (dirty) { db.save(false); dirty = false; } return; }
           if (host(page.url) === host(source.url)) {
             for (const url of officialDirectoryLinks(page.text, page.url, source.linkLabel)) enqueue({ url });
           }
@@ -889,119 +896,143 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
         state.status = remaining() <= 0 ? 'quota' : 'waiting';
         campaign.researchLastOutcome = outcome;
         dirty = true;
-        if (dirty) { db.save(); dirty = false; }
+        if (dirty) { db.save(false); dirty = false; }
         return { created: 0, reused: 0, checked: 0 };
       }
       enqueue({ url: source.url });
       index = queue.findIndex(item => (item.retryAt || 0) <= Date.now());
     }
-    // Queued contact pages survive restarts. Each tick processes at most one candidate page.
+    // Queued contact pages survive restarts. Fetch up to 6 distinct-host candidates concurrently in production.
     if(index>=0&&remaining()>0){
-      const candidate=queue[index];
-      try{
-        const page=await fetchPage(candidate.url, 'page');outcome.checked++;
-        state.pagesReviewed = (state.pagesReviewed || 0) + 1;
-        const rejectedAddresses = new Set(db.getContacts().map(c => c.undeliverableEmail).filter((email): email is string => Boolean(email)));
-        const reviewed=reviewContactPage(page.text,page.url,app,country,new Date(),candidate.context,rejectedAddresses);
-        db.addLog('info','contactos',`Página pública revisada para ${app.name}: ${reviewed.reason}`,{campaignId:campaign.id,url:page.url}, false);
-        if(db.getSchedulerState().automationsPaused){ if (dirty) { db.save(); dirty = false; } return; }
-        queue.splice(index,1);seenCanonical.add(candidateKey(candidate));campaign.researchSeenUrls=[...seenCanonical].slice(-5000);
-        reason(outcome,reviewed.reason);
-        if(reviewed.contact){
-          const contact=reviewed.contact;
-          const nowIso = new Date().toISOString();
-          const sameWebsite = (record: typeof contact) => {
-            try { return Boolean(host(page.url) && host(record.website) === host(page.url)); }
-            catch { return false; }
-          };
-          const foundEmail = normalizeContactEmail(contact.email);
-          const existing = db.getContacts().find(c => contact.volleyballCoach || c.volleyballCoach
-            ? Boolean(contact.volleyballCoach && c.volleyballCoach && c.source === contact.source)
-            : Boolean((foundEmail && normalizeContactEmail(c.email || '') === foundEmail) || sameWebsite(c)));
-          if(existing){
-            const canUpdate = existing.permission !== 'revocado' && !['baja_solicitada', 'descartado'].includes(existing.status);
-            if (canUpdate && sameWebsite(existing) && existing.country === contact.country &&
-                (contact.language === 'es' || (bilingualUsMarket(contact.country) && (contact.language === 'en' || contact.language === 'es')))) {
-              existing.language = contact.language;
+      const batchLimit = fetcher === fetchPublicText ? 6 : 1;
+      const picked: ResearchCandidate[] = [];
+      const pickedHosts = new Set<string>();
+      const checkNow = Date.now();
+      for (const item of queue) {
+        if (picked.length >= batchLimit || picked.length >= remaining()) break;
+        if ((item.retryAt || 0) > checkNow) continue;
+        let itemHost: string | undefined;
+        try { itemHost = host(item.url); } catch { itemHost = item.url; }
+        const hostKey = itemHost || item.url;
+        if (pickedHosts.has(hostKey)) continue;
+        pickedHosts.add(hostKey);
+        picked.push(item);
+      }
+      const fetches = await Promise.allSettled(picked.map(candidate => fetchPage(candidate.url, 'page')));
+      for (let i = 0; i < picked.length; i++) {
+        const candidate = picked[i];
+        const fetched = fetches[i];
+        if (fetched.status === 'fulfilled') {
+          const page = fetched.value;
+          outcome.checked++;
+          state.pagesReviewed = (state.pagesReviewed || 0) + 1;
+          const rejectedAddresses = new Set(db.getContacts().map(c => c.undeliverableEmail).filter((email): email is string => Boolean(email)));
+          const reviewed=reviewContactPage(page.text,page.url,app,country,new Date(),candidate.context,rejectedAddresses);
+          db.addLog('info','contactos',`Página pública revisada para ${app.name}: ${reviewed.reason}`,{campaignId:campaign.id,url:page.url}, false);
+          if(db.getSchedulerState().automationsPaused){ if (dirty) { db.save(false); dirty = false; } return; }
+          const qi = queue.indexOf(candidate);
+          if (qi >= 0) queue.splice(qi, 1);
+          seenCanonical.add(candidateKey(candidate));campaign.researchSeenUrls=[...seenCanonical].slice(-5000);
+          reason(outcome,reviewed.reason);
+          if(reviewed.contact){
+            const contact=reviewed.contact;
+            const nowIso = new Date().toISOString();
+            const sameWebsite = (record: typeof contact) => {
+              try { return Boolean(host(page.url) && host(record.website) === host(page.url)); }
+              catch { return false; }
+            };
+            const foundEmail = normalizeContactEmail(contact.email);
+            const existing = db.getContacts().find(c => contact.volleyballCoach || c.volleyballCoach
+              ? Boolean(contact.volleyballCoach && c.volleyballCoach && c.source === contact.source)
+              : Boolean((foundEmail && normalizeContactEmail(c.email || '') === foundEmail) || sameWebsite(c)));
+            if(existing){
+              const canUpdate = existing.permission !== 'revocado' && !['baja_solicitada', 'descartado'].includes(existing.status);
+              if (canUpdate && sameWebsite(existing) && existing.country === contact.country &&
+                  (contact.language === 'es' || (bilingualUsMarket(contact.country) && (contact.language === 'en' || contact.language === 'es')))) {
+                existing.language = contact.language;
+              }
+              if (canUpdate && sameWebsite(existing) && contact.emailPublications?.length) {
+                const publications = new Map((existing.emailPublications || []).map(entry => [entry.url, entry]));
+                for (const entry of contact.emailPublications) publications.set(entry.url, entry);
+                existing.emailPublications = [...publications.values()].slice(-12);
+              }
+              // Keep all prior contact evidence when filling a newly published address.
+              if (canUpdate && !existing.email && contact.email) {
+                existing.history ||= [];
+                existing.history.push({id:`research-${Date.now()}`,timestamp:nowIso,type:'nota',description:`Email publicado verificado en ${contact.source}. Fuente anterior conservada: ${existing.source||'sin fuente'}.`,author:'Central Comercial'});
+                existing.email=contact.email;existing.source=contact.source;existing.sourceReviewDate=contact.sourceReviewDate;existing.outreachBasis='public_business_contact';
+              } else if (canUpdate && existing.email && !existing.emailPublicationReview && contact.emailPublicationReview) {
+                existing.emailPublicationReview = contact.emailPublicationReview;
+              }
+              if (canUpdate && existing.whatsappConsent?.granted !== false && sameWebsite(existing) && contact.publishedWhatsApp &&
+                  (!existing.phone?.trim() || whatsappPhone(existing.phone) === contact.phone) &&
+                  existing.publishedWhatsApp?.number !== contact.phone) {
+                existing.phone ||= contact.phone;
+                existing.publishedWhatsApp = contact.publishedWhatsApp;
+                existing.source ||= contact.source;
+                existing.sourceReviewDate ||= contact.sourceReviewDate;
+                existing.history ||= [];
+                existing.history.push({
+                  id: `research-whatsapp-${Date.now()}`, timestamp: nowIso, type: 'nota',
+                  description: `Enlace institucional de WhatsApp verificado en ${contact.source}.`, author: 'Central Comercial',
+                });
+              }
+              if (canUpdate && sameWebsite(existing) && contact.volleyballSource &&
+                  ((!existing.email || normalizeContactEmail(existing.email) === contact.email) &&
+                   (!existing.phone || whatsappPhone(existing.phone) === contact.phone))) {
+                existing.volleyballSource = contact.volleyballSource;
+              }
+              if (canUpdate && sameWebsite(existing) && contact.audienceSources) {
+                existing.audienceSources = { ...existing.audienceSources, ...contact.audienceSources };
+              }
+              if (canUpdate && sameWebsite(existing) && contact.funeralShiftEvidence) {
+                existing.funeralShiftEvidence = contact.funeralShiftEvidence;
+              }
+              // Never promote a revoked contact or change its source/permission implicitly.
+              if (canUpdate && !existing.interestedAppIds.includes(app.id)) existing.interestedAppIds.push(app.id);
+              if (canUpdate) db.saveContact(existing, false);
+              outcome.reused++;
+            }else{
+              db.saveContact(contact, false);
+              outcome.created++;
+              state.prospectsCreated = (state.prospectsCreated || 0) + 1;
             }
-            if (canUpdate && sameWebsite(existing) && contact.emailPublications?.length) {
-              const publications = new Map((existing.emailPublications || []).map(entry => [entry.url, entry]));
-              for (const entry of contact.emailPublications) publications.set(entry.url, entry);
-              existing.emailPublications = [...publications.values()].slice(-12);
-            }
-            // Keep all prior contact evidence when filling a newly published address.
-            if (canUpdate && !existing.email && contact.email) {
-              existing.history ||= [];
-              existing.history.push({id:`research-${Date.now()}`,timestamp:nowIso,type:'nota',description:`Email publicado verificado en ${contact.source}. Fuente anterior conservada: ${existing.source||'sin fuente'}.`,author:'Central Comercial'});
-              existing.email=contact.email;existing.source=contact.source;existing.sourceReviewDate=contact.sourceReviewDate;existing.outreachBasis='public_business_contact';
-            } else if (canUpdate && existing.email && !existing.emailPublicationReview && contact.emailPublicationReview) {
-              existing.emailPublicationReview = contact.emailPublicationReview;
-            }
-            if (canUpdate && existing.whatsappConsent?.granted !== false && sameWebsite(existing) && contact.publishedWhatsApp &&
-                (!existing.phone?.trim() || whatsappPhone(existing.phone) === contact.phone) &&
-                existing.publishedWhatsApp?.number !== contact.phone) {
-              existing.phone ||= contact.phone;
-              existing.publishedWhatsApp = contact.publishedWhatsApp;
-              existing.source ||= contact.source;
-              existing.sourceReviewDate ||= contact.sourceReviewDate;
-              existing.history ||= [];
-              existing.history.push({
-                id: `research-whatsapp-${Date.now()}`, timestamp: nowIso, type: 'nota',
-                description: `Enlace institucional de WhatsApp verificado en ${contact.source}.`, author: 'Central Comercial',
-              });
-            }
-            if (canUpdate && sameWebsite(existing) && contact.volleyballSource &&
-                ((!existing.email || normalizeContactEmail(existing.email) === contact.email) &&
-                 (!existing.phone || whatsappPhone(existing.phone) === contact.phone))) {
-              existing.volleyballSource = contact.volleyballSource;
-            }
-            if (canUpdate && sameWebsite(existing) && contact.audienceSources) {
-              existing.audienceSources = { ...existing.audienceSources, ...contact.audienceSources };
-            }
-            if (canUpdate && sameWebsite(existing) && contact.funeralShiftEvidence) {
-              existing.funeralShiftEvidence = contact.funeralShiftEvidence;
-            }
-            // Never promote a revoked contact or change its source/permission implicitly.
-            if (canUpdate && !existing.interestedAppIds.includes(app.id)) existing.interestedAppIds.push(app.id);
-            if (canUpdate) db.saveContact(existing, false);
-            outcome.reused++;
-          }else{
-            db.saveContact(contact, false);
-            outcome.created++;
-            state.prospectsCreated = (state.prospectsCreated || 0) + 1;
+            dirty = true;
           }
+          if (!reviewed.contact?.email || !reviewed.contact.phone || reviewed.contact.emailPublications?.length === 1) {
+            const context=reviewed.evidence;
+            if(!context.topicVerified && !candidate.context && new URL(page.url).pathname!=='/') {enqueue({url:organizationSourceHome(new URL(page.url)),context,returnTo:page.url},true);}
+            if(context.topicVerified && !reviewed.contact?.volleyballCoach){
+            for(const url of contactLinks(page.text,page.url,isOpenVoley(app)).reverse())if(url!==page.url)enqueue({url,context},true);
+            const root=organizationSourceHome(new URL(page.url));
+            if(page.url!==root && !candidate.context)enqueue({url:root,context,
+              returnTo: context.countryVerified ? undefined : page.url},true);
+            }
+          }
+          // A contact page first read without enough context can be reviewed once with
+          // the activity and country established by its official homepage.
+          if (candidate.returnTo && reviewed.evidence.topicVerified && reviewed.evidence.countryVerified) {
+            enqueue({url:candidate.returnTo, context:reviewed.evidence}, true, true);
+          }
+          state.status=outcome.created||outcome.reused?'ready':'waiting';
+          state.detail=`${outcome.checked} página revisada; ${outcome.created} contactos nuevos. Pendientes: ${queue.length}.`;
           dirty = true;
-        }
-        if (!reviewed.contact?.email || !reviewed.contact.phone || reviewed.contact.emailPublications?.length === 1) {
-          const context=reviewed.evidence;
-          if(!context.topicVerified && !candidate.context && new URL(page.url).pathname!=='/') {enqueue({url:organizationSourceHome(new URL(page.url)),context,returnTo:page.url},true);}
-          if(context.topicVerified && !reviewed.contact?.volleyballCoach){
-          for(const url of contactLinks(page.text,page.url,isOpenVoley(app)).reverse())if(url!==page.url)enqueue({url,context},true);
-          const root=organizationSourceHome(new URL(page.url));
-          if(page.url!==root && !candidate.context)enqueue({url:root,context,
-            returnTo: context.countryVerified ? undefined : page.url},true);
+        } else {
+          const error: any = fetched.reason;
+          if(error instanceof ResearchQuota){state.status='quota';state.detail='Cupo alcanzado. La página pendiente no se descarta.'; dirty = true;}
+          else{
+            outcome.checked++;reason(outcome,`Página descartada por acceso: ${String(error?.message || error).slice(0,180)}`);
+            const qi = queue.indexOf(candidate);
+            if (qi >= 0) queue.splice(qi, 1);
+            if (error instanceof PublicRateLimit) {
+              queue.push({...candidate, retryAt:error.retryAt});
+            } else {
+              seenCanonical.add(candidateKey(candidate));
+              campaign.researchSeenUrls=[...seenCanonical].slice(-5000);
+            }
+            state.status='waiting';state.detail='Página inaccesible descartada; se continúa con la cola.';
+            dirty = true;
           }
-        }
-        // A contact page first read without enough context can be reviewed once with
-        // the activity and country established by its official homepage.
-        if (candidate.returnTo && reviewed.evidence.topicVerified && reviewed.evidence.countryVerified) {
-          enqueue({url:candidate.returnTo, context:reviewed.evidence}, true, true);
-        }
-        state.status=outcome.created||outcome.reused?'ready':'waiting';
-        state.detail=`${outcome.checked} página revisada; ${outcome.created} contactos nuevos. Pendientes: ${queue.length}.`;
-        dirty = true;
-      }catch(error:any){
-        if(error instanceof ResearchQuota){state.status='quota';state.detail='Cupo alcanzado. La página pendiente no se descarta.'; dirty = true;}
-        else{
-          outcome.checked++;reason(outcome,`Página descartada por acceso: ${String(error.message).slice(0,180)}`);queue.splice(index,1);
-          if (error instanceof PublicRateLimit) {
-            queue.push({...candidate, retryAt:error.retryAt});
-          } else {
-            seenCanonical.add(candidateKey(candidate));
-            campaign.researchSeenUrls=[...seenCanonical].slice(-5000);
-          }
-          state.status='waiting';state.detail='Página inaccesible descartada; se continúa con la cola.';
-          dirty = true;
         }
       }
     }
@@ -1009,7 +1040,7 @@ export async function researchGoalProspects(fetcher:typeof fetchPublicText=fetch
     if(remaining()<=0){state.status='quota';state.detail='Cupo diario alcanzado. La cola se conserva para mañana.'; dirty = true;}
     campaign.researchLastOutcome=outcome;
     db.addLog('info','contactos',`Investigación ${app.name}: ${outcome.created} contactos nuevos, ${outcome.checked} páginas revisadas.`,{campaignId:campaign.id,...outcome,pendingPages:queue.length,requestsToday:state.requests}, false);
-    if (dirty) db.save();
+    if (dirty) db.save(false);
     return { created: outcome.created, reused: outcome.reused, checked: outcome.checked };
   }finally{running=false;}
 }

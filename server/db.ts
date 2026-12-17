@@ -551,13 +551,35 @@ class DatabaseManager {
 
   private loadAndMigrate(): DatabaseSchema {
     try {
-      if (!fs.existsSync(DB_FILE) && (fs.readdirSync(BACKUPS_DIR).some(name => /^db_backup_.*\.json$/.test(name)) || fs.existsSync(`${DB_FILE}.tmp`) || fs.existsSync(path.join(DATA_DIR,'local-handoff.json')))) {
+      const requiredKeys = ['applications','contacts','campaigns','conversations','clients','subscriptions','payments'];
+      const hasTempOrHandoff = fs.existsSync(`${DB_FILE}.tmp`) || fs.existsSync(path.join(DATA_DIR,'local-handoff.json'));
+      const backupFiles = fs.existsSync(BACKUPS_DIR)
+        ? fs.readdirSync(BACKUPS_DIR).filter(name => /^db_backup_.*\.json$/.test(name)).sort().reverse()
+        : [];
+      if (!fs.existsSync(DB_FILE) && backupFiles.length && !hasTempOrHandoff) {
+        for (const name of backupFiles) {
+          try {
+            const candidatePath = path.join(BACKUPS_DIR, name);
+            const parsed = JSON.parse(fs.readFileSync(candidatePath, 'utf-8'));
+            if (parsed && typeof parsed === 'object' && requiredKeys.every(key => Array.isArray(parsed[key]))) {
+              const restoreTmp = `${DB_FILE}.${process.pid}.restore.tmp`;
+              fs.copyFileSync(candidatePath, restoreTmp);
+              fs.renameSync(restoreTmp, DB_FILE);
+              console.warn(`[Central Comercial] Base comercial restaurada automáticamente desde respaldo: ${name}`);
+              break;
+            }
+          } catch {
+            // Try older backup if this one is unreadable.
+          }
+        }
+      }
+      if (!fs.existsSync(DB_FILE) && (backupFiles.length > 0 || hasTempOrHandoff)) {
         throw new Error('Falta la base principal pero existen registros previos. Revisar respaldos antes de continuar.');
       }
       if (fs.existsSync(DB_FILE)) {
         const raw = fs.readFileSync(DB_FILE, 'utf-8');
         const parsed = JSON.parse(raw);
-        if (!parsed || typeof parsed !== 'object' || ['applications','contacts','campaigns','conversations','clients','subscriptions','payments'].some(key => !Array.isArray(parsed[key]))) throw new Error('La base no contiene las colecciones comerciales requeridas.');
+        if (!parsed || typeof parsed !== 'object' || requiredKeys.some(key => !Array.isArray(parsed[key]))) throw new Error('La base no contiene las colecciones comerciales requeridas.');
         const schema: DatabaseSchema = {
           version: parsed.version || 1,
           localMigration:parsed.localMigration,
@@ -641,7 +663,7 @@ class DatabaseManager {
     try {
       if (!fs.existsSync(DB_FILE)) return;
       const now = new Date();
-      if (localOperationsEnabled() && this.lastBackupTime &&
+      if (this.lastBackupTime &&
           now.getTime() - Date.parse(this.lastBackupTime) < 60000) return;
 
       const timestamp = now.toISOString().replace(/[:.]/g, '-');
@@ -669,7 +691,7 @@ class DatabaseManager {
     }
   }
 
-  private saveDirect(data: DatabaseSchema) {
+  private saveDirect(data: DatabaseSchema, syncRegisters = true) {
     this.ensureDirectory();
     this.performRotatingBackup();
 
@@ -681,6 +703,7 @@ class DatabaseManager {
     fs.fsyncSync(fd);
     fs.closeSync(fd);
     fs.renameSync(tempFile, DB_FILE);
+    if (!syncRegisters) return;
     // Independent, rebuildable registers for accepted/non-bounced mail and bounces.
     // The primary ledger retains the full history and remains authoritative.
     try {
@@ -744,8 +767,8 @@ class DatabaseManager {
     }
   }
 
-  public save() {
-    this.saveDirect(this.data);
+  public save(syncRegisters = true) {
+    this.saveDirect(this.data, syncRegisters);
   }
 
   public getRaw(): DatabaseSchema {
@@ -1247,7 +1270,7 @@ class DatabaseManager {
     if (previous && Date.now() - previous.at < 90000 && previous.id !== id) throw new Error('Ya hay otro ejecutor comercial de correo activo.');
     if (typeof id !== 'string' || id.length > 100 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(sender || '')) throw new Error('Identidad del ejecutor no válida.');
     this.data.commercialEmailWorker = { id, at: Date.now(), send, read, sender };
-    if (!previous || previous.id !== id || previous.send !== send || previous.read !== read || previous.sender !== sender) this.save();
+    if (!previous || previous.id !== id || previous.send !== send || previous.read !== read || previous.sender !== sender) this.save(false);
   }
   public getCommercialEmailStatus() {
     const worker = this.data.commercialEmailWorker;

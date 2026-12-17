@@ -72,7 +72,7 @@ export default function App() {
     windowsExecutionGuide: ''
   });
   const [geminiConfigured, setGeminiConfigured] = useState(false);
-  const [deployment,setDeployment]=useState({local:false,migrated:false,monitor:false,diagnostic:false,cloud:false,outbound:false,batches:false});
+  const [deployment,setDeployment]=useState({local:false,migrated:false,monitor:false,pcConnected:false,diagnostic:false,cloud:false,outbound:false,batches:false});
   const [loading, setLoading] = useState(true);
   const [automationReport, setAutomationReport] = useState<Awaited<ReturnType<typeof api.getAutonomousRun>>>(null);
   const [automationReportError, setAutomationReportError] = useState('');
@@ -93,7 +93,8 @@ export default function App() {
     setAutomationReport(report);
     setAutomationReportError('');
   }, []);
-  const canReadAutomation = Boolean(authStatus?.authenticated && !authStatus.googleSignIn && !deployment.monitor);
+  const pcMonitorView = deployment.monitor || (!deployment.local && deployment.pcConnected);
+  const canReadAutomation = Boolean(authStatus?.authenticated && !authStatus.googleSignIn && !pcMonitorView);
   useEffect(() => {
     if (!canReadAutomation) {
       applyAutomationReport(null);
@@ -154,7 +155,7 @@ export default function App() {
       if (statusRes && statusRes.scheduler) {
         setScheduler(statusRes.scheduler);
         setGeminiConfigured(Boolean(statusRes.geminiConfigured));
-        setDeployment({local:'localMode'in statusRes&&Boolean(statusRes.localMode),migrated:'localMigration'in statusRes&&Boolean(statusRes.localMigration),monitor:'cloudMonitorMode'in statusRes&&Boolean(statusRes.cloudMonitorMode),diagnostic:'diagnosticMode'in statusRes&&Boolean(statusRes.diagnosticMode),cloud:'cloudOperations'in statusRes&&Boolean(statusRes.cloudOperations),outbound:'outboundEnabled'in statusRes&&Boolean(statusRes.outboundEnabled),batches:'cloudBatches'in statusRes&&Boolean(statusRes.cloudBatches)});
+        setDeployment({local:'localMode'in statusRes&&Boolean(statusRes.localMode),migrated:'localMigration'in statusRes&&Boolean(statusRes.localMigration),monitor:'cloudMonitorMode'in statusRes&&Boolean(statusRes.cloudMonitorMode),pcConnected:'pcConnected'in statusRes&&Boolean(statusRes.pcConnected),diagnostic:'diagnosticMode'in statusRes&&Boolean(statusRes.diagnosticMode),cloud:'cloudOperations'in statusRes&&Boolean(statusRes.cloudOperations),outbound:'outboundEnabled'in statusRes&&Boolean(statusRes.outboundEnabled),batches:'cloudBatches'in statusRes&&Boolean(statusRes.cloudBatches)});
       }
       if (dashMetrics) setMetrics(dashMetrics);
       if (pipelineRes) setPipelineStatus(pipelineRes);
@@ -398,9 +399,9 @@ export default function App() {
             : pcRecords === null ? 'No pudimos consultar los registros de la PC.' : 'No hay una conexión reciente con tu PC. Dejá abierto el iniciador para consultar sus registros.'}</p></div>
         ) : (
           <>
-            {currentTab === 'statistics' && <StatisticsView appFilter={selectedAppFilter} monitor={deployment.monitor} migrated={deployment.migrated && !deployment.cloud} />}
+            {currentTab === 'statistics' && <StatisticsView appFilter={selectedAppFilter} monitor={pcMonitorView} migrated={deployment.migrated && !deployment.cloud} />}
 
-            {currentTab === 'dashboard' && (deployment.monitor ? (
+            {currentTab === 'dashboard' && (pcMonitorView ? (
               <PcMonitorOverview appId={selectedAppFilter} onStatistics={() => setCurrentTab('statistics')} onConnections={() => setCurrentTab('system')} />
             ) : (
               <DashboardView

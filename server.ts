@@ -86,6 +86,11 @@ registerJarvisWorkerRoutes(app, jarvis);
 const assistant = new AssistantQueue(path.join(DATA_DIR, 'assistant_history.json'), jarvis);
 registerAssistantWorkerRoutes(app, assistant);
 const localRuntime = new LocalRuntime();
+const pcRuntimeActive = () => {
+  if (localMode) return false;
+  const st = localRuntime.status();
+  return Boolean(st.online && st.activity?.overview?.length);
+};
 const pcRecords = new PcRecordsRelay();
 registerLocalRuntimeRoutes(app, localRuntime, workerId =>
   cloudMonitorMode() && googleAdminConfig() ? pcRecords.claim(workerId) : undefined);
@@ -209,7 +214,7 @@ app.get('/api/status', (req, res) => {
     appName: 'Central Comercial',
     localMode,localMigration:Boolean(db.getRaw().localMigration),
     status: 'online',
-    version: release.version,release,cloudMonitorMode:cloudMonitorMode(),cloudOperations:cloudOperationsEnabled(),cloudBatches:cloudBatchesEnabled(),outboundEnabled:outboundEnabled(),diagnosticMode:diagnosticMode(),
+    version: release.version,release,cloudMonitorMode:cloudMonitorMode(),pcConnected:pcRuntimeActive(),cloudOperations:cloudOperationsEnabled(),cloudBatches:cloudBatchesEnabled(),outboundEnabled:outboundEnabled(),diagnosticMode:diagnosticMode(),
     mode: isProduction ? 'production' : 'development',
     scheduler: {...schedulerState,isRunning:!diagnosticMode()&&schedulerState.isRunning},
     storage: 'local_file_db',
@@ -368,7 +373,7 @@ adminRouter.get('/local-runtime', (req, res) => {
     } : undefined;
     return res.json({ ...status, activity: status.activity ? { ...activity, work: safeWork } : undefined, overviewRequiresAuth: true });
   }
-  if (!cloudMonitorMode() && (!status.online || !status.activity?.work || !status.reportAt)) {
+  if (!cloudMonitorMode() && !pcRuntimeActive() && (!status.online || !status.activity?.work || !status.reportAt)) {
     const now = new Date();
     const schedulerState = db.getSchedulerState();
     const worker = db.getCommercialEmailStatus();
@@ -531,7 +536,7 @@ adminRouter.get('/statistics/daily', (req, res) => {
     return res.status(400).json({ error: 'Seleccioná un período de 7, 30 o 90 días.' });
   }
   res.setHeader('Cache-Control', 'no-store');
-  if (req.query.source === 'pc' && cloudMonitorMode()) {
+  if (req.query.source === 'pc' && (cloudMonitorMode() || pcRuntimeActive())) {
     const report = localRuntime.status();
     if (!report.activity) {
       return res.status(409).json({ error: report.online

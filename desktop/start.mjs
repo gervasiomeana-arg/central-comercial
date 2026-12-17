@@ -441,7 +441,7 @@ async function heartbeat() {
     }
     if(publicationUrl.protocol==='https:') {
       try {
-        const remote=await fetch(new URL('/api/local-runtime/heartbeat',publicationUrl),{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:`Bearer ${config.key}`},body:JSON.stringify(payload),signal:AbortSignal.timeout(5000)});
+        const remote=await fetch(new URL('/api/local-runtime/heartbeat',publicationUrl),{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:`Bearer ${config.key}`},body:JSON.stringify(payload),signal:AbortSignal.timeout(15000)});
         if(!remote.ok) {
           const detail = await remote.json().then(d => d?.error).catch(() => undefined);
           log('central',`Supervisión web pendiente (HTTP ${remote.status}${detail ? `: ${detail}` : ''}). La operación y los datos siguen en esta PC.`);

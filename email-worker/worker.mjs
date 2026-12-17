@@ -21,7 +21,7 @@ const save=()=>{const temporary=stateFile + '.tmp';const fd=fs.openSync(temporar
 const localWorker = ['localhost', '127.0.0.1'].includes(base.hostname);
 const api=async(action,data={},timeoutMs=25000,scope='commercial-email')=>{const response=await fetch(new URL(`/api/${scope}/worker/${action}`,base),{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:`Bearer ${env.CHANNEL_TEST_WORKER_KEY}`},body:JSON.stringify({workerId:state.workerId,...data}),signal:AbortSignal.timeout(timeoutMs)});if(!response.ok){const error=new Error(`Central Comercial rechazó ${action}: ${response.status}`);error.status=response.status;throw error;}return response.json();};
 const testApi = (action, data = {}) => api(action, {channel:'email', ...data}, 10000, 'channel-tests');
-const smtp=nodemailer.createTransport({host:env.SMTP_HOST||'smtp.gmail.com',port:Number(env.SMTP_PORT||465),secure:env.SMTP_SECURE!=='false',requireTLS:true,auth:{user:env.SMTP_USER||env.EMAIL_ADDRESS,pass:env.SMTP_PASSWORD},connectionTimeout:15000,socketTimeout:30000,logger:false,debug:false,disableFileAccess:true,disableUrlAccess:true});
+const smtp=nodemailer.createTransport({pool:true,maxConnections:1,maxMessages:Infinity,host:env.SMTP_HOST||'smtp.gmail.com',port:Number(env.SMTP_PORT||465),secure:env.SMTP_SECURE!=='false',requireTLS:true,auth:{user:env.SMTP_USER||env.EMAIL_ADDRESS,pass:env.SMTP_PASSWORD},connectionTimeout:15000,socketTimeout:30000,logger:false,debug:false,disableFileAccess:true,disableUrlAccess:true});
 let smtpResumeAt = 0;
 let imap, smtpReady=false, smtpAuthBlocked=false, imapAuthBlocked=false, stopping=false;
 let nextSmtp=0, nextImap=0, smtpAttempts=0, imapAttempts=0, imapReady=false;
@@ -166,7 +166,10 @@ async function deliver(job){
       nextSmtp = Date.now() + retryDelay(++smtpAttempts);
     }
   }
-  finishMessage(state,job,result);save();await flush();return true;
+  finishMessage(state,job,result);
+  try{await flush();}catch(error){save();throw error;}
+  if(state.outcomes[job.messageId])save();
+  return true;
 }
 async function read(){
   const {threads}=await api('routing');
@@ -306,10 +309,9 @@ async function drainEmailQueue() {
   let refreshedAt = Date.now();
   await runOwnerEmailTest();
   while (!stopping && smtpReady && Date.now() >= smtpResumeAt && await send()) {
-   await new Promise(resolve=>setTimeout(resolve,250));
-   if (Date.now() - refreshedAt > 20000) {
+   await new Promise(resolve=>setTimeout(resolve,50));
+   if (Date.now() - refreshedAt > 30000) {
     await heartbeat();
-    await runOwnerEmailTest();
     refreshedAt = Date.now();
    }
   }
@@ -390,6 +392,6 @@ if(batch==='enviar'||batch==='revisar'){
 }else{
  void sendCycle();
  void readCycle();
- setInterval(()=>void sendCycle(),5000);
+ setInterval(()=>void sendCycle(),3000);
  setInterval(()=>void readCycle(),30000);
 }

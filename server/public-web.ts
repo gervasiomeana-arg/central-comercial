@@ -38,7 +38,7 @@ export function publicUrl(value: string) {
 // These country-code domains are also used internationally. They cannot prove location.
 const genericCountryDomains = new Set('AC AD AI AS CC CD CO DJ FM GG IO LA LY ME MS NU SH SX TO TV VC VG WS'.split(' '));
 
-export const searchRetryInterval = 5 * 60_000;
+export const searchRetryInterval = 90_000;
 
 export class PublicRateLimit extends Error {
   readonly retryAt: number;

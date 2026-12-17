@@ -88,7 +88,7 @@ export async function stageRelease(sha){
   const entries=fs.readdirSync(unpack,{withFileTypes:true}).filter(x=>x.isDirectory());
   if(entries.length!==1)throw new Error('Estructura de release inesperada');
   const src=path.join(unpack,entries[0].name);
-  if(!fs.existsSync(path.join(src,'desktop','start.mjs'))||!fs.existsSync(path.join(src,'package-lock.json')))throw new Error('Release incompleto');
+  if(!fs.existsSync(path.join(src,'desktop','start.mjs'))||!fs.existsSync(path.join(src,'package.json')))throw new Error('Release incompleto');
   const npm=process.platform==='win32'?'npm.cmd':'npm';
   // Some published commits have a package-lock.json missing a declared dev dependency.
   // Repair the lock only inside this isolated staged release; never touch the user's records.

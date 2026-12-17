@@ -89,7 +89,7 @@ export function claimCommercialEmail(id: string, now = new Date(), supportsPromo
   };
   const [presentation, forOrganisation] = subjectTerms[language] || subjectTerms.en;
   msg.emailSubject ||= replying ? `Re: ${app.name} · ${presentation}` : `${app.name} · ${presentation} ${forOrganisation} ${contact.orgName}`;
-  db.save();
+  db.save(false);
   return { conversationId: conv.id, messageId: msg.id, lease, recipient, subject: msg.emailSubject.replace(/[\r\n]/g,' '), content: msg.whatsappInvitation ? msg.content + '\n\n' + msg.whatsappInvitation : msg.content, video: video && {id: video.id, filename: video.filename}, providerMessageId: msg.providerMessageId, inReplyTo: msg.replyToProviderId };
 }
 
@@ -114,7 +114,7 @@ function selectCommercialEmail(status: ReturnType<typeof db.getCommercialEmailSt
         }
       }
     }
-    if (expiredCount) db.save();
+    if (expiredCount) db.save(false);
   }
 
   const appsById = new Map(db.getApplications().map(a => [a.id, a]));
@@ -176,7 +176,7 @@ function selectCommercialEmail(status: ReturnType<typeof db.getCommercialEmailSt
         if (claim) {
           msg.reviewStatus = 'rejected';
           msg.serviceError = 'Se omitió una copia de la promoción ya intentada en esta conversación.';
-          db.save();
+          db.save(false);
         }
         continue;
       }
@@ -188,7 +188,9 @@ function selectCommercialEmail(status: ReturnType<typeof db.getCommercialEmailSt
           contact.undeliverableEmail === recipient))) continue;
       if (replying) { if (!goal.answerEmail || msg.reviewStatus !== 'approved') continue; }
       else {
-        const languageAllowed = !campaign?.goalMonth || campaign.language === contact.language || (bilingualUsMarket(campaign.country) && ['en', 'es'].includes(contact.language));
+        const langBase = (lang?: string) => (lang || '').trim().toLowerCase().split('-')[0];
+        const contactLangBase = langBase(contact.language);
+        const languageAllowed = !campaign?.goalMonth || langBase(campaign.language) === contactLangBase || (bilingualUsMarket(campaign.country) && ['en', 'es'].includes(contactLangBase));
         if (!languageAllowed || !campaignAudienceAllowed(app, contact, recipient) || contact.status === 'cliente' || promotionHold) continue;
         if (!goal.sendEmail || !report.remaining || !campaign?.autoSendEmail || !campaign.channels.includes('email') || !['lista','activa','bloqueada_por_configuracion'].includes(campaign.status) || hasInbound) continue;
         if (campaign.goalMonth && (campaign.goalMonth !== goal.month || !goal.countries.includes(campaign.country))) continue;

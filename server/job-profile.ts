@@ -4,7 +4,7 @@ import fsSync from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { DATA_DIR } from './data-directory.js';
-import { cloudMonitorMode } from './execution-role.js';
+import { cloudMonitorMode, cloudOperationsEnabled, localOperationsEnabled } from './execution-role.js';
 import { workerAuthorized } from './channelTests.js';
 import { readApplicant, readPortalAttempts, runPortalApplications, saveApplicant } from './job-portal.js';
 import { getJobProfileSummary, promotePreparedJobApplications, runJobSearchCycle, toggleJobSearchEnabled } from './job-search.js';
@@ -21,19 +21,22 @@ function installBundledCv() {
   const bundled = fsSync.readFileSync(bundledCvPath);
   const digest = createHash('sha256').update(bundled).digest('hex');
   if (fsSync.existsSync(marker)) return; // Later uploads in the private profile take precedence.
-  fsSync.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+  const restricted = localOperationsEnabled() || cloudOperationsEnabled();
+  const dirMode = restricted ? 0o700 : 0o755;
+  const fileMode = restricted ? 0o600 : 0o644;
+  fsSync.mkdirSync(path.dirname(target), { recursive: true, mode: dirMode });
   if (fsSync.existsSync(target)) {
     const current = fsSync.readFileSync(target);
     if (!current.equals(bundled)) {
       const backup = path.join(path.dirname(target), `CV-anterior-${Date.now()}.pdf`);
       fsSync.copyFileSync(target, backup, fsSync.constants.COPYFILE_EXCL);
-      fsSync.chmodSync(backup, 0o600);
+      fsSync.chmodSync(backup, fileMode);
     }
   }
   const temp = `${target}.${randomUUID()}.tmp`;
-  fsSync.writeFileSync(temp, bundled, { mode: 0o600, flag: 'wx' });
+  fsSync.writeFileSync(temp, bundled, { mode: fileMode, flag: 'wx' });
   fsSync.renameSync(temp, target);
-  fsSync.writeFileSync(marker, digest + '\n', { mode: 0o600, flag: 'wx' });
+  fsSync.writeFileSync(marker, digest + '\n', { mode: fileMode, flag: 'wx' });
 }
 
 async function cvUpdatedAtIso(): Promise<string | null> {

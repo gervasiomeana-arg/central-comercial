@@ -224,17 +224,17 @@ class CommercialScheduler {
       state.activeJobsCount = nextActiveJobsCount;
       dirty = true;
     }
-    if (dirty) db.save();
+    if (dirty) db.save(false);
   }
 
   private async runLocalResearchCycle() {
     if (this.localResearchRunning) return;
     this.localResearchRunning = true;
     try {
-      const deadline = Date.now() + 12_000;
+      const deadline = Date.now() + 25_000;
       let createdOrReused = 0;
       let emptySearches = 0;
-      for (let stepIndex = 0; stepIndex < 15; stepIndex++) {
+      for (let stepIndex = 0; stepIndex < 30; stepIndex++) {
         if (Date.now() >= deadline || db.getSchedulerState().automationsPaused) break;
         // Let the research worker roll the accounting day forward before it checks the quota.
         const step = await researchGoalProspects().catch(error => {
@@ -244,11 +244,11 @@ class CommercialScheduler {
         if (!step) break;
         createdOrReused += step.created + step.reused;
         if (step.checked === 0 && step.created === 0 && step.reused === 0) {
-          if (++emptySearches >= 5) break;
+          if (++emptySearches >= 6) break;
         } else {
           emptySearches = 0;
         }
-        await new Promise<void>(resolve => setTimeout(resolve, 40));
+        await new Promise<void>(resolve => setTimeout(resolve, 25));
       }
       if (createdOrReused > 0 && !db.getSchedulerState().automationsPaused) {
         if (!this.isProcessing) this.prepareEligibleCampaigns();
