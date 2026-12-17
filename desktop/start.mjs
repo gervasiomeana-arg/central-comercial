@@ -437,6 +437,7 @@ async function shareRequestedRecords(requestId) {
 const researchCursorFile=path.join(runtimeDir,'research-relay-cursor.json');
 let researchSyncing=false, researchPending='';
 let researchCursor='';
+let lastFullSweepAt=0;
 let pendingAcks=[];
 let relayStats={confirmedTotal:0,addedTotal:0,duplicateTotal:0,errorsCount:0,recoveriesCount:0};
 const saveResearchCursor=()=>atomicJSON(researchCursorFile,{
@@ -472,20 +473,25 @@ async function flushPendingResearchAcks(){
 async function syncCloudResearch() {
   if(stopping||diagnosticMode||researchSyncing||publicationUrl.origin!==researchPublication)return;
   researchSyncing=true;
-  let nextDelay=15000;
+  let nextDelay=4000;
+  let ackChain=Promise.resolve();
   try {
     await flushPendingResearchAcks();
+    const fullSweepDue=!lastFullSweepAt || Date.now()-lastFullSweepAt>=300000;
+    const unconfirmedOnly=!fullSweepDue;
+    let deltaCursor='';
     let hadMore=false;
-    for(let n=0;n<10&&!stopping;n++){
+    for(let n=0;n<100&&!stopping;n++){
+      const activeCursor=unconfirmedOnly?deltaCursor:researchCursor;
       let result;
       let lastError;
       for(let attempt=0;attempt<3&&!stopping;attempt++){
         try {
-          result=await pullResearchPage({publication:publicationUrl,local:config.url,key:config.key,after:researchCursor});
+          result=await pullResearchPage({publication:publicationUrl,local:config.url,key:config.key,after:activeCursor,unconfirmedOnly});
           break;
         } catch(error){
           lastError=error;
-          if(attempt<2)await new Promise(resolve=>setTimeout(resolve,1000*(attempt+1)));
+          if(attempt<2)await new Promise(resolve=>setTimeout(resolve,500*(attempt+1)));
         }
       }
       if(!result)throw lastError||new Error('Transferencia pendiente.');
@@ -496,7 +502,7 @@ async function syncCloudResearch() {
           recordRuntimeEvent('relay','warning',`Transferencia AI Studio en espera (${reason}).`);
         }
         researchPending=reason;
-        nextDelay=20000;
+        nextDelay=15000;
         return;
       }
       if(researchPending){
@@ -505,30 +511,42 @@ async function syncCloudResearch() {
         recordRuntimeEvent('relay','recovery','Transferencia AI Studio -> PC recuperada automáticamente.');
       }
       researchPending='';
-      researchCursor=result.after;
+      if(unconfirmedOnly){
+        deltaCursor=result.after;
+      }else{
+        researchCursor=result.after;
+      }
       relayStats.addedTotal+=result.added||0;
       relayStats.duplicateTotal+=result.duplicate||0;
       if(Array.isArray(result.transferredIds)&&result.transferredIds.length){
         const ackPayload={batchIds:result.transferredIds,added:result.added,duplicate:result.duplicate,rejected:result.rejected};
-        try{
-          const ack=await ackResearchTransfer({publication:publicationUrl,key:config.key,...ackPayload});
-          if(Number.isSafeInteger(ack?.confirmedCount))relayStats.confirmedTotal=Math.max(relayStats.confirmedTotal,ack.confirmedCount);
-        }catch{
-          pendingAcks.push(ackPayload);
-          recordRuntimeEvent('relay','warning','Confirmación de recepción en cola de reintento automático.');
-        }
+        ackChain=ackChain.then(async()=>{
+          try{
+            const ack=await ackResearchTransfer({publication:publicationUrl,key:config.key,...ackPayload});
+            if(Number.isSafeInteger(ack?.confirmedCount))relayStats.confirmedTotal=Math.max(relayStats.confirmedTotal,ack.confirmedCount);
+          }catch{
+            pendingAcks.push(ackPayload);
+            recordRuntimeEvent('relay','warning','Confirmación de recepción en cola de reintento automático.');
+          }
+        });
       }
-      saveResearchCursor();
       if(result.added){
         log('central','AI Studio: '+result.added+' contactos nuevos incorporados sin reemplazar registros.');
         recordRuntimeEvent('relay','info',`Transferencia confirmada: ${result.added} contactos nuevos de AI Studio a la PC.`);
       }
-      if(result.done){hadMore=false;break;}
+      if(result.done){
+        if(!unconfirmedOnly)lastFullSweepAt=Date.now();
+        hadMore=false;
+        break;
+      }
       hadMore=true;
     }
-    nextDelay=hadMore?2000:15000;
+    await ackChain;
+    saveResearchCursor();
+    nextDelay=hadMore?25:4000;
     researchPending='';
   } catch(error) {
+    await ackChain.catch(()=>{});
     if(researchPending!=='error'){
       log('central','Investigación compartida pendiente. Los datos de ambas instancias se conservan y se reintentará.');
       relayStats.errorsCount++;
@@ -536,7 +554,7 @@ async function syncCloudResearch() {
     }
     researchPending='error';
     saveResearchCursor();
-    nextDelay=10000;
+    nextDelay=5000;
   } finally {
     researchSyncing=false;
     scheduleResearchSync(nextDelay);
@@ -613,6 +631,9 @@ async function heartbeat() {
           const remoteBody=await remote.json().catch(()=>({}));
           void shareRequestedRecords(remoteBody.recordsRequest);
           if(remoteBody.cloudSync && !stopping){
+            if(remoteBody.cloudSync.pendingTransfer > 0 && !researchSyncing){
+              scheduleResearchSync(10);
+            }
             void fetch(new URL('/api/local-runtime/cloud-status',config.url),{
               method:'POST',redirect:'error',
               headers:{'Content-Type':'application/json',Authorization:`Bearer ${config.key}`},

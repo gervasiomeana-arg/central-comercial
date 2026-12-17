@@ -28,6 +28,8 @@ const nextEngineSearchAt: Record<string, number> = {};
 const cooldownReady = (at: number, now: number) => now >= at || at - now > 3_600_000;
 let maintenanceRunning = false;
 let nextMaintenanceAt = 0;
+let hasMoreMaintenanceWork = false;
+export const hasMoreCampaignContactMaintenance = () => hasMoreMaintenanceWork;
 const emailReviewsInProgress = new Set<string>();
 export const isEmailPublicationReviewRunning = (contactId: string) => emailReviewsInProgress.has(contactId);
 const verificationInterval = 24 * 60 * 60_000;
@@ -232,7 +234,7 @@ async function saveRecoveredAddress(id: string, original: string, rejected: stri
   return true;
 }
 
-async function recheckCampaignContacts(fetcher: typeof fetchPublicText, verifyEmail: boolean) {
+async function recheckCampaignContacts(fetcher: typeof fetchPublicText, verifyEmail: boolean, onChunkProgress?: () => void) {
   const now = Date.now();
   const activeRunCache = new Map<string, boolean>();
   const allApplications = db.getApplications();
@@ -325,11 +327,13 @@ async function recheckCampaignContacts(fetcher: typeof fetchPublicText, verifyEm
     Number(bilingualUsMarket(b.contact.country)) - Number(bilingualUsMarket(a.contact.country)) ||
     (a.checkedAt || '').localeCompare(b.checkedAt || '') || a.contact.createdAt.localeCompare(b.contact.createdAt));
   const reviewed = new Set<string>();
-  const batch = work.filter(({contact}) => {
+  const dedupedWork = work.filter(({contact}) => {
     if (reviewed.has(contact.id)) return false;
     reviewed.add(contact.id);
     return true;
-  }).slice(0, 80);
+  });
+  hasMoreMaintenanceWork = dedupedWork.length > 240;
+  const batch = dedupedWork.slice(0, 240);
   if (!batch.length) return false;
   const checkedAt = new Date(now).toISOString();
   for (const {contact, app, emailPending, whatsappPending} of batch) {
@@ -346,12 +350,17 @@ async function recheckCampaignContacts(fetcher: typeof fetchPublicText, verifyEm
     getEmailConversations: (contactId: string) => emailConvsByContact.get(contactId) || [],
   };
   const results: PromiseSettledResult<boolean>[] = [];
-  for (let i = 0; i < batch.length; i += 12) {
+  for (let i = 0; i < batch.length; i += 24) {
     if (db.getSchedulerState().automationsPaused) break;
-    const chunk = batch.slice(i, i + 12);
+    const chunk = batch.slice(i, i + 24);
     const chunkResults = await Promise.allSettled(chunk.map(({contact, app, emailPending, whatsappPending, audiencePending}) =>
       recheckCampaignContact(contact, app, now, emailPending, fetcher, whatsappPending, audiencePending, batchState)));
     results.push(...chunkResults);
+    if (batch.length > 40 && batchState.dirty) {
+      batchState.dirty = false;
+      db.save(false);
+      onChunkProgress?.();
+    }
   }
   if (batchState.dirty) db.save(false);
   return results.some(result => result.status === 'fulfilled' && result.value === true);
@@ -605,18 +614,21 @@ export async function runBounceRecovery(fetcher: typeof fetchPublicText = fetchP
   }
 }
 
-export async function maintainCampaignContacts(fetcher: typeof fetchPublicText = fetchPublicText) {
+export async function maintainCampaignContacts(fetcher: typeof fetchPublicText = fetchPublicText, onProgress?: () => void) {
   if (maintenanceRunning || Date.now() < nextMaintenanceAt) return false;
   const report = db.getSalesGoalProgress();
-  if (!report.goal.enabled || (!report.remaining && !report.goal.sendEmail) || report.paused) return false;
+  if (!report.goal.enabled || (!report.remaining && !report.goal.sendEmail) || report.paused) {
+    hasMoreMaintenanceWork = false;
+    return false;
+  }
   maintenanceRunning = true;
   let changed = false;
   try {
-    if (await recheckCampaignContacts(fetcher, report.goal.sendEmail)) changed = true;
+    if (await recheckCampaignContacts(fetcher, report.goal.sendEmail, onProgress)) changed = true;
 
   } finally {
     maintenanceRunning = false;
-    nextMaintenanceAt = Date.now() + 3_000;
+    nextMaintenanceAt = Date.now() + (hasMoreMaintenanceWork ? 250 : 1000);
   }
   return changed;
 }

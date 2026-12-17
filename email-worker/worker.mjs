@@ -33,7 +33,7 @@ let smtpWasInterrupted=false, imapWasInterrupted=false;
 const localWorker = ['localhost', '127.0.0.1'].includes(base.hostname);
 const api=async(action,data={},timeoutMs=25000,scope='commercial-email')=>{const response=await fetch(new URL(`/api/${scope}/worker/${action}`,base),{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:`Bearer ${env.CHANNEL_TEST_WORKER_KEY}`},body:JSON.stringify({workerId:state.workerId,...data}),signal:AbortSignal.timeout(timeoutMs)});if(!response.ok){const error=new Error(`Central Comercial rechazó ${action}: ${response.status}`);error.status=response.status;throw error;}return response.json();};
 const testApi = (action, data = {}) => api(action, {channel:'email', ...data}, 10000, 'channel-tests');
-const createSmtpTransport=()=>nodemailer.createTransport({pool:true,maxConnections:1,maxMessages:100,host:env.SMTP_HOST||'smtp.gmail.com',port:Number(env.SMTP_PORT||465),secure:env.SMTP_SECURE!=='false',requireTLS:true,auth:{user:env.SMTP_USER||env.EMAIL_ADDRESS,pass:env.SMTP_PASSWORD},connectionTimeout:15000,greetingTimeout:15000,socketTimeout:30000,logger:false,debug:false,disableFileAccess:true,disableUrlAccess:true});
+const createSmtpTransport=()=>nodemailer.createTransport({pool:true,maxConnections:3,maxMessages:500,host:env.SMTP_HOST||'smtp.gmail.com',port:Number(env.SMTP_PORT||465),secure:env.SMTP_SECURE!=='false',requireTLS:true,auth:{user:env.SMTP_USER||env.EMAIL_ADDRESS,pass:env.SMTP_PASSWORD},connectionTimeout:15000,greetingTimeout:15000,socketTimeout:30000,logger:false,debug:false,disableFileAccess:true,disableUrlAccess:true});
 let smtp=createSmtpTransport();
 const resetSmtpTransport=()=>{smtp.close();smtp=createSmtpTransport();};
 let smtpResumeAt = 0;
@@ -103,26 +103,49 @@ function heartbeat(){
  lastHeartbeat=lastHeartbeat.then(publish,publish);
  return lastHeartbeat;
 }
+const inFlightMessageIds = new Set();
+let flushActive = null;
 async function flush(){
- for(const [key,result] of Object.entries(state.outcomes)){
-  try{
-   if (result.testId) {
-    await testApi('complete', {id:result.testId, lease:result.lease, result:{
-     state:result.outcome === 'accepted' ? 'aceptado_servicio' : result.outcome === 'rejected' ? 'fallido' : 'resultado_desconocido',
-     providerId:result.outcome === 'accepted' ? result.providerMessageId : undefined, evidence:result.response,
-    }});
-   } else await api('complete',result);
-  }catch(error){
-   if(error.status!==409){
-    if (result.testId) continue;
-    throw error;
+ if (flushActive) {
+  await flushActive;
+  if (!Object.keys(state.outcomes).some(k => !inFlightMessageIds.has(k))) return;
+ }
+ const run = (async () => {
+  while (true) {
+   const keys = Object.keys(state.outcomes).filter(k => !inFlightMessageIds.has(k));
+   if (!keys.length) break;
+   let madeProgress = false;
+   for(const key of keys){
+    const result = state.outcomes[key];
+    if (!result || inFlightMessageIds.has(key)) continue;
+    try{
+     if (result.testId) {
+      await testApi('complete', {id:result.testId, lease:result.lease, result:{
+       state:result.outcome === 'accepted' ? 'aceptado_servicio' : result.outcome === 'rejected' ? 'fallido' : 'resultado_desconocido',
+       providerId:result.outcome === 'accepted' ? result.providerMessageId : undefined, evidence:result.response,
+      }});
+     } else await api('complete',result);
+    }catch(error){
+     if(error.status!==409){
+      if (result.testId) continue;
+      throw error;
+     }
+     // Preserve full evidence if a lease can no longer be reconciled. Never resend.
+     state.unreconciled ||= {};
+     state.unreconciled[key] = {...result, reviewAt:new Date().toISOString()};
+     console.error('Resultado conservado localmente; el servidor exige revisar una asignación anterior. No se repite el envío.');
+    }
+    delete state.outcomes[key];save();
+    madeProgress = true;
    }
-   // Preserve full evidence if a lease can no longer be reconciled. Never resend.
-   state.unreconciled ||= {};
-   state.unreconciled[key] = {...result, reviewAt:new Date().toISOString()};
-   console.error('Resultado conservado localmente; el servidor exige revisar una asignación anterior. No se repite el envío.');
+   if (!madeProgress) break;
   }
-  delete state.outcomes[key];save();
+ })();
+ flushActive = run;
+ try {
+  return await run;
+ } finally {
+  if (flushActive === run) flushActive = null;
  }
 }
 async function send(){
@@ -151,59 +174,75 @@ async function runOwnerEmailTest(){
 }
 async function deliver(job){
   // Persist before SMTP. A crash here becomes an unknown result, never an automatic resend.
-  const {shouldSend,result}=reserveMessage(state,job);save();if(!shouldSend){await flush();return true;}
-  const recipient = smtpRecipient(job.recipient);
-  if (!recipient) {
-    result.outcome = 'rejected';
-    result.response = 'Dirección descartada antes de SMTP: 5.1.3, formato inválido.';
-    finishMessage(state, job, result); save(); await flush(); return true;
-  }
+  let tracked = false;
   try{
-    let attachments;
-    if (job.video) {
-      const response = await fetch(new URL('/api/promo-library/worker/' + encodeURIComponent(job.video.id), base), {
-        headers: { Authorization: 'Bearer ' + env.CHANNEL_TEST_WORKER_KEY },
-        redirect: 'error', signal: AbortSignal.timeout(20000),
-      });
-      if (!response.ok || !response.headers.get('Content-Type')?.startsWith('video/mp4')) {
-        const error = new Error('No se recibió el MP4 de la campaña.');
-        error.code = 'PROMO_VIDEO_UNAVAILABLE';
-        throw error;
+    const {shouldSend,result}=reserveMessage(state,job);
+    if(!shouldSend){save();await flush();return true;}
+    inFlightMessageIds.add(job.messageId);
+    tracked = true;
+    save();
+    const recipient = smtpRecipient(job.recipient);
+    if (!recipient) {
+      result.outcome = 'rejected';
+      result.response = 'Dirección descartada antes de SMTP: 5.1.3, formato inválido.';
+      inFlightMessageIds.delete(job.messageId);
+      tracked = false;
+      await persistMessageOutcome(state,job,result,save,flush);
+      return true;
+    }
+    try{
+      let attachments;
+      if (job.video) {
+        const response = await fetch(new URL('/api/promo-library/worker/' + encodeURIComponent(job.video.id), base), {
+          headers: { Authorization: 'Bearer ' + env.CHANNEL_TEST_WORKER_KEY },
+          redirect: 'error', signal: AbortSignal.timeout(20000),
+        });
+        if (!response.ok || !response.headers.get('Content-Type')?.startsWith('video/mp4')) {
+          const error = new Error('No se recibió el MP4 de la campaña.');
+          error.code = 'PROMO_VIDEO_UNAVAILABLE';
+          throw error;
+        }
+        attachments = [{ filename: job.video.filename, content: Buffer.from(await response.arrayBuffer()), contentType: 'video/mp4' }];
+      } else if (job.cvAttachment) {
+        const response = await fetch(new URL('/api/job-profile/worker/cv', base), {
+          headers: { Authorization: 'Bearer ' + env.CHANNEL_TEST_WORKER_KEY },
+          redirect: 'error', signal: AbortSignal.timeout(20000),
+        });
+        if (!response.ok || !response.headers.get('Content-Type')?.includes('application/pdf')) {
+          const error = new Error('No se recibió el CV PDF.');
+          error.code = 'JOB_CV_UNAVAILABLE';
+          throw error;
+        }
+        attachments = [{ filename: job.cvAttachment.filename || 'CV.pdf', content: Buffer.from(await response.arrayBuffer()), contentType: 'application/pdf' }];
       }
-      attachments = [{ filename: job.video.filename, content: Buffer.from(await response.arrayBuffer()), contentType: 'video/mp4' }];
-    } else if (job.cvAttachment) {
-      const response = await fetch(new URL('/api/job-profile/worker/cv', base), {
-        headers: { Authorization: 'Bearer ' + env.CHANNEL_TEST_WORKER_KEY },
-        redirect: 'error', signal: AbortSignal.timeout(20000),
-      });
-      if (!response.ok || !response.headers.get('Content-Type')?.includes('application/pdf')) {
-        const error = new Error('No se recibió el CV PDF.');
-        error.code = 'JOB_CV_UNAVAILABLE';
-        throw error;
+      const receipt=await smtp.sendMail({from:env.EMAIL_ADDRESS,to:recipient,subject:job.subject,text:job.content,attachments,messageId:job.providerMessageId,inReplyTo:job.inReplyTo,references:job.inReplyTo?[job.inReplyTo]:undefined,headers:{'X-Central-Comercial-Id':job.messageId},disableFileAccess:true,disableUrlAccess:true});
+      result.outcome=receipt.accepted?.some(a=>String(a).toLowerCase()===recipient.toLowerCase())?'accepted':'rejected';result.response=String(receipt.response||'Sin respuesta SMTP');
+    }catch(error){
+      result.outcome=error.responseCode>=400 && error.responseCode<600?'rejected':'unknown';
+      result.response=String(error.response||error.code||'Resultado SMTP desconocido');
+      if (smtpNeedsQueuePause(error, result.response)) {
+        smtpResumeAt = Date.now() + 60000;
       }
-      attachments = [{ filename: job.cvAttachment.filename || 'CV.pdf', content: Buffer.from(await response.arrayBuffer()), contentType: 'application/pdf' }];
+      if(smtpAuthError(error)){
+        smtpReady=false;smtpAuthBlocked=true;
+        process.send?.({type:'attention',code:'email_auth'});
+      } else if (['ECONNECTION', 'ETIMEDOUT', 'ESOCKET', 'EDNS'].includes(error.code)) {
+        // Keep the original result in the journal. Reconnect for later jobs only.
+        if (smtpReady) {
+          smtpReady = false;
+          resetSmtpTransport();
+          nextSmtp = Date.now() + retryDelay(++smtpAttempts);
+        }
+      }
     }
-    const receipt=await smtp.sendMail({from:env.EMAIL_ADDRESS,to:recipient,subject:job.subject,text:job.content,attachments,messageId:job.providerMessageId,inReplyTo:job.inReplyTo,references:job.inReplyTo?[job.inReplyTo]:undefined,headers:{'X-Central-Comercial-Id':job.messageId},disableFileAccess:true,disableUrlAccess:true});
-    result.outcome=receipt.accepted?.some(a=>String(a).toLowerCase()===recipient.toLowerCase())?'accepted':'rejected';result.response=String(receipt.response||'Sin respuesta SMTP');
-  }catch(error){
-    result.outcome=error.responseCode>=400 && error.responseCode<600?'rejected':'unknown';
-    result.response=String(error.response||error.code||'Resultado SMTP desconocido');
-    if (smtpNeedsQueuePause(error, result.response)) {
-      smtpResumeAt = Date.now() + 60000;
-    }
-    if(smtpAuthError(error)){
-      smtpReady=false;smtpAuthBlocked=true;
-      process.send?.({type:'attention',code:'email_auth'});
-    } else if (['ECONNECTION', 'ETIMEDOUT', 'ESOCKET', 'EDNS'].includes(error.code)) {
-      // Keep the original result in the journal. Reconnect for later jobs only.
-      smtpReady = false;
-      resetSmtpTransport();
-      nextSmtp = Date.now() + retryDelay(++smtpAttempts);
-    }
+    inFlightMessageIds.delete(job.messageId);
+    tracked = false;
+    // Durability first: if the server or process disappears, the confirmed SMTP result survives.
+    await persistMessageOutcome(state,job,result,save,flush);
+    return true;
+  } finally {
+    if (tracked) inFlightMessageIds.delete(job.messageId);
   }
-  // Durability first: if the server or process disappears, the confirmed SMTP result survives.
-  await persistMessageOutcome(state,job,result,save,flush);
-  return true;
 }
 async function read(){
   const {threads}=await api('routing');
@@ -344,13 +383,17 @@ async function readMessages(range, threads, only = false) {
 async function drainEmailQueue() {
   let refreshedAt = Date.now();
   await runOwnerEmailTest();
-  while (!stopping && smtpReady && Date.now() >= smtpResumeAt && await send()) {
-   await new Promise(resolve=>setTimeout(resolve,50));
-   if (Date.now() - refreshedAt > 30000) {
-    await heartbeat();
-    refreshedAt = Date.now();
-   }
-  }
+  const smtpConcurrency = 3;
+  const workerLane = async () => {
+    while (!stopping && smtpReady && Date.now() >= smtpResumeAt && await send()) {
+      if (Date.now() - refreshedAt > 30000) {
+        refreshedAt = Date.now();
+        await heartbeat();
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: smtpConcurrency }, () => workerLane()));
+  await flush();
 }
 let sending=false, reading=false;
 let sendBlockedSince, sendEscalated = false;
@@ -428,7 +471,7 @@ if(batch==='enviar'||batch==='revisar'){
 }else{
  void sendCycle();
  void readCycle();
- setInterval(()=>void sendCycle(),3000);
+ setInterval(()=>void sendCycle(),1500);
  setInterval(()=>void readCycle(),30000);
  // Keep a long SMTP/IMAP operation from making a healthy worker look offline.
  let monitoring=false;

@@ -134,39 +134,41 @@ async function tick() {
   if (processing || Date.now() < backendPausedUntil) return;
   processing = true;
   try {
-    await flush();
-    if (!ready) return;
-    const assistantClaim = researchOnly ? {} : await api('claim', {}, 'assistant');
-    const area = assistantClaim.job ? 'assistant' : 'openjarvis';
-    const { job } = assistantClaim.job ? assistantClaim : await api('claim');
-    if (wasBackendUnavailable) {
-      wasBackendUnavailable = false;
-      consecutiveBackendErrors = 0;
-      backendPausedUntil = 0;
-      reconnectsCount++;
-      emitEvent('recovery', 'Cola OpenJarvis reconectada tras interrupción.');
-    }
-    if (!job) return;
-    // An interrupted local inference is reported as failed, not automatically regenerated.
-    state.pending = { id: job.id, lease: job.lease, area, failed: true }; save();
-    try {
-      if (area === 'assistant') {
-        const answer = await answerQuestion(base, job.model, job, jarvisKey);
-        state.pending = { id: job.id, lease: job.lease, area, ...answer };
-      } else {
-        const strategy = await generateStrategy(base, job.model, job.context, jarvisKey);
-        state.pending = { id: job.id, lease: job.lease, area, strategy };
+    for (let step = 0; step < 10 && Date.now() >= backendPausedUntil; step++) {
+      await flush();
+      if (!ready) break;
+      const assistantClaim = researchOnly ? {} : await api('claim', {}, 'assistant');
+      const area = assistantClaim.job ? 'assistant' : 'openjarvis';
+      const { job } = assistantClaim.job ? assistantClaim : await api('claim');
+      if (wasBackendUnavailable) {
+        wasBackendUnavailable = false;
+        consecutiveBackendErrors = 0;
+        backendPausedUntil = 0;
+        reconnectsCount++;
+        emitEvent('recovery', 'Cola OpenJarvis reconectada tras interrupción.');
       }
-      save();
-      emitEvent('info', area === 'assistant' ? 'Consulta al asesor procesada en JSON válido.' : 'Estrategia OpenJarvis generada y validada.');
-    } catch (error) {
-      const failureCode = ['MODEL_TRUNCATED','MODEL_TOOLS','MODEL_EMPTY','MODEL_JSON','MODEL_SCHEMA'].includes(error.failureCode) ? error.failureCode : 'MODEL_REQUEST';
-      state.pending = { id: job.id, lease: job.lease, area, failed: true, failureCode }; save();
-      emitEvent('warning', `Error IA recuperado [${failureCode}]: continúa el catálogo verificado.`);
-      console.error(`Estrategia no aplicada [${failureCode}]: ${failureCode==='MODEL_REQUEST'?'Falló la solicitud al motor local.':error.message} No se enviaron mensajes.`);
+      if (!job) break;
+      // An interrupted local inference is reported as failed, not automatically regenerated.
+      state.pending = { id: job.id, lease: job.lease, area, failed: true }; save();
+      try {
+        if (area === 'assistant') {
+          const answer = await answerQuestion(base, job.model, job, jarvisKey);
+          state.pending = { id: job.id, lease: job.lease, area, ...answer };
+        } else {
+          const strategy = await generateStrategy(base, job.model, job.context, jarvisKey);
+          state.pending = { id: job.id, lease: job.lease, area, strategy };
+        }
+        save();
+        emitEvent('info', area === 'assistant' ? 'Consulta al asesor procesada en JSON válido.' : 'Estrategia OpenJarvis generada y validada.');
+      } catch (error) {
+        const failureCode = ['MODEL_TRUNCATED','MODEL_TOOLS','MODEL_EMPTY','MODEL_JSON','MODEL_SCHEMA'].includes(error.failureCode) ? error.failureCode : 'MODEL_REQUEST';
+        state.pending = { id: job.id, lease: job.lease, area, failed: true, failureCode }; save();
+        emitEvent('warning', `Error IA recuperado [${failureCode}]: continúa el catálogo verificado.`);
+        console.error(`Estrategia no aplicada [${failureCode}]: ${failureCode==='MODEL_REQUEST'?'Falló la solicitud al motor local.':error.message} No se enviaron mensajes.`);
+      }
+      await flush();
+      console.log('Resultado de planificación registrado en Central Comercial; este puente no envía mensajes.');
     }
-    await flush();
-    console.log('Resultado de planificación registrado en Central Comercial; este puente no envía mensajes.');
   } catch (e) {
     consecutiveBackendErrors++;
     backendPausedUntil = Date.now() + backoffMs(consecutiveBackendErrors);
@@ -185,4 +187,4 @@ console.log(cloudKey ? 'Planificación y consultas mediante OpenJarvis en la nub
 await pulse();
 console.log(ready ? 'OpenJarvis y modelo disponibles. Prepará una estrategia en Conexiones.' : 'Pendiente: iniciar OpenJarvis con el modelo elegido. Consulte README.md.');
 setInterval(() => void pulse(), 15000);
-await tick(); setInterval(() => void tick(), 12000);
+await tick(); setInterval(() => void tick(), 5000);

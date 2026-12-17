@@ -7,7 +7,7 @@ import {campaignVideoError, registerPromoLibrary} from './server/promo-library.j
 import { registerCommercialEmailRoutes,replyDecision } from './server/commercial-email.js';
 import {geminiResearchEnabled} from './server/gemini-research.js';
 import {cloudMonitorMode,diagnosticMode,cloudOpenJarvisEnabled,openJarvisWorkerKey,cloudOperationsEnabled,outboundEnabled,cloudBatchesEnabled,cloudResearchRelayEnabled,cloudResearchRelayRequested,cloudResearchRelayMode} from './server/execution-role.js';
-import {noteResearchExport,planResearchImport,recordResearchAck,researchExportPage,researchTransferSummary} from './server/research-relay.js';
+import {getConfirmedTransferIds,noteResearchExport,planResearchImport,recordResearchAck,researchExportPage,researchTransferSummary} from './server/research-relay.js';
 import { researchRelayOverview } from './server/research-overview.js';
 import {release} from './server/release.js';
 import { JarvisQueue, registerJarvisWorkerRoutes, enqueueJarvisPlan } from './server/openjarvis.js';
@@ -274,7 +274,13 @@ app.get('/api/local-runtime/research-export',(req,res)=>{
   try {
     const after=req.query.after===undefined?'':req.query.after;
     if(typeof after!=='string')return res.status(400).json({error:'Cursor inválido.'});
-    const page = researchExportPage(db.getContacts(),db.getApplications(),after);
+    const unconfirmedOnly = req.query.unconfirmedOnly === '1';
+    const page = researchExportPage(
+      db.getContacts(),
+      db.getApplications(),
+      after,
+      unconfirmedOnly ? { skipIds: getConfirmedTransferIds() } : undefined,
+    );
     noteResearchExport(page.contacts.length);
     res.json(page);
   } catch { res.status(400).json({error:'No se pudo leer el lote.'}); }

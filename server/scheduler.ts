@@ -1,6 +1,6 @@
 import { campaignEmailDeliveryHolds } from '../src/email-policy.js';
 import { normalize } from './sales-director.js';
-import { maintainCampaignContacts, researchGoalProspects, runBounceRecovery } from './prospect-research.js';
+import { hasMoreCampaignContactMaintenance, maintainCampaignContacts, researchGoalProspects, runBounceRecovery } from './prospect-research.js';
 import { db } from './db.js';
 import { isWhatsAppRotationApp, whatsappDailyLimit } from './commercial-whatsapp.js';
 import { campaignWhatsAppPaused } from '../src/whatsapp-policy.js';
@@ -18,6 +18,7 @@ class CommercialScheduler {
   private isProcessing = false;
   private backgroundTasks = new Set<Promise<unknown>>();
   private backgroundLanes = new Set<string>();
+  private pendingResearchImport = false;
 
   private trackBackground<T>(promise: Promise<T>): Promise<T> {
     this.backgroundTasks.add(promise);
@@ -45,10 +46,7 @@ class CommercialScheduler {
       const changed = await runBounceRecovery();
       if (changed && !db.getSchedulerState().automationsPaused && !this.isProcessing) this.prepareEligibleCampaigns();
     });
-    this.launchLane('validación de contactos', async () => {
-      const changed = await maintainCampaignContacts();
-      if (changed && !db.getSchedulerState().automationsPaused && !this.isProcessing) this.prepareEligibleCampaigns();
-    });
+    this.launchLane('validación de contactos', () => this.runValidationLoop());
     this.launchLane('búsqueda laboral', () => runJobSearchCycle());
     this.launchLane('postulaciones web', async () => {
       const result = await runPortalApplications();
@@ -57,17 +55,30 @@ class CommercialScheduler {
     this.launchLane('inteligencia', () => intelligenceCycle());
   }
 
+  private async runValidationLoop() {
+    for (let round = 0; round < 6; round++) {
+      this.pendingResearchImport = false;
+      if (db.getSchedulerState().automationsPaused || diagnosticMode()) break;
+      const changed = await maintainCampaignContacts(undefined, () => {
+        if (!db.getSchedulerState().automationsPaused && !this.isProcessing) this.prepareEligibleCampaigns();
+      });
+      if (!db.getSchedulerState().automationsPaused) {
+        if (!this.isProcessing) this.prepareEligibleCampaigns();
+        else if (changed) {
+          setTimeout(() => {
+            if (!this.isProcessing && !db.getSchedulerState().automationsPaused) this.prepareEligibleCampaigns();
+          }, 250);
+        }
+      }
+      if (!this.pendingResearchImport && !hasMoreCampaignContactMaintenance()) break;
+    }
+  }
+
   public onResearchImported() {
     if (diagnosticMode() || cloudMonitorMode() || cloudResearchRelayEnabled() || db.getSchedulerState().automationsPaused) return;
-    this.launchLane('validación de contactos', async () => {
-      const changed = await maintainCampaignContacts();
-      if (!db.getSchedulerState().automationsPaused && !this.isProcessing) this.prepareEligibleCampaigns();
-      else if (changed && !db.getSchedulerState().automationsPaused) {
-        setTimeout(() => {
-          if (!this.isProcessing && !db.getSchedulerState().automationsPaused) this.prepareEligibleCampaigns();
-        }, 250);
-      }
-    });
+    this.pendingResearchImport = true;
+    if (!this.isProcessing) this.prepareEligibleCampaigns();
+    this.launchLane('validación de contactos', () => this.runValidationLoop());
   }
 
   public async waitForIdle() {
@@ -235,7 +246,7 @@ class CommercialScheduler {
     // Each continuation rebuilds indexes so concurrent changes cannot reuse stale data.
     const sliced = !phase && Boolean(this.timer);
     const work = phase === 'revisar' ? [] : campaigns;
-    const deadline = Date.now() + 250;
+    const deadline = Date.now() + 600;
     const start = sliced ? Math.min(this.preparationCursor, work.length) : 0;
     let index = start;
     for (; index < work.length; index++) {
@@ -291,7 +302,7 @@ class CommercialScheduler {
           this.preparationContinuation = null;
           if (this.timer && !this.isProcessing && !db.getSchedulerState().automationsPaused && !diagnosticMode() && !cloudMonitorMode())
             this.prepareEligibleCampaigns();
-        }, 25);
+        }, 10);
       }
     }
     const nextActiveJobsCount = campaigns.filter(c => c.status === 'activa').length;

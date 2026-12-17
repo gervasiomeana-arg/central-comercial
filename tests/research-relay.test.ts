@@ -140,3 +140,18 @@ test('recordResearchAck is idempotent on retries and updates transfer summary wi
  }
 });
 
+test('researchExportPage with skipIds skips confirmed IDs and packs eligible pending contacts', () => {
+ const contacts = Array.from({ length: 120 }, (_, i) => ({
+  ...c,
+  id: 'c-' + String(i).padStart(3, '0'),
+  email: `info${i}@funeraria-fixture.test`,
+  emailPublications: [{ url: 'https://funeraria-fixture.test/contacto', email: `info${i}@funeraria-fixture.test` }],
+ }));
+ const skipIds = new Set(contacts.slice(0, 110).map(item => item.id));
+ const page = researchExportPage(contacts, [app], '', { skipIds });
+ assert.equal(page.contacts.length, 10);
+ assert.equal(page.contacts[0].id, 'c-110');
+ assert.equal(page.contacts[9].id, 'c-119');
+ assert.equal(page.done, true);
+ assert.equal(page.nextCursor, 'c-119');
+});

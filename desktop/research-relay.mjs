@@ -3,7 +3,7 @@
 export const researchPublication = 'https://central-comercial.ai.studio';
 const validCursor = v => typeof v === 'string' && (v === '' || /^[a-zA-Z0-9_-]{1,160}$/.test(v));
 
-export async function pullResearchPage({publication,local,key,after='',fetcher=fetch}) {
+export async function pullResearchPage({publication,local,key,after='',unconfirmedOnly=false,fetcher=fetch}) {
   if (new URL(publication).origin !== researchPublication ||
       new URL(local).origin !== 'http://127.0.0.1:39300' || typeof key !== 'string' || key.length < 32) return {available:false};
   if (!validCursor(after)) throw new Error('Cursor inválido.');
@@ -11,6 +11,7 @@ export async function pullResearchPage({publication,local,key,after='',fetcher=f
   const options = {headers:authorization,redirect:'error',signal:AbortSignal.timeout(15000)};
   const url=new URL('/api/local-runtime/research-export',publication);
   url.searchParams.set('after',after);
+  if (unconfirmedOnly) url.searchParams.set('unconfirmedOnly','1');
   const remote=await fetcher(url,options);
   if ([401,404,409].includes(remote.status)) return {available:false,reason:remote.status===401?'no_autorizado':remote.status===404?'version_anterior':'desactivado'};
   if(!remote.ok)throw new Error('Publicación no disponible.');

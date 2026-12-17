@@ -84,12 +84,36 @@ function publicProspect(c: Contact, apps: Application[]) {
     audienceBySlug:Object.fromEntries(associated.filter(a=>verified.interestedAppIds.includes(a.id)).map(a=>[a.slug,verified.audienceSources?.[a.id]]))};
 }
 
-export function researchExportPage(contacts: Contact[], apps: Application[], after: string) {
+export function researchExportPage(
+  contacts: Contact[],
+  apps: Application[],
+  after: string,
+  options?: { skipIds?: Set<string> },
+) {
   if (after && !safeId(after)) throw new Error('Cursor inválido.');
   const ordered = contacts.filter(c=>safeId(c.id) && c.id > after).sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
-  const slice = ordered.slice(0,researchPageSize);
-  return {version:1, contacts:slice.flatMap(c=>{const p=publicProspect(c,apps);return p?[p]:[];}),
-    nextCursor:slice.at(-1)?.id || after, done:ordered.length<=researchPageSize};
+  const skipIds = options?.skipIds;
+  if (!skipIds) {
+    const slice = ordered.slice(0,researchPageSize);
+    return {version:1, contacts:slice.flatMap(c=>{const p=publicProspect(c,apps);return p?[p]:[];}),
+      nextCursor:slice.at(-1)?.id || after, done:ordered.length<=researchPageSize};
+  }
+  const exported: NonNullable<ReturnType<typeof publicProspect>>[] = [];
+  let lastScannedId = after;
+  let index = 0;
+  for (; index < ordered.length && exported.length < researchPageSize; index++) {
+    const c = ordered[index];
+    lastScannedId = c.id;
+    if (skipIds.has(c.id)) continue;
+    const p = publicProspect(c, apps);
+    if (p) exported.push(p);
+  }
+  return {
+    version: 1,
+    contacts: exported,
+    nextCursor: lastScannedId || after,
+    done: index >= ordered.length,
+  };
 }
 
 export function planResearchImport(existing: Contact[], threads: Conversation[], apps: Application[], incoming: unknown) {
@@ -184,10 +208,16 @@ function writeLedger(ledger: RelayTransferLedger, dataDir = DATA_DIR) {
   fs.renameSync(tmp, file);
 }
 
+export function getConfirmedTransferIds(dataDir = DATA_DIR): Set<string> {
+  return new Set(readLedger(dataDir).confirmedIds);
+}
+
 export function noteResearchExport(exportedCount: number, dataDir = DATA_DIR) {
   if (!exportedCount) return;
   const ledger = readLedger(dataDir);
-  ledger.lastExportAt = new Date().toISOString();
+  const now = Date.now();
+  if (ledger.lastExportAt && now - Date.parse(ledger.lastExportAt) < 5000) return;
+  ledger.lastExportAt = new Date(now).toISOString();
   writeLedger(ledger, dataDir);
 }
 
