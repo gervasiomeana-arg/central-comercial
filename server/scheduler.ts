@@ -109,12 +109,11 @@ class CommercialScheduler {
     db.save();
     db.addLog('info', 'sistema', 'Motor de tareas programadas del backend iniciado.', { intervalMs });
 
-    this.timer = setInterval(() => {
-      this.tick();
-    }, intervalMs);
-
-    // Initial tick after 3s
-    setTimeout(() => this.tick(), 3000);
+    const tick = () => void this.tick().catch(error => {
+      console.error('[Central Comercial] Ciclo programado interrumpido; se reintentará.', error);
+    });
+    this.timer = setInterval(tick, intervalMs);
+    setTimeout(tick, 3000);
   }
 
   public stop() {

@@ -39,9 +39,9 @@ const evaluationStop = new AbortController();
 const components = { email: 'missing', whatsapp: 'missing', intelligence: 'missing' };
 const issues = new Set(), children = new Set();
 const intentionalStops = new WeakSet();
-let stopping = false, timer, backupTimer, researchTimer, whatsappLinkTimer, backendHealthTimer, reporting = false, backingUp = false, backupAt;
+let stopping = false, timer, backupTimer, researchTimer, whatsappLinkTimer, reporting = false, backingUp = false, backupAt;
 const retryTimers = new Set(), restartCounts = new Map();
-let backendChild, backendStarted = false, whatsappStage, restartWhatsAppWithPairing, whatsappChild, confirmWhatsAppBrowser, pairingActive = false;
+let backendStarted = false, whatsappStage, restartWhatsAppWithPairing, whatsappChild, confirmWhatsAppBrowser, pairingActive = false;
 let whatsappGeneration=0;
 const log = (name, line) => console.log(`[${name}] ${line}`);
 const runtimeEvents = [];
@@ -77,7 +77,6 @@ function launch(name, command, args, options = {}) {
     ...(background ? {env:{...(options.env || process.env), CENTRAL_NATIVE_BACKGROUND:'true'}} : {}),
   });
   children.add(child);
-  if (name === 'backend') backendChild = child;
   if (['email', 'whatsapp', 'intelligence'].includes(name)) components[name] = 'running';
   if(name==='whatsapp'){whatsappChild=child;whatsappStage='starting';}
   // Keep output only in this window. In particular, QR codes are never sent to the app.
@@ -150,7 +149,7 @@ function launch(name, command, args, options = {}) {
       retry(300000, {...options, env:{...options.env, CENTRAL_WHATSAPP_PAIR_NUMBER:'', CENTRAL_WHATSAPP_SYNC_RETRIES:'0'}});
       return;
     }
-    if (code === 78) {
+    if (code === 78 && name !== 'backend') {
       log(name, 'Se necesita revisar la autorización. No se reintenta hasta corregirla.');
       return;
     }
@@ -159,7 +158,11 @@ function launch(name, command, args, options = {}) {
     recordRuntimeEvent(componentToSystem(name), 'warning', `Proceso ${name} interrumpido; recuperación automática en ${Math.round(wait / 1000)}s.`);
     retry(wait,options);
   };
-  child.on('error', () => onExit(1)); child.on('exit', onExit);
+  child.on('error', error => {
+    log(name, 'No se pudo ejecutar el proceso (' + (error.code || error.message) + ').');
+    onExit(1);
+  });
+  child.on('exit', onExit);
   return child;
 }
 console.log('CENTRAL COMERCIAL — Inicio único');
@@ -221,34 +224,7 @@ if (!backendStarted) {
   if (backend?.exitCode === null && !backend.signalCode) backend.kill();
   throw new Error('El servidor local no confirmó el arranque de este iniciador. Se conservan los registros.');
 }
-// Check the lightweight readiness endpoint independently of reports and external services.
-let backendFailures = 0;
-let lastProbedBackend;
-let checkingBackend = false;
-backendHealthTimer = setInterval(async () => {
-  const child = backendChild;
-  if (stopping || checkingBackend || !child?.pid || child.exitCode !== null || child.signalCode !== null || child.killed) return;
-  if (child !== lastProbedBackend) {
-    lastProbedBackend = child;
-    backendFailures = 0;
-  }
-  checkingBackend = true;
-  try {
-    const healthy = await backendResponds(5000).catch(() => false);
-    if (stopping || child !== backendChild) return;
-    if (healthy) {
-      if (issues.delete('backend_unresponsive')) recordRuntimeEvent('pc','recovery','El servidor local volvió a responder.');
-      backendFailures = 0;
-    } else if (++backendFailures >= 3) {
-      issues.add('backend_unresponsive');
-      recordRuntimeEvent('pc','warning','Servidor local sin respuesta sostenida. Se reinicia únicamente el servidor.');
-      log('backend','Servidor local sin respuesta sostenida. Se recuperará sin reiniciar los canales.');
-      child.kill();
-    }
-  } finally {
-    checkingBackend = false;
-  }
-}, 20000);
+if (process.platform === 'win32') spawn('rundll32.exe', ['url.dll,FileProtocolHandler', config.url.href], { windowsHide: true, stdio: 'ignore' }).on('error', () => {});
 function profileDirectory(){return path.join(runtimeDir,'intelligence');}
 const emailWorker = path.join(config.directory, 'worker.mjs');
 if (fs.existsSync(emailWorker) && fs.existsSync(path.join(config.directory, 'node_modules'))) { upgradeWorker(path.join(root, 'email-worker', 'journal.mjs'), path.join(config.directory,'journal.mjs')); upgradeWorker(path.join(root, 'email-worker', 'worker.mjs'), emailWorker); launch('email', process.execPath, [emailWorker], { cwd: config.directory,env:{...process.env,CENTRAL_URL:config.url.href} }); }
@@ -696,10 +672,9 @@ async function heartbeat() {
   finally { reporting = false; }
 }
 void heartbeat(); timer = setInterval(() => void heartbeat(), 20000);
-if (process.platform === 'win32') spawn('rundll32.exe', ['url.dll,FileProtocolHandler', config.url.href], { windowsHide: true, stdio: 'ignore' }).on('error', () => {});
 async function stop() {
   clearInterval(whatsappLinkTimer);
-  if (stopping) return; stopping = true; evaluationStop.abort();clearInterval(timer);clearInterval(backendHealthTimer);clearInterval(backupTimer);clearTimeout(researchTimer);
+  if (stopping) return; stopping = true; evaluationStop.abort();clearInterval(timer);clearInterval(backupTimer);clearTimeout(researchTimer);
   fs.writeFileSync(path.join(runtimeDir, 'manual-stop'), String(Date.now()));
   for (const retry of retryTimers) clearTimeout(retry);
   // Keep the local backend available while WhatsApp closes Chromium and saves its profile.

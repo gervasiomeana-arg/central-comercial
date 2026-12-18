@@ -1526,8 +1526,20 @@ async function startServer() {
   }
 
   const listener = app.listen(PORT, localMode?'127.0.0.1':'0.0.0.0', () => {
-    if (!publishedProxy) scheduler.start(10000);
     console.log(`[Central Comercial] Servidor activo en http://${localMode?'127.0.0.1':'0.0.0.0'}:${PORT}`);
+    if (publishedProxy) return;
+    if (!localMode) {
+      scheduler.start(10000);
+      return;
+    }
+    const startLocalScheduler = () => {
+      try { scheduler.start(10000); }
+      catch (error) {
+        console.error('[Central Comercial] Inicio de tareas pendiente. El servidor local sigue disponible.', error);
+        setTimeout(startLocalScheduler, 15000);
+      }
+    };
+    setImmediate(startLocalScheduler);
   });
   listener.on('error', (error: NodeJS.ErrnoException) => {
     console.error(`[Central Comercial] No pudo abrir el puerto ${PORT} (${error.code || error.message}).`);
