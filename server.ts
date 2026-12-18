@@ -1537,5 +1537,6 @@ async function startServer() {
 
 startServer().catch(err => {
   console.error('Error starting Central Comercial server:', err);
+  process.exit(75);
 });
 

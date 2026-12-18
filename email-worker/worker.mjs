@@ -33,7 +33,7 @@ let smtpWasInterrupted=false, imapWasInterrupted=false;
 const localWorker = ['localhost', '127.0.0.1'].includes(base.hostname);
 const api=async(action,data={},timeoutMs=25000,scope='commercial-email')=>{const response=await fetch(new URL(`/api/${scope}/worker/${action}`,base),{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:`Bearer ${env.CHANNEL_TEST_WORKER_KEY}`},body:JSON.stringify({workerId:state.workerId,...data}),signal:AbortSignal.timeout(timeoutMs)});if(!response.ok){const error=new Error(`Central Comercial rechazó ${action}: ${response.status}`);error.status=response.status;throw error;}return response.json();};
 const testApi = (action, data = {}) => api(action, {channel:'email', ...data}, 10000, 'channel-tests');
-const createSmtpTransport=()=>nodemailer.createTransport({pool:true,maxConnections:3,maxMessages:500,host:env.SMTP_HOST||'smtp.gmail.com',port:Number(env.SMTP_PORT||465),secure:env.SMTP_SECURE!=='false',requireTLS:true,auth:{user:env.SMTP_USER||env.EMAIL_ADDRESS,pass:env.SMTP_PASSWORD},connectionTimeout:15000,greetingTimeout:15000,socketTimeout:30000,logger:false,debug:false,disableFileAccess:true,disableUrlAccess:true});
+const createSmtpTransport=()=>nodemailer.createTransport({pool:true,maxConnections:3,maxMessages:500,host:env.SMTP_HOST||'smtp.gmail.com',port:Number(env.SMTP_PORT||465),secure:env.SMTP_SECURE!=='false',requireTLS:true,auth:{user:env.SMTP_USER||env.EMAIL_ADDRESS,pass:env.SMTP_PASSWORD},dnsTimeout:12000,connectionTimeout:15000,greetingTimeout:15000,socketTimeout:30000,logger:false,debug:false,disableFileAccess:true,disableUrlAccess:true});
 let smtp=createSmtpTransport();
 const resetSmtpTransport=()=>{smtp.close();smtp=createSmtpTransport();};
 let smtpResumeAt = 0;
@@ -97,19 +97,30 @@ async function connectMailbox(){
   return false;
  }
 }
-let lastHeartbeat=Promise.resolve();
-function heartbeat(){
- const publish=()=>api('heartbeat',{send:smtpReady,read:imapReady&&Boolean(imap?.usable),sender:env.EMAIL_ADDRESS});
- lastHeartbeat=lastHeartbeat.then(publish,publish);
- return lastHeartbeat;
+let activeHeartBeat;
+async function heartbeat(){
+  // Share a pending status request across SMTP, IMAP and the monitor. If the
+  // connection state changed in the meantime, publish the newer state next.
+  while (!stopping) {
+    const send = smtpReady;
+    const read = imapReady && Boolean(imap?.usable);
+    if (!activeHeartBeat) {
+      const request = api('heartbeat',{send,read,sender:env.EMAIL_ADDRESS});
+      activeHeartBeat = {send,read,request};
+      const clear = () => { activeHeartBeat = undefined; };
+      void request.then(clear,clear);
+    }
+    const active = activeHeartBeat;
+    const sameState = active.send === send && active.read === read;
+    try { await active.request; }
+    catch (error) { if (sameState) throw error; }
+    if (sameState) return;
+  }
 }
 const inFlightMessageIds = new Set();
 let flushActive = null;
 async function flush(){
- if (flushActive) {
-  await flushActive;
-  if (!Object.keys(state.outcomes).some(k => !inFlightMessageIds.has(k))) return;
- }
+ if (flushActive) return flushActive;
  const run = (async () => {
   while (true) {
    const keys = Object.keys(state.outcomes).filter(k => !inFlightMessageIds.has(k));
@@ -382,7 +393,6 @@ async function readMessages(range, threads, only = false) {
 }
 async function drainEmailQueue() {
   let refreshedAt = Date.now();
-  await runOwnerEmailTest();
   const smtpConcurrency = 3;
   const workerLane = async () => {
     while (!stopping && smtpReady && Date.now() >= smtpResumeAt && await send()) {
@@ -392,7 +402,9 @@ async function drainEmailQueue() {
       }
     }
   };
-  await Promise.all(Array.from({ length: smtpConcurrency }, () => workerLane()));
+  const results = await Promise.allSettled(Array.from({ length: smtpConcurrency }, workerLane));
+  const failed = results.find(result => result.status === 'rejected');
+  if (failed) throw failed.reason;
   await flush();
 }
 let sending=false, reading=false;
@@ -410,7 +422,7 @@ async function sendCycle(){
   const connected=await connectSmtp();
   await heartbeat();
   await flush();
-  if(!connected){await runOwnerEmailTest();recordSendBlock();return;}
+  if(!connected){recordSendBlock();return;}
   await drainEmailQueue();
   if(!smtpReady)await heartbeat();
   if (!smtpReady || Date.now() < smtpResumeAt) {
@@ -461,6 +473,7 @@ if(batch==='enviar'||batch==='revisar'){
   if(batch==='revisar'){
    await scanInbox();
   }else{
+   await runOwnerEmailTest();
    await drainEmailQueue();
    if(smtpAuthBlocked){await heartbeat();throw new Error('La autorización de envío requiere revisión.');}
   }
@@ -473,6 +486,13 @@ if(batch==='enviar'||batch==='revisar'){
  void readCycle();
  setInterval(()=>void sendCycle(),1500);
  setInterval(()=>void readCycle(),30000);
+ let testing = false;
+ setInterval(async () => {
+   if (stopping || testing) return;
+   testing = true;
+   try { await runOwnerEmailTest(); }
+   finally { testing = false; }
+ }, 5000);
  // Keep a long SMTP/IMAP operation from making a healthy worker look offline.
  let monitoring=false;
  setInterval(async()=>{

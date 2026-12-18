@@ -77,8 +77,13 @@ class CommercialScheduler {
   public onResearchImported() {
     if (diagnosticMode() || cloudMonitorMode() || cloudResearchRelayEnabled() || db.getSchedulerState().automationsPaused) return;
     this.pendingResearchImport = true;
-    if (!this.isProcessing) this.prepareEligibleCampaigns();
-    this.launchLane('validación de contactos', () => this.runValidationLoop());
+    this.launchLane('validación de contactos', async () => {
+      // Give the HTTP response and waiting channel requests a turn before preparing campaigns.
+      await new Promise<void>(resolve => setImmediate(resolve));
+      if (db.getSchedulerState().automationsPaused) return;
+      if (!this.isProcessing) this.prepareEligibleCampaigns();
+      await this.runValidationLoop();
+    });
   }
 
   public async waitForIdle() {

@@ -90,7 +90,7 @@ const client=new SessionClient({
  authTimeoutMs,
  ...(linkByPhone || refreshWeb ? {webVersionCache:{type:'none'}} : {}),
  puppeteer:{
-  headless:true, timeout:60000,
+  headless:true, timeout:60000, protocolTimeout:90000,
   handleSIGINT:false, handleSIGTERM:false, handleSIGHUP:false,
   args:['--disable-blink-features=AutomationControlled','--no-first-run','--no-default-browser-check'],
   ...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}),
@@ -253,6 +253,16 @@ async function resolveAccount(wid){
  }finally{clearTimeout(timer);}
 }
 
+let commercialStatus;
+function publishCommercialStatus(ready, account) {
+ if (commercialStatus) return commercialStatus;
+ const request = api('heartbeat',{ready,account},'commercial-whatsapp');
+ commercialStatus = request;
+ const clear = () => { commercialStatus = undefined; };
+ void request.then(clear,clear);
+ return request;
+}
+
 async function tick(){
  if(running||stopping)return;
  running=true;
@@ -266,11 +276,10 @@ async function tick(){
   if(stopping)return;
   const account=linkedAccount;
   const ready=whatsappReady&&Boolean(account);
-  await api('heartbeat',{ready,account},'commercial-whatsapp');
+  await publishCommercialStatus(ready,account);
   if(stopping)return;
-  const testReady=await api('heartbeat',{channel:'whatsapp',whatsapp:ready})
+  const testStatus=api('heartbeat',{channel:'whatsapp',whatsapp:ready})
    .then(()=>true).catch(()=>false);
-  if(stopping)return;
   confirmed=ready;
   if(whatsappReady)reportPhase(ready?'connected':'identity_unavailable');
   if(ready&&!verified){
@@ -281,12 +290,10 @@ async function tick(){
   if(!ready||!whatsappReady)return;
   await ownerReportTick(account).catch(error => console.log(`Informe personal pendiente: ${error.message}`));
   if(stopping||!whatsappReady)return;
-  while(!stopping&&whatsappReady&&await commercial.tick()){
-   await new Promise(resolve=>setTimeout(resolve,1500));
-  }
+  const sent = await commercial.tick();
   if(stopping||!whatsappReady)return;
   for(const entry of Object.values(journal))if(entry.result&&!entry.reported){try{await api('complete',{id:entry.id,lease:entry.lease,result:entry.result});entry.reported=true;save();}catch(error){if(error.httpStatus===409){entry.reported=true;save();}else throw error;}}
-  if(!testReady)return;
+  if(sent || !await testStatus || stopping)return;
   const {job}=await api('claim',{channel:'whatsapp'});if(!job)return;
   if(job.channel!=='whatsapp'||canonicalPhone(job.recipient)!==canonicalPhone(account))throw new Error('Solo se permiten comprobaciones al numero personal del propietario.');
   if(journal[job.id]){const previous=journal[job.id];await api('complete',{id:job.id,lease:job.lease,result:previous.result});previous.reported=true;save();return;}
@@ -304,12 +311,16 @@ async function tick(){
 console.log('[whatsapp] Preparando WhatsApp dentro del inicio único de Central Comercial.');
 reportPhase('starting');
 const timer=setInterval(()=>void tick(),5000);
+const statusTimer=setInterval(()=>{
+ if (!stopping && whatsappReady && linkedAccount) void publishCommercialStatus(true,linkedAccount).catch(()=>{});
+},20000);
 async function recover(code){
  if(stopping)return;
  stopping=true;
  if(linkByPhone&&!whatsappReady&&code===75)code=78;
  whatsappReady=false;
  clearInterval(timer);
+ clearInterval(statusTimer);
  clearTimeout(startupTimeout);
 
  const offline=Promise.allSettled([
@@ -335,7 +346,7 @@ if(process.send){
 process.on('SIGINT',()=>void recover(0));
 process.on('SIGTERM',()=>void recover(0));
 process.on('SIGHUP',()=>void recover(0));
-await tick();
+void tick();
 if(!stopping)waitForSession();
 try{
  if(!stopping){

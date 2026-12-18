@@ -39,9 +39,9 @@ const evaluationStop = new AbortController();
 const components = { email: 'missing', whatsapp: 'missing', intelligence: 'missing' };
 const issues = new Set(), children = new Set();
 const intentionalStops = new WeakSet();
-let stopping = false, timer, backupTimer, researchTimer, whatsappLinkTimer, reporting = false, backingUp = false, backupAt;
+let stopping = false, timer, backupTimer, researchTimer, whatsappLinkTimer, backendHealthTimer, reporting = false, backingUp = false, backupAt;
 const retryTimers = new Set(), restartCounts = new Map();
-let backendStarted = false, whatsappStage, restartWhatsAppWithPairing, whatsappChild, confirmWhatsAppBrowser, pairingActive = false;
+let backendChild, backendStarted = false, whatsappStage, restartWhatsAppWithPairing, whatsappChild, confirmWhatsAppBrowser, pairingActive = false;
 let whatsappGeneration=0;
 const log = (name, line) => console.log(`[${name}] ${line}`);
 const runtimeEvents = [];
@@ -77,6 +77,7 @@ function launch(name, command, args, options = {}) {
     ...(background ? {env:{...(options.env || process.env), CENTRAL_NATIVE_BACKGROUND:'true'}} : {}),
   });
   children.add(child);
+  if (name === 'backend') backendChild = child;
   if (['email', 'whatsapp', 'intelligence'].includes(name)) components[name] = 'running';
   if(name==='whatsapp'){whatsappChild=child;whatsappStage='starting';}
   // Keep output only in this window. In particular, QR codes are never sent to the app.
@@ -144,10 +145,13 @@ function launch(name, command, args, options = {}) {
       retry(30000*next,{...options,env});
       return;
     }
-    if (code === 78 || (name === 'whatsapp' && code === 77)) {
-      log(name, name === 'whatsapp'
-        ? 'Se detuvo la recuperación de WhatsApp. El perfil guardado se conserva.'
-        : 'Se necesita revisar la autorización. No se reintenta hasta corregirla.');
+    if (name === 'whatsapp' && code === 77) {
+      log(name, 'La sesión sigue en espera. Se volverá a intentar con el perfil guardado en cinco minutos.');
+      retry(300000, {...options, env:{...options.env, CENTRAL_WHATSAPP_PAIR_NUMBER:'', CENTRAL_WHATSAPP_SYNC_RETRIES:'0'}});
+      return;
+    }
+    if (code === 78) {
+      log(name, 'Se necesita revisar la autorización. No se reintenta hasta corregirla.');
       return;
     }
     const count = Date.now() - at > 600000 ? 1 : (restartCounts.get(name) || 0) + 1; restartCounts.set(name, count);
@@ -193,13 +197,16 @@ const records=await prepareLocalRecords(root,runtimeDir,config);
 config.url=new URL('http://127.0.0.1:39300');
 const instance = randomUUID();
 const backend = launch('backend',process.execPath,['--import','tsx',path.join(root,'server.ts')],{cwd:root,env:{...jarvisEnvironment(profileDirectory()),NODE_ENV:'production',CENTRAL_LOCAL_MODE:'true',CENTRAL_DIAGNOSTIC_MODE:String(diagnosticMode),CENTRAL_DATA_DIR:records,CHANNEL_TEST_WORKER_KEY:config.key,CENTRAL_BACKEND_INSTANCE:instance,PORT:'39300'}});
+async function backendResponds(timeout) {
+  const response = await fetch(new URL('/api/local-runtime/ready',config.url), {
+    headers:{Authorization:`Bearer ${config.key}`}, signal:AbortSignal.timeout(timeout), redirect:'error',
+  });
+  return response.ok && (await response.json()).instance === instance;
+}
 const deadline = Date.now() + 90000;
 while (!stopping && backend?.pid && backend.exitCode === null && !backend.signalCode && Date.now() < deadline) {
   try {
-    const response = await fetch(new URL('/api/local-runtime/ready',config.url),{
-      headers:{Authorization:`Bearer ${config.key}`},signal:AbortSignal.timeout(3000),redirect:'error',
-    });
-    if (response.ok && (await response.json()).instance === instance) {
+    if (await backendResponds(3000)) {
       backendStarted = true;
       break;
     }
@@ -214,6 +221,34 @@ if (!backendStarted) {
   if (backend?.exitCode === null && !backend.signalCode) backend.kill();
   throw new Error('El servidor local no confirmó el arranque de este iniciador. Se conservan los registros.');
 }
+// Check the lightweight readiness endpoint independently of reports and external services.
+let backendFailures = 0;
+let lastProbedBackend;
+let checkingBackend = false;
+backendHealthTimer = setInterval(async () => {
+  const child = backendChild;
+  if (stopping || checkingBackend || !child?.pid || child.exitCode !== null || child.signalCode !== null || child.killed) return;
+  if (child !== lastProbedBackend) {
+    lastProbedBackend = child;
+    backendFailures = 0;
+  }
+  checkingBackend = true;
+  try {
+    const healthy = await backendResponds(5000).catch(() => false);
+    if (stopping || child !== backendChild) return;
+    if (healthy) {
+      if (issues.delete('backend_unresponsive')) recordRuntimeEvent('pc','recovery','El servidor local volvió a responder.');
+      backendFailures = 0;
+    } else if (++backendFailures >= 3) {
+      issues.add('backend_unresponsive');
+      recordRuntimeEvent('pc','warning','Servidor local sin respuesta sostenida. Se reinicia únicamente el servidor.');
+      log('backend','Servidor local sin respuesta sostenida. Se recuperará sin reiniciar los canales.');
+      child.kill();
+    }
+  } finally {
+    checkingBackend = false;
+  }
+}, 20000);
 function profileDirectory(){return path.join(runtimeDir,'intelligence');}
 const emailWorker = path.join(config.directory, 'worker.mjs');
 if (fs.existsSync(emailWorker) && fs.existsSync(path.join(config.directory, 'node_modules'))) { upgradeWorker(path.join(root, 'email-worker', 'journal.mjs'), path.join(config.directory,'journal.mjs')); upgradeWorker(path.join(root, 'email-worker', 'worker.mjs'), emailWorker); launch('email', process.execPath, [emailWorker], { cwd: config.directory,env:{...process.env,CENTRAL_URL:config.url.href} }); }
@@ -307,12 +342,22 @@ async function prepareWhatsApp(){
   };
   restartWhatsAppWithPairing=tryPhoneLink;
   if(!tryPhoneLink())startWhatsApp();
+  issues.delete('whatsapp_missing');
   whatsappLinkTimer=setInterval(tryPhoneLink,2500);
 }
-void prepareWhatsApp().catch(error=>{
-  issues.add('whatsapp_missing');
-  log('whatsapp',`No se pudo preparar el ejecutor de WhatsApp: ${error.message}`);
-});
+function startWhatsAppWithRecovery(attempt = 1) {
+  void prepareWhatsApp().catch(error => {
+    if (stopping) return;
+    issues.add('whatsapp_missing');
+    log('whatsapp',`No se pudo preparar el ejecutor de WhatsApp: ${error.message}`);
+    const retry = setTimeout(() => {
+      retryTimers.delete(retry);
+      if (!stopping) startWhatsAppWithRecovery(attempt + 1);
+    }, retryDelay(attempt));
+    retryTimers.add(retry);
+  });
+}
+startWhatsAppWithRecovery();
 
 // Dedicated OpenJarvis profile: explicit local engine, no channels, no inherited API keys.
 const profile = path.join(runtimeDir, 'intelligence'); fs.mkdirSync(profile, { recursive: true });
@@ -405,7 +450,7 @@ async function startIntelligence() {
 }
 void startIntelligence();
 async function backup(){if(backingUp||stopping)return;backingUp=true;try{backupAt=await saveCheckpoint(config,runtimeDir);issues.delete('backup_failed');}catch(error){issues.add('backup_failed');console.log('Copia local pendiente de actualizar. Se conserva la última copia válida.'+(error?.message?` (${error.message})`:''));}finally{backingUp=false;}}
-await backup();backupTimer=setInterval(()=>void backup(),60000);
+void backup();backupTimer=setInterval(()=>void backup(),60000);
 const compressRecords = promisify(gzip);
 let sharingRecords = false;
 async function shareRequestedRecords(requestId) {
@@ -474,14 +519,13 @@ async function syncCloudResearch() {
   if(stopping||diagnosticMode||researchSyncing||publicationUrl.origin!==researchPublication)return;
   researchSyncing=true;
   let nextDelay=4000;
-  let ackChain=Promise.resolve();
   try {
     await flushPendingResearchAcks();
     const fullSweepDue=!lastFullSweepAt || Date.now()-lastFullSweepAt>=300000;
     const unconfirmedOnly=!fullSweepDue;
     let deltaCursor='';
     let hadMore=false;
-    for(let n=0;n<100&&!stopping;n++){
+    for(let n=0;n<5&&!stopping;n++){
       const activeCursor=unconfirmedOnly?deltaCursor:researchCursor;
       let result;
       let lastError;
@@ -520,15 +564,8 @@ async function syncCloudResearch() {
       relayStats.duplicateTotal+=result.duplicate||0;
       if(Array.isArray(result.transferredIds)&&result.transferredIds.length){
         const ackPayload={batchIds:result.transferredIds,added:result.added,duplicate:result.duplicate,rejected:result.rejected};
-        ackChain=ackChain.then(async()=>{
-          try{
-            const ack=await ackResearchTransfer({publication:publicationUrl,key:config.key,...ackPayload});
-            if(Number.isSafeInteger(ack?.confirmedCount))relayStats.confirmedTotal=Math.max(relayStats.confirmedTotal,ack.confirmedCount);
-          }catch{
-            pendingAcks.push(ackPayload);
-            recordRuntimeEvent('relay','warning','Confirmación de recepción en cola de reintento automático.');
-          }
-        });
+        pendingAcks.push(ackPayload);
+        saveResearchCursor();
       }
       if(result.added){
         log('central','AI Studio: '+result.added+' contactos nuevos incorporados sin reemplazar registros.');
@@ -541,12 +578,11 @@ async function syncCloudResearch() {
       }
       hadMore=true;
     }
-    await ackChain;
     saveResearchCursor();
-    nextDelay=hadMore?25:4000;
+    await flushPendingResearchAcks();
+    nextDelay=hadMore?1000:4000;
     researchPending='';
   } catch(error) {
-    await ackChain.catch(()=>{});
     if(researchPending!=='error'){
       log('central','Investigación compartida pendiente. Los datos de ambas instancias se conservan y se reintentará.');
       relayStats.errorsCount++;
@@ -586,7 +622,7 @@ async function heartbeat() {
     if (!stopping) {
       try {
         const response = await fetch(new URL('/api/local-runtime/report',config.url), {
-          headers:{Authorization:`Bearer ${config.key}`}, redirect:'error', signal:AbortSignal.timeout(20000),
+          headers:{Authorization:`Bearer ${config.key}`}, redirect:'error', signal:AbortSignal.timeout(8000),
         });
         if (response.ok) report = await response.json();
       } catch {}
@@ -606,16 +642,21 @@ async function heartbeat() {
       runtimeEvents:runtimeEvents.slice(0,30),
       ownerReport:waDir?readOwnerReport(path.join(waDir,'private-state','owner-reports.json')):undefined};
     atomicJSON(path.join(runtimeDir,'estado.json'),{updatedAt:new Date().toISOString(),diagnosticMode,connections,reportUnavailable,components,issues:[...issues],backupAt,release:report?.release});
-    const response = await fetch(new URL('/api/local-runtime/heartbeat', config.url), { method: 'POST', redirect: 'error',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.key}` },
-      body: JSON.stringify(payload), signal: AbortSignal.timeout(20000) });
-    if (!response.ok) {
-      const detail = await response.json().then(d => d?.error).catch(() => undefined);
-      log('central', `Estado de la computadora pendiente de registrar (HTTP ${response.status}${detail ? `: ${detail}` : ''}).`);
-    }
-    if(publicationUrl.protocol==='https:') {
+    const publishLocal = async () => {
+      const response = await fetch(new URL('/api/local-runtime/heartbeat', config.url), { method: 'POST', redirect: 'error',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.key}` },
+        body: JSON.stringify(payload), signal: AbortSignal.timeout(stopping ? 1500 : 8000) });
+      if (!response.ok) {
+        const detail = await response.json().then(d => d?.error).catch(() => undefined);
+        log('central', `Estado de la computadora pendiente de registrar (HTTP ${response.status}${detail ? `: ${detail}` : ''}).`);
+      } else {
+        await response.body?.cancel();
+      }
+    };
+    const publishRemote = async () => {
+      if(publicationUrl.protocol!=='https:') return;
       try {
-        const remote=await fetch(new URL('/api/local-runtime/heartbeat',publicationUrl),{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:`Bearer ${config.key}`},body:JSON.stringify(payload),signal:AbortSignal.timeout(15000)});
+        const remote=await fetch(new URL('/api/local-runtime/heartbeat',publicationUrl),{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:`Bearer ${config.key}`},body:JSON.stringify(payload),signal:AbortSignal.timeout(stopping ? 1500 : 12000)});
         if(!remote.ok) {
           const detail = await remote.json().then(d => d?.error).catch(() => undefined);
           if(!wasRemoteUnavailable){
@@ -648,15 +689,17 @@ async function heartbeat() {
         }
         log('central','Supervisión web sin conexión. La operación y los datos siguen en esta PC.');
       }
-    }
+    };
+    const [localResult] = await Promise.allSettled([publishLocal(), publishRemote()]);
+    if (localResult.status === 'rejected') log('central', 'El servidor local no confirmó la señal de estado.');
   } catch { log('central', 'Conexión pendiente; no se puede confirmar el estado desde la app.'); }
   finally { reporting = false; }
 }
-await heartbeat(); timer = setInterval(() => void heartbeat(), 20000);
+void heartbeat(); timer = setInterval(() => void heartbeat(), 20000);
 if (process.platform === 'win32') spawn('rundll32.exe', ['url.dll,FileProtocolHandler', config.url.href], { windowsHide: true, stdio: 'ignore' }).on('error', () => {});
 async function stop() {
   clearInterval(whatsappLinkTimer);
-  if (stopping) return; stopping = true; evaluationStop.abort();clearInterval(timer);clearInterval(backupTimer);clearTimeout(researchTimer);
+  if (stopping) return; stopping = true; evaluationStop.abort();clearInterval(timer);clearInterval(backendHealthTimer);clearInterval(backupTimer);clearTimeout(researchTimer);
   fs.writeFileSync(path.join(runtimeDir, 'manual-stop'), String(Date.now()));
   for (const retry of retryTimers) clearTimeout(retry);
   // Keep the local backend available while WhatsApp closes Chromium and saves its profile.
