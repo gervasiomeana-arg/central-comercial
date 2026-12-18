@@ -20,6 +20,8 @@ test('estado unificado vence, rechaza otro equipo y no expone el identificador p
   assert.ok(!JSON.stringify(runtime.status()).includes('local-a'));
   assert.throws(() => runtime.heartbeat({ ...heartbeat, workerId: 'local-b' }), /otra computadora/);
   assert.throws(() => runtime.heartbeat({ ...heartbeat, issues: ['secret-password'] }), /inválido/);
+  runtime.heartbeat({ ...heartbeat, issues: ['backend_unresponsive', 'email_send_stalled'] });
+  assert.deepEqual(runtime.status().issues, ['backend_unresponsive', 'email_send_stalled']);
   now += 90000;
   assert.deepEqual(runtime.status(), { online: false, issues: [], lastSeenAt: 1000 });
 });

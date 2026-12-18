@@ -31,7 +31,7 @@ const save=()=>{const temporary=stateFile + '.tmp';const fd=fs.openSync(temporar
 const emitWorkerEvent=(level,detail)=>process.send?.({type:'worker_event',system:'email',level,detail});
 let smtpWasInterrupted=false, imapWasInterrupted=false;
 const localWorker = ['localhost', '127.0.0.1'].includes(base.hostname);
-const api=async(action,data={},timeoutMs=25000,scope='commercial-email')=>{const response=await fetch(new URL(`/api/${scope}/worker/${action}`,base),{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:`Bearer ${env.CHANNEL_TEST_WORKER_KEY}`},body:JSON.stringify({workerId:state.workerId,...data}),signal:AbortSignal.timeout(timeoutMs)});if(!response.ok){const error=new Error(`Central Comercial rechazó ${action}: ${response.status}`);error.status=response.status;throw error;}return response.json();};
+const api=async(action,data={},timeoutMs=localWorker?45000:25000,scope='commercial-email')=>{const response=await fetch(new URL(`/api/${scope}/worker/${action}`,base),{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:`Bearer ${env.CHANNEL_TEST_WORKER_KEY}`},body:JSON.stringify({workerId:state.workerId,...data}),signal:AbortSignal.timeout(timeoutMs)});if(!response.ok){const error=new Error(`Central Comercial rechazó ${action}: ${response.status}`);error.status=response.status;throw error;}return response.json();};
 const testApi = (action, data = {}) => api(action, {channel:'email', ...data}, 10000, 'channel-tests');
 const createSmtpTransport=()=>nodemailer.createTransport({pool:true,maxConnections:3,maxMessages:500,host:env.SMTP_HOST||'smtp.gmail.com',port:Number(env.SMTP_PORT||465),secure:env.SMTP_SECURE!=='false',requireTLS:true,auth:{user:env.SMTP_USER||env.EMAIL_ADDRESS,pass:env.SMTP_PASSWORD},dnsTimeout:12000,connectionTimeout:15000,greetingTimeout:15000,socketTimeout:30000,logger:false,debug:false,disableFileAccess:true,disableUrlAccess:true});
 let smtp=createSmtpTransport();
@@ -97,7 +97,7 @@ async function connectMailbox(){
   return false;
  }
 }
-let activeHeartBeat;
+let activeHeartBeat, lastHeartBeat;
 async function heartbeat(){
   // Share a pending status request across SMTP, IMAP and the monitor. If the
   // connection state changed in the meantime, publish the newer state next.
@@ -105,10 +105,11 @@ async function heartbeat(){
     const send = smtpReady;
     const read = imapReady && Boolean(imap?.usable);
     if (!activeHeartBeat) {
+      if (lastHeartBeat && lastHeartBeat.send === send && lastHeartBeat.read === read && Date.now() - lastHeartBeat.at < 10000) return;
       const request = api('heartbeat',{send,read,sender:env.EMAIL_ADDRESS});
       activeHeartBeat = {send,read,request};
       const clear = () => { activeHeartBeat = undefined; };
-      void request.then(clear,clear);
+      void request.then(() => { lastHeartBeat = {send,read,at:Date.now()}; clear(); }, () => { lastHeartBeat = undefined; clear(); });
     }
     const active = activeHeartBeat;
     const sameState = active.send === send && active.read === read;
@@ -159,8 +160,8 @@ async function flush(){
   if (flushActive === run) flushActive = null;
  }
 }
-async function send(){
-  const {job}=await api('claim',{supportsPromoVideo:true, supportsJobCv:true});if(!job)return false;
+async function send(claim){
+  const job=await claim();if(!job)return false;
   await deliver(job);
   return true;
 }
@@ -394,8 +395,20 @@ async function readMessages(range, threads, only = false) {
 async function drainEmailQueue() {
   let refreshedAt = Date.now();
   const smtpConcurrency = 3;
+  // Stop redundant full-ledger scans once the queue has returned empty. SMTP deliveries stay independent.
+  let claimTail = Promise.resolve(), exhausted = false;
+  const claim = () => {
+    const request = claimTail.then(async () => {
+      if (exhausted || stopping || !smtpReady || Date.now() < smtpResumeAt) return null;
+      const {job} = await api('claim',{supportsPromoVideo:true,supportsJobCv:true});
+      if (!job) exhausted = true;
+      return job;
+    });
+    claimTail = request.then(() => {}, () => { exhausted = true; });
+    return request;
+  };
   const workerLane = async () => {
-    while (!stopping && smtpReady && Date.now() >= smtpResumeAt && await send()) {
+    while (!stopping && smtpReady && Date.now() >= smtpResumeAt && await send(claim)) {
       if (Date.now() - refreshedAt > 30000) {
         refreshedAt = Date.now();
         await heartbeat();

@@ -128,8 +128,8 @@ export function hasEligibleCommercialEmail(now: Date) {
 }
 
 function selectCommercialEmail(status: ReturnType<typeof db.getCommercialEmailStatus>, now: Date, claim: boolean, supportsPromoVideo = true) {
-  const report = db.getSalesGoalProgress(), goal = report.goal;
-  if (!status.send || report.paused || !goal.enabled) return null;
+  const goal = db.getMonthlyGoal();
+  if (!status.send || db.getSchedulerState().automationsPaused || !goal.enabled) return null;
   const nowMs = now.getTime();
   const allConversations = db.getConversations();
   if (claim) {
@@ -295,7 +295,7 @@ export function completeCommercialEmail(input: any) {
       if (!msg.replyToProviderId) holdBouncedContact(conv.contactId, msg.approvedRecipient, msg.serviceError, at);
     }
   }
-  db.addLog(accepted ? 'info' : 'warning', 'conversaciones', `Correo ${msg.status}`, { conversationId:conv.id, messageId:msg.id }); db.save(); return { success:true };
+  db.addLog(accepted ? 'info' : 'warning', 'conversaciones', `Correo ${msg.status}`, { conversationId:conv.id, messageId:msg.id }, false); db.save(); return { success:true };
 }
 function suppressInvalidEmail(recipient: string, diagnostic: string, status?: string) {
   if (!invalidEmailDestination(diagnostic, status)) return;

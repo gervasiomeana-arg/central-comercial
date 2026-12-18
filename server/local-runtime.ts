@@ -113,14 +113,14 @@ export class LocalRuntime {
   }
   heartbeat(input: any) {
     const states = ['running', 'missing', 'stopped'];
-    const issues = ['email_missing', 'whatsapp_missing', 'browser_missing', 'jarvis_missing', 'model_missing', 'low_memory', 'component_stopped', 'jarvis_port_busy', 'ollama_unavailable', 'email_auth', 'email_send_stalled', 'whatsapp_auth', 'backup_failed'];
+    const issues = ['email_missing', 'whatsapp_missing', 'browser_missing', 'jarvis_missing', 'model_missing', 'low_memory', 'component_stopped', 'jarvis_port_busy', 'ollama_unavailable', 'email_auth', 'email_send_stalled', 'whatsapp_auth', 'backup_failed', 'backend_unresponsive'];
     if (!input || typeof input.workerId !== 'string' || !input.workerId || input.workerId.length > 100 ||
       typeof input.startedAt !== 'number' || !Number.isFinite(input.startedAt) ||
       !Number.isInteger(input.ramGB) || input.ramGB < 1 || input.ramGB > 4096 ||
       typeof input.model !== 'string' || input.model.length > 160 ||
       (input.backupAt !== undefined && (typeof input.backupAt !== 'number' || !Number.isFinite(input.backupAt) || input.backupAt < 0)) ||
       !input.components || ['email', 'whatsapp', 'intelligence'].some(k => !states.includes(input.components[k])) ||
-      !Array.isArray(input.issues) || input.issues.length > 12 || input.issues.some((i: unknown) => typeof i !== 'string' || !issues.includes(i))) {
+      !Array.isArray(input.issues) || input.issues.length > issues.length || input.issues.some((i: unknown) => typeof i !== 'string' || !issues.includes(i))) {
       throw new Error('Estado de la computadora inválido.');
     }
     if(input.connections!==undefined && (!input.connections || ['email','whatsapp','intelligence'].some(k=>typeof input.connections[k]!=='boolean')))throw new Error('Conexiones inválidas.');

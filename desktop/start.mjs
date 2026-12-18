@@ -598,7 +598,7 @@ async function heartbeat() {
     if (!stopping) {
       try {
         const response = await fetch(new URL('/api/local-runtime/report',config.url), {
-          headers:{Authorization:`Bearer ${config.key}`}, redirect:'error', signal:AbortSignal.timeout(8000),
+          headers:{Authorization:`Bearer ${config.key}`}, redirect:'error', signal:AbortSignal.timeout(20000),
         });
         if (response.ok) report = await response.json();
       } catch {}
@@ -621,7 +621,7 @@ async function heartbeat() {
     const publishLocal = async () => {
       const response = await fetch(new URL('/api/local-runtime/heartbeat', config.url), { method: 'POST', redirect: 'error',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.key}` },
-        body: JSON.stringify(payload), signal: AbortSignal.timeout(stopping ? 1500 : 8000) });
+        body: JSON.stringify(payload), signal: AbortSignal.timeout(stopping ? 1500 : 15000) });
       if (!response.ok) {
         const detail = await response.json().then(d => d?.error).catch(() => undefined);
         log('central', `Estado de la computadora pendiente de registrar (HTTP ${response.status}${detail ? `: ${detail}` : ''}).`);

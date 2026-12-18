@@ -132,11 +132,17 @@ app.get('/api/local-runtime/ready',(req,res)=>{
   if (!localMode || !workerAuthorized(req.headers.authorization)) return res.status(401).json({error:'Computadora no autorizada.'});
   res.json({instance:process.env.CENTRAL_BACKEND_INSTANCE});
 });
+// Only the local supervisory report is cached; worker claim and completion always read the live ledger.
+let localReportCache: { at: number; payload: Record<string, unknown> } | undefined;
 app.get('/api/local-runtime/report',(req,res)=>{
   res.setHeader('Cache-Control','no-store');
   if(!localMode || !workerAuthorized(req.headers.authorization))return res.status(401).json({error:'Computadora no autorizada.'});
   const worker = db.getCommercialEmailStatus();
   const jarvisState = jarvis.status();
+  const connections = { email: worker.online && worker.send && worker.read, whatsapp: whatsappStatus().ready, intelligence: jarvisState.ready };
+  if (localReportCache && Date.now() - localReportCache.at < 30000) {
+    return res.json({ ...localReportCache.payload, connections });
+  }
   const schedulerState = db.getSchedulerState();
   const allCampaigns = db.getCampaigns();
   const apps = db.getApplications();
@@ -234,8 +240,8 @@ app.get('/api/local-runtime/report',(req,res)=>{
     openJarvisReady: jarvisState.ready,
     openJarvisCompletedPlans: jarvisState.plans.filter(plan => plan.state === 'completed').length,
   };
-  res.json({
-    connections: { email: worker.online && worker.send && worker.read, whatsapp: whatsappStatus().ready, intelligence: jarvisState.ready },
+  const payload = {
+    connections,
     diagnosticMode: diagnosticMode(), release,
     syncCounters,
     activity: {
@@ -250,7 +256,9 @@ app.get('/api/local-runtime/report',(req,res)=>{
       delivery,
       overview,
     },
-  });
+  };
+  localReportCache = { at: Date.now(), payload };
+  res.json(payload);
 });
 registerCheckpointRoute(app);
 
